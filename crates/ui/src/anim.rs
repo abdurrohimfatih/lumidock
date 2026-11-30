@@ -92,3 +92,35 @@ pub fn stop_bounce(visual: &Visual) -> Result<()> {
     visual.StopAnimation(&"Offset.Y".into())?;
     visual.SetOffset(windows_numerics::Vector3::default())
 }
+
+/// Appears from nothing.
+pub fn fade_in(compositor: &Compositor, visual: &Visual, duration: Duration) -> Result<()> {
+    let animation = compositor.CreateScalarKeyFrameAnimation()?;
+    animation.InsertKeyFrame(0.0, 0.0)?;
+    animation.InsertKeyFrame(1.0, 1.0)?;
+    animation.SetDuration(span(duration))?;
+    visual.StartAnimation(&"Opacity".into(), &animation)
+}
+
+/// Comes to rest at its place from `dx` pixels to the side.
+pub fn slide_in(
+    compositor: &Compositor,
+    visual: &Visual,
+    dx: f32,
+    duration: Duration,
+) -> Result<()> {
+    let ease = compositor.CreateCubicBezierEasingFunction(
+        windows_numerics::Vector2 { X: 0.2, Y: 0.8 },
+        windows_numerics::Vector2 { X: 0.2, Y: 1.0 },
+    )?;
+    let at = |x| windows_numerics::Vector3 {
+        X: x,
+        Y: 0.0,
+        Z: 0.0,
+    };
+    let animation = compositor.CreateVector3KeyFrameAnimation()?;
+    animation.InsertKeyFrame(0.0, at(dx))?;
+    animation.InsertKeyFrameWithEasingFunction(1.0, at(0.0), &ease)?;
+    animation.SetDuration(span(duration))?;
+    visual.StartAnimation(&"Offset".into(), &animation)
+}

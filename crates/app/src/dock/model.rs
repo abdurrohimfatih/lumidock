@@ -5,6 +5,7 @@ use shell::tasks::WindowInfo;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Key {
+    Launchpad,
     App(String),
     Folder(String),
     Separator(usize),
@@ -13,6 +14,7 @@ pub enum Key {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
+    Launchpad,
     App,
     Folder,
     Separator,
@@ -95,6 +97,7 @@ pub fn running_id(window: &WindowInfo) -> String {
 /// the trash. `order` carries that first-seen order from one call to the next.
 ///
 /// The first `pins.len()` items correspond to the pins, index for index.
+/// Prepend [`launchpad`] afterwards if it is wanted.
 pub fn build(
     pins: &[Pin],
     windows: &[WindowInfo],
@@ -171,6 +174,16 @@ pub fn build(
         });
     }
     items
+}
+
+/// The fixed item that opens Launchpad, left of the pins.
+pub fn launchpad() -> Item {
+    Item {
+        key: Key::Launchpad,
+        kind: Kind::Launchpad,
+        pin: None,
+        windows: Vec::new(),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

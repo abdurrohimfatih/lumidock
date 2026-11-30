@@ -36,6 +36,7 @@ use windows_numerics::{Vector2, Vector3};
 use crate::app::{Command, push};
 use crate::panel::pages::Page;
 use crate::popup::{Anchor, Menu};
+use crate::scroll::Fine;
 use menus::Profiles;
 
 pub const TIMER_CLOCK: usize = 20;
@@ -147,6 +148,7 @@ pub enum Action {
     Session(session::Action),
     Open(&'static str),
     EditConfig,
+    Launchpad,
     Quit,
     NewInstance,
     Minimize,
@@ -207,8 +209,8 @@ extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             unsafe {
                 let _ = ScreenToClient(hwnd, &mut at);
             }
-            let notches = i32::from((wp.0 >> 16) as u16 as i16) / WHEEL_DELTA as i32;
-            send(BarEvent::Wheel(at.x as f32, at.y as f32, notches));
+            let delta = i32::from((wp.0 >> 16) as u16 as i16);
+            send(BarEvent::Wheel(at.x as f32, at.y as f32, delta));
         }
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         _ => return unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
@@ -280,6 +282,7 @@ pub struct MenuBar {
     open: Option<Id>,
     shortcuts: Vec<String>,
     last_tray_click: Option<(IconKey, Instant)>,
+    wheel: Fine,
     logged_tray: String,
     fullscreen: bool,
     controller: HWND,
@@ -373,6 +376,7 @@ impl MenuBar {
             open: None,
             shortcuts: Vec::new(),
             last_tray_click: None,
+            wheel: Fine::default(),
             logged_tray: String::new(),
             fullscreen: false,
             controller,
@@ -935,11 +939,12 @@ impl MenuBar {
                 self.hide_tooltip()?;
                 self.update_highlight()?;
             }
-            BarEvent::Wheel(x, y, notches) => {
+            BarEvent::Wheel(x, y, delta) => {
                 if self.hit(x, y) == Some(Id::Volume)
+                    && let Some(notches) = self.wheel.take(delta)
                     && let Some(speaker) = &self.speaker
                 {
-                    speaker.adjust(notches as f32 * WHEEL_STEP);
+                    speaker.adjust(notches * WHEEL_STEP);
                 }
             }
             BarEvent::Press(x, y, button) => {
@@ -1025,6 +1030,7 @@ impl MenuBar {
         menu.item("Pengaturan Sistem…", Action::Open("ms-settings:"));
         menu.item("Microsoft Store…", Action::Open("ms-windows-store:"));
         menu.item("Task Manager", Action::Open("taskmgr.exe"));
+        menu.item("Launchpad", Action::Launchpad);
         menu.separator();
         menu.item("Tidur", Action::Session(Session::Sleep));
         menu.item("Mulai ulang…", Action::Session(Session::Restart));
@@ -1175,6 +1181,7 @@ impl MenuBar {
                 false,
             ),
             Action::Quit => push(Command::Quit),
+            Action::Launchpad => push(Command::ToggleLaunchpad),
             Action::NewInstance => {
                 let target = match &self.active.aumid {
                     Some(id) if apps::is_installed_app(id) => format!("{APPS_FOLDER}{id}"),

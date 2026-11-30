@@ -49,6 +49,25 @@ fn key(name: &str) -> Option<u16> {
     Some(code.0)
 }
 
+/// A shortcut split into modifier flags and one key, as `RegisterHotKey` wants it. At
+/// least one modifier is required, so a plain letter cannot be swallowed system wide.
+pub fn hotkey(shortcut: &str) -> Option<(HOT_KEY_MODIFIERS, u16)> {
+    let keys = parse(shortcut)?;
+    let mut modifiers = HOT_KEY_MODIFIERS(0);
+    let mut key = None;
+    for code in keys {
+        match VIRTUAL_KEY(code) {
+            VK_CONTROL => modifiers |= MOD_CONTROL,
+            VK_SHIFT => modifiers |= MOD_SHIFT,
+            VK_MENU => modifiers |= MOD_ALT,
+            VK_LWIN => modifiers |= MOD_WIN,
+            _ if key.is_none() => key = Some(code),
+            _ => return None,
+        }
+    }
+    (modifiers.0 != 0).then_some((modifiers, key?))
+}
+
 /// Presses the keys in order and releases them in reverse, into the focused window.
 pub fn send(shortcut: &str) {
     let Some(keys) = parse(shortcut) else {
@@ -95,6 +114,18 @@ mod tests {
     fn rejects_unknown_parts() {
         for bad in ["", "ctrl+", "ctrl+foo", "f25", "hyper+a"] {
             assert_eq!(parse(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn hotkeys_need_a_modifier_and_exactly_one_key() {
+        assert_eq!(
+            hotkey("ctrl+alt+space"),
+            Some((MOD_CONTROL | MOD_ALT, VK_SPACE.0))
+        );
+        assert_eq!(hotkey("win+f4"), Some((MOD_WIN, VK_F4.0)));
+        for bad in ["a", "ctrl+alt", "ctrl+a+b", ""] {
+            assert_eq!(hotkey(bad), None, "{bad}");
         }
     }
 }

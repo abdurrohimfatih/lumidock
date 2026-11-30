@@ -8,7 +8,7 @@ use std::cell::{Cell, RefCell};
 use std::error::Error;
 
 use common::config::{self, Config};
-use common::dock_file;
+use common::dock_file::{self, AppPin};
 use shell::taskbar::{self, ShowWatcher};
 use shell::tasks::{self, EventHooks};
 use ui::gfx::Gfx;
@@ -23,7 +23,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
-use crate::dock::{self, Dock, DockEvent};
+use crate::dock::{self, Dock, DockEvent, PreviewEvent};
+use crate::launchpad::{self, Launchpad, LaunchpadEvent};
 use crate::menubar::{self, BarEvent, MenuBar};
 use crate::panel::{Panel, PanelEvent};
 use crate::popup::{Anchor, Entry, Menu, Outcome, Popup, PopupEvent};
@@ -31,12 +32,15 @@ use crate::popup::{Anchor, Entry, Menu, Outcome, Popup, PopupEvent};
 const CONTROLLER_CLASS: PCWSTR = w!("ImDock.Controller");
 const INSTANCE_MUTEX: PCWSTR = w!(r"Local\ImDock.Instance");
 const HOTKEY_QUIT: i32 = 1;
+const HOTKEY_LAUNCHPAD: i32 = 2;
 const WM_APP_SHELL_CHANGE: u32 = WM_APP + 1;
 const WM_APP_TRAY: u32 = WM_APP + 2;
 const WM_APP_AUDIO: u32 = WM_APP + 3;
 const WM_APP_NETWORK: u32 = WM_APP + 4;
 const WM_APP_BLUETOOTH: u32 = WM_APP + 5;
 const WM_APP_WORKER: u32 = WM_APP + 6;
+const WM_APP_LAUNCHPAD: u32 = WM_APP + 7;
+const WM_APP_APPS: u32 = WM_APP + 8;
 
 const TIMER_HIDE: usize = 1;
 /// Window events come in bursts: act once, shortly after the first.
@@ -55,6 +59,11 @@ pub enum Command {
     Bar(BarEvent),
     Popup(PopupEvent),
     Panel(PanelEvent),
+    Preview(PreviewEvent),
+    Launchpad(LaunchpadEvent),
+    ToggleLaunchpad,
+    /// The app loader has results.
+    AppsLoaded,
     /// The system worker has answers.
     SystemReplies,
     WindowsChanged,
@@ -74,6 +83,7 @@ enum MenuOwner {
     Dock,
     /// The bar's actions, by entry.
     Bar(Menu<menubar::Action>),
+    Launchpad(Menu<launchpad::MenuAction>),
 }
 
 thread_local! {
@@ -125,6 +135,9 @@ extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
     match msg {
         WM_CLOSE => push(Command::Quit),
         WM_HOTKEY if wp.0 == HOTKEY_QUIT as usize => push(Command::Quit),
+        WM_HOTKEY if wp.0 == HOTKEY_LAUNCHPAD as usize => push(Command::ToggleLaunchpad),
+        WM_APP_LAUNCHPAD => push(Command::ToggleLaunchpad),
+        WM_APP_APPS => push(Command::AppsLoaded),
         WM_TIMER => {
             // The launch timer repeats until the dock stops it; the rest fire once.
             if wp.0 != dock::TIMER_LAUNCH {
@@ -239,6 +252,7 @@ struct App {
     menu_owner: Option<MenuOwner>,
     popup: Popup,
     panel: Panel,
+    launchpad: Launchpad,
     bar: Option<MenuBar>,
     dock: Dock,
     gfx: Gfx,
@@ -305,8 +319,12 @@ impl App {
 
     fn configure_dock(&mut self) -> Result<()> {
         self.theme = self.current_theme();
-        self.dock
-            .configure(&self.gfx, self.config.dock.clone(), self.theme)
+        self.dock.configure(
+            &self.gfx,
+            self.config.dock.clone(),
+            self.theme,
+            self.config.launchpad.show_in_dock,
+        )
     }
 
     /// Creates, reconfigures or removes the menu bar to match the settings.
@@ -356,7 +374,9 @@ impl App {
         log::info!("config reloaded");
         self.close_menu()?;
         let hide_changed = new.general.hide_taskbar != self.config.general.hide_taskbar;
-        let dock_changed = new.dock != self.config.dock;
+        let dock_changed = new.dock != self.config.dock
+            || new.launchpad.show_in_dock != self.config.launchpad.show_in_dock;
+        let hotkey_changed = new.launchpad.hotkey != self.config.launchpad.hotkey;
         let bar_changed = new.menubar != self.config.menubar;
         self.config = new;
         if hide_changed {
@@ -368,6 +388,9 @@ impl App {
         }
         if dock_changed {
             self.configure_dock()?;
+        }
+        if hotkey_changed {
+            register_launchpad_hotkey(self.controller, &self.config.launchpad.hotkey);
         }
         self.retheme()?;
         if bar_changed {
@@ -434,6 +457,11 @@ impl App {
                     bar.perform(action);
                 }
                 Ok(())
+            }
+            Some(MenuOwner::Launchpad(actions)) => {
+                let chosen = choice.and_then(|i| actions.action(i));
+                let request = self.launchpad.menu_closed(chosen);
+                self.launchpad_request(request)
             }
             None => Ok(()),
         }
@@ -503,6 +531,53 @@ impl App {
         }
     }
 
+    // ----- launchpad -----
+
+    fn toggle_launchpad(&mut self) -> Result<()> {
+        if self.launchpad.is_open() {
+            self.launchpad.close(true);
+            return Ok(());
+        }
+        self.close_menu()?;
+        let scale = unsafe { GetDpiForWindow(self.controller) }.max(96) as f32 / 96.0;
+        let hidden = self.config.launchpad.hidden.clone();
+        self.launchpad
+            .open(&self.gfx, self.theme, scale, primary_screen(), hidden)
+    }
+
+    fn launchpad_request(&mut self, request: Option<launchpad::Request>) -> Result<()> {
+        match request {
+            Some(launchpad::Request::Menu(menu, anchor)) => {
+                let entries = menu.entries.clone();
+                self.open_menu(MenuOwner::Launchpad(menu), entries, anchor)
+            }
+            Some(launchpad::Request::Pin(app)) => {
+                let target = app.target();
+                let pin = AppPin {
+                    name: app.name,
+                    exe: shell::apps::program_behind(&target).unwrap_or_default(),
+                    ids: vec![app.id],
+                    target,
+                    ..Default::default()
+                };
+                self.dock.add_pin(&self.gfx, pin)
+            }
+            None => Ok(()),
+        }
+    }
+
+    fn launchpad_event(&mut self, event: LaunchpadEvent) -> Result<()> {
+        // A click on the sheet while its menu is open only closes the menu.
+        if self.launchpad.is_menu_open() {
+            if matches!(event, LaunchpadEvent::Click(..)) {
+                self.close_menu()?;
+            }
+            return Ok(());
+        }
+        let request = self.launchpad.handle(&self.gfx, event)?;
+        self.launchpad_request(request)
+    }
+
     fn with_bar(&mut self, act: impl FnOnce(&mut MenuBar, &Gfx) -> Result<()>) -> Result<()> {
         match &mut self.bar {
             Some(bar) => act(bar, &self.gfx),
@@ -514,7 +589,7 @@ impl App {
 
     fn update_presence(&mut self) -> Result<()> {
         // While our menu has the focus, the "active window" tells nothing.
-        if self.popup.is_open() || self.panel.is_open() {
+        if self.popup.is_open() || self.panel.is_open() || self.launchpad.is_open() {
             return Ok(());
         }
         if let Some(bar) = &mut self.bar {
@@ -542,6 +617,17 @@ impl App {
             dock::TIMER_LAUNCH => self.dock.check_launches(&self.gfx),
             dock::TIMER_TRACK => self.dock.start_tracking(),
             dock::TIMER_NAMES => self.dock.prepare_names(&self.gfx),
+            dock::TIMER_PREVIEW => self.dock.preview_due(&self.gfx),
+            dock::TIMER_PREVIEW_HIDE => self.dock.hide_preview(),
+            dock::TIMER_PEEK => {
+                self.dock.peek_due();
+                Ok(())
+            }
+            dock::TIMER_PEEK_CHECK => {
+                self.dock.peek_check();
+                Ok(())
+            }
+            launchpad::TIMER_RELEASE => self.launchpad.release(),
             menubar::TIMER_CLOCK => self.with_bar(MenuBar::tick),
             _ => Ok(()),
         }
@@ -575,6 +661,7 @@ impl App {
             }
             Command::DisplayChanged => self
                 .close_menu()
+                .map(|()| self.launchpad.close(false))
                 .and_then(|()| self.dock.display_changed(&self.gfx))
                 .and_then(|()| self.with_bar(MenuBar::display_changed)),
             Command::Retheme => self.retheme(),
@@ -582,6 +669,10 @@ impl App {
             Command::Bar(event) => self.bar_event(event),
             Command::Popup(event) => self.popup_event(event),
             Command::Panel(event) => self.panel_event(event),
+            Command::Preview(event) => self.dock.preview_event(&self.gfx, event),
+            Command::Launchpad(event) => self.launchpad_event(event),
+            Command::ToggleLaunchpad => self.toggle_launchpad(),
+            Command::AppsLoaded => self.launchpad.loaded(&self.gfx),
             Command::SystemReplies => self.panel.collect(&self.gfx),
             Command::WindowsChanged => {
                 self.soon(TIMER_REFRESH, 120);
@@ -680,6 +771,55 @@ impl Drop for App {
     }
 }
 
+fn primary_screen() -> RECT {
+    unsafe {
+        RECT {
+            left: 0,
+            top: 0,
+            right: GetSystemMetrics(SM_CXSCREEN),
+            bottom: GetSystemMetrics(SM_CYSCREEN),
+        }
+    }
+}
+
+/// Replaces the Launchpad shortcut; empty text means none.
+fn register_launchpad_hotkey(controller: HWND, shortcut: &str) {
+    unsafe {
+        // Fails if none was registered, which is fine.
+        let _ = UnregisterHotKey(Some(controller), HOTKEY_LAUNCHPAD);
+    }
+    if shortcut.trim().is_empty() {
+        return;
+    }
+    let Some((modifiers, key)) = shell::keys::hotkey(shortcut) else {
+        log::warn!("launchpad hotkey {shortcut:?} is not a shortcut");
+        return;
+    };
+    let modifiers = modifiers | MOD_NOREPEAT;
+    let registered =
+        unsafe { RegisterHotKey(Some(controller), HOTKEY_LAUNCHPAD, modifiers, key.into()) };
+    if let Err(e) = registered {
+        log::warn!("launchpad hotkey {shortcut} is taken by another program: {e}");
+    }
+}
+
+/// `--launchpad`: ask the running instance to open or close Launchpad.
+pub fn toggle_launchpad_of_running_instance() {
+    unsafe {
+        let Ok(hwnd) = FindWindowW(CONTROLLER_CLASS, None) else {
+            log::info!("no running instance");
+            return;
+        };
+        // Lets it take the keyboard focus for the search field.
+        let mut pid = 0;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        let _ = AllowSetForegroundWindow(pid);
+        if let Err(e) = PostMessageW(Some(hwnd), WM_APP_LAUNCHPAD, WPARAM(0), LPARAM(0)) {
+            log::error!("could not reach the running instance: {e}");
+        }
+    }
+}
+
 fn create_controller() -> Result<HWND> {
     unsafe {
         let instance: HINSTANCE = GetModuleHandleW(None)?.into();
@@ -727,6 +867,7 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
     log::info!("starting {}", env!("CARGO_PKG_VERSION"));
 
     // Undo whatever an interrupted earlier run left behind.
+    shell::peek::cancel();
     taskbar::restore(&common::taskbar_state_file());
 
     config::ensure_exists(&common::config_file())?;
@@ -762,9 +903,20 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
     } else {
         None
     };
-    let dock = Dock::new(&gfx, controller, config.dock.clone(), theme, pins)?;
+    let dock = Dock::new(
+        &gfx,
+        controller,
+        config.dock.clone(),
+        theme,
+        pins,
+        config.launchpad.show_in_dock,
+    )?;
     shell::recycle::watch(controller, WM_APP_SHELL_CHANGE);
     let popup = Popup::new(&gfx)?;
+    let apps_loaded = system::Notify::new(controller, WM_APP_APPS);
+    // Created after the dock and bar, so it covers them.
+    let launchpad = Launchpad::new(&gfx, controller, theme, apps_loaded)?;
+    register_launchpad_hotkey(controller, &config.launchpad.hotkey);
     let notify = system::Notify::new(controller, WM_APP_WORKER);
     let panel = Panel::new(&gfx, controller, theme, notify)?;
     let mut app = App {
@@ -778,6 +930,7 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
         explorer: taskbar::explorer_pid(),
         menu_owner: None,
         popup,
+        launchpad,
         panel,
         bar,
         dock,
@@ -791,6 +944,13 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
         .and_then(|value| value.parse().ok())
     {
         app.dock.preview_pointer(&app.gfx, offset)?;
+    }
+    // For the peek test: peek at the previewed window without a pointer on it.
+    if std::env::var_os("IMDOCK_PREVIEW_PEEK").is_some() {
+        app.dock.peek_on_preview();
+    }
+    if let Ok(name) = std::env::var("IMDOCK_PREVIEW_ITEM") {
+        app.dock.preview_named(&app.gfx, &name)?;
     }
     app.run(&watch)?;
     log::info!("exiting");

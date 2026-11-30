@@ -29,6 +29,8 @@ pub fn run(pid: u32) {
         // Already gone, so restore right away.
         Err(e) => log::warn!("watchdog cannot open {pid}: {e}"),
     }
+    // A window peek survives the process that asked for it.
+    shell::peek::cancel();
     let state = common::taskbar_state_file();
     if state.exists() {
         log::warn!("process {pid} ended without restoring the taskbar");

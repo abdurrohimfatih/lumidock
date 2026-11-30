@@ -29,6 +29,7 @@ use windows::core::{Interface, Result, w};
 use windows_numerics::{Vector2, Vector3};
 
 use crate::app::{Command, push};
+use crate::scroll::Fine;
 use pages::{Action, Page, Snapshot, glyph};
 use widgets::{Layout, Rect, SliderId, Widget, Zone, size, slider_value};
 
@@ -81,7 +82,8 @@ extern "system" fn panel_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> L
             }
         }
         WM_CAPTURECHANGED => send(PanelEvent::CaptureLost),
-        WM_MOUSEWHEEL => {
+        // Sideways on a touchpad moves a slider too.
+        WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
             // Unlike the other messages, the position is in screen coordinates.
             let mut at = POINT {
                 x: x as i32,
@@ -90,8 +92,8 @@ extern "system" fn panel_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> L
             unsafe {
                 let _ = ScreenToClient(hwnd, &mut at);
             }
-            let notches = i32::from((wp.0 >> 16) as u16 as i16) / WHEEL_DELTA as i32;
-            send(PanelEvent::Wheel(at.x as f32, at.y as f32, notches));
+            let delta = i32::from((wp.0 >> 16) as u16 as i16);
+            send(PanelEvent::Wheel(at.x as f32, at.y as f32, delta));
         }
         WM_KEYDOWN => send(PanelEvent::Key(wp.0 as u16)),
         WM_ACTIVATE if (wp.0 & 0xFFFF) as u32 == WA_INACTIVE => send(PanelEvent::Deactivated),
@@ -167,6 +169,7 @@ pub struct Panel {
     bars: HashMap<SliderId, Bar>,
     pressed: Option<Rect>,
     dragging: Option<(SliderId, f32, f32)>,
+    wheel: Fine,
     open: bool,
     /// Gets the focus back when the panel is done.
     previous: isize,
@@ -209,6 +212,7 @@ impl Panel {
             bars: HashMap::new(),
             pressed: None,
             dragging: None,
+            wheel: Fine::default(),
             open: false,
             previous: 0,
             worker: None,
@@ -1005,10 +1009,11 @@ impl Panel {
                 }
             }
             PanelEvent::CaptureLost => self.dragging = None,
-            PanelEvent::Wheel(x, y, notches) => {
-                if let Some((_, Zone::Slide { id, .. })) = self.layout.hit(x, y).cloned() {
-                    let value =
-                        (self.current_value(id) + notches as f32 * WHEEL_STEP).clamp(0.0, 1.0);
+            PanelEvent::Wheel(x, y, delta) => {
+                if let Some((_, Zone::Slide { id, .. })) = self.layout.hit(x, y).cloned()
+                    && let Some(notches) = self.wheel.take(delta)
+                {
+                    let value = (self.current_value(id) + notches * WHEEL_STEP).clamp(0.0, 1.0);
                     self.slide(id, value, speaker)?;
                 }
             }

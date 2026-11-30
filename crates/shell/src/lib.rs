@@ -2,9 +2,11 @@
 
 pub mod appbar;
 pub mod apps;
+pub mod catalog;
 pub mod conflicts;
 pub mod import;
 pub mod keys;
+pub mod peek;
 pub mod recycle;
 pub mod session;
 pub mod taskbar;

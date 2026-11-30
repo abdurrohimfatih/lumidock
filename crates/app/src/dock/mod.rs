@@ -3,6 +3,7 @@
 
 mod layout;
 mod model;
+mod preview;
 mod view;
 mod visibility;
 
@@ -13,6 +14,7 @@ use common::config::{self, AutoHide};
 use common::dock_file::{self, AppPin, DockFile, Pin};
 use shell::appbar::{Edge, Strip};
 use shell::apps::{self, APPS_FOLDER, RECYCLE_BIN};
+use shell::peek::Peek;
 use shell::recycle;
 use shell::tasks::{self, Scanner, WindowInfo};
 use ui::gfx::{Face, Font, Gfx, Pixels};
@@ -35,6 +37,8 @@ use crate::app::{Command, push};
 use crate::popup::{Anchor, Menu};
 use layout::{Layout, Metrics};
 use model::{Item, Key, Kind};
+pub use preview::PreviewEvent;
+use preview::{Aim, Choice, Preview, Under};
 use view::{GLIDE, Glides, View};
 use visibility::Presence;
 
@@ -43,6 +47,15 @@ pub const TIMER_SETTLE: usize = 10;
 pub const TIMER_LAUNCH: usize = 11;
 pub const TIMER_TRACK: usize = 12;
 pub const TIMER_NAMES: usize = 13;
+pub const TIMER_PREVIEW: usize = 14;
+pub const TIMER_PREVIEW_HIDE: usize = 15;
+pub const TIMER_PEEK: usize = 16;
+pub const TIMER_PEEK_CHECK: usize = 17;
+const PEEK_CHECK_MS: u32 = 400;
+/// How long a preview outlives the pointer leaving it.
+const PREVIEW_GRACE_MS: u32 = 450;
+/// How long the pointer must rest on another icon before its preview takes over.
+const PREVIEW_SWITCH_MS: u32 = 180;
 
 const SETTLE_MS: u32 = 240;
 const LAUNCH_POLL_MS: u32 = 400;
@@ -267,6 +280,17 @@ pub struct Dock {
     presence: Presence,
     launching: HashMap<Key, Instant>,
     trash_empty: bool,
+    show_launchpad: bool,
+    preview: Preview,
+    /// The item the preview shows.
+    preview_item: Option<Key>,
+    /// Scheduled change: show that item's preview, or (`Some(None)`) close.
+    preview_next: Option<Option<Key>>,
+    /// The window being shown on screen from its thumbnail.
+    peek: Option<Peek>,
+    /// The window to peek at once the pointer has rested on its card.
+    peek_next: Option<isize>,
+    peek_requested: bool,
 }
 
 /// Reads `dock.toml`, creating it on first run from MyDockFinder's list if present.
@@ -338,6 +362,7 @@ impl Dock {
         settings: config::Dock,
         theme: Theme,
         pins: Vec<Pin>,
+        show_launchpad: bool,
     ) -> Result<Self> {
         let mut window = GlassWindow::new(gfx, w!("ImDock.Dock"), Some(dock_proc))?;
         let row = gfx.compositor.CreateContainerVisual()?;
@@ -348,7 +373,16 @@ impl Dock {
         window.animate(&gfx.compositor, GLIDE)?;
         unsafe { DragAcceptFiles(window.hwnd(), true) };
 
+        // Created after the dock window, so it is above it.
+        let preview = Preview::new(gfx)?;
         let mut dock = Self {
+            show_launchpad,
+            preview,
+            preview_item: None,
+            preview_next: None,
+            peek: None,
+            peek_next: None,
+            peek_requested: false,
             owner,
             strip: None,
             window,
@@ -527,6 +561,7 @@ impl Dock {
 
     /// Discards every visual and builds the dock again (new theme, size or settings).
     fn rebuild(&mut self, gfx: &Gfx) -> Result<()> {
+        self.close_preview();
         self.row.Children()?.RemoveAll()?;
         self.views.clear();
         self.icons.clear();
@@ -545,12 +580,15 @@ impl Dock {
     /// Rescans the open windows and updates the row.
     pub fn refresh(&mut self, gfx: &Gfx) -> Result<()> {
         let windows = self.scanner.scan();
-        let items = model::build(
+        let mut items = model::build(
             &self.pins,
             &windows,
             &mut self.order,
             self.settings.show_trash,
         );
+        if self.show_launchpad {
+            items.insert(0, model::launchpad());
+        }
         let same_row = items.len() == self.items.len()
             && items.iter().zip(&self.items).all(|(a, b)| a.key == b.key);
         self.items = items;
@@ -564,8 +602,14 @@ impl Dock {
             self.rearrange(gfx)?;
             // Names and window counts only: titles may be private.
             log::info!("dock: {}", self.describe());
+            if self.lead() > 0 {
+                // For the end-to-end test, which clicks it.
+                let x = self.screen.left + (self.center() + self.current.slots[0].center()) as i32;
+                log::info!("launchpad item at x={x}");
+            }
         }
-        self.update_indicators(gfx)
+        self.update_indicators(gfx)?;
+        self.update_preview(gfx)
     }
 
     /// Adds and removes visuals to match `items`, then places everything.
@@ -652,9 +696,26 @@ impl Dock {
             return name.clone();
         }
         match entry.kind {
+            Kind::Launchpad => "Launchpad".into(),
             Kind::Trash => "Recycle Bin".into(),
             _ => entry.windows.first().map(running_name).unwrap_or_default(),
         }
+    }
+
+    /// Items left of the pins, which pin positions do not count.
+    fn lead(&self) -> usize {
+        usize::from(
+            self.items
+                .first()
+                .is_some_and(|i| i.kind == Kind::Launchpad),
+        )
+    }
+
+    /// The pin position a pointer at window x would insert at.
+    fn insertion_at(&self, x: f32) -> usize {
+        layout::insertion(&self.current, x - self.center())
+            .saturating_sub(self.lead())
+            .min(self.pins.len())
     }
 
     /// Where the item's picture comes from, and whether to give it the uniform shape.
@@ -663,7 +724,8 @@ impl Dock {
         let uniform = self.settings.icon_mask;
         match entry.kind {
             Kind::Trash => (RECYCLE_BIN.into(), false),
-            Kind::Separator => (String::new(), false),
+            // Drawn by us; see `icon_for`.
+            Kind::Separator | Kind::Launchpad => (String::new(), false),
             Kind::Folder => match entry.pin.and_then(|i| self.pins.get(i)) {
                 Some(Pin::Folder { path, .. }) => (path.clone(), false),
                 _ => (String::new(), false),
@@ -686,8 +748,11 @@ impl Dock {
     }
 
     fn icon_for(&mut self, gfx: &Gfx, index: usize) -> Result<CompositionSurfaceBrush> {
-        let (source, uniform) = self.icon_source(index);
         let side = self.metrics.magnified.max(1.0);
+        if self.items[index].kind == Kind::Launchpad {
+            return gfx.launchpad_icon(side);
+        }
+        let (source, uniform) = self.icon_source(index);
         let key = (source, side as u32);
         if let Some(brush) = self.icons.get(&key) {
             return Ok(brush.clone());
@@ -807,7 +872,309 @@ impl Dock {
     // ----- auto-hide and input region -----
 
     fn in_use(&self) -> bool {
-        self.hovering || self.menu.is_some() || self.press.is_some()
+        self.hovering || self.menu.is_some() || self.press.is_some() || self.preview.is_open()
+    }
+
+    // ----- window previews -----
+
+    fn start_timer(&self, id: usize, delay_ms: u32) {
+        unsafe {
+            SetTimer(Some(self.owner), id, delay_ms, None);
+        }
+    }
+
+    fn stop_timer(&self, id: usize) {
+        unsafe {
+            let _ = KillTimer(Some(self.owner), id);
+        }
+    }
+
+    fn close_preview(&mut self) {
+        // Every way of closing the preview comes through here, so a peek never lingers.
+        self.end_peek();
+        self.cancel_pending_preview();
+        self.stop_timer(TIMER_PREVIEW_HIDE);
+        self.preview.close();
+        self.preview_item = None;
+    }
+
+    // ----- peeking at a window -----
+
+    fn end_peek(&mut self) {
+        if self.peek_next.take().is_some() {
+            self.stop_timer(TIMER_PEEK);
+        }
+        if self.peek.take().is_some() {
+            self.stop_timer(TIMER_PEEK_CHECK);
+            log::info!("peek off");
+        }
+    }
+
+    /// The pointer is on the card of `window` (or on none). The first peek waits a
+    /// moment; once peeking, moving to another card switches at once.
+    fn aim_peek(&mut self, window: Option<isize>) {
+        if !self.settings.peek {
+            return;
+        }
+        match (window, &mut self.peek) {
+            (Some(window), Some(peek)) => {
+                if peek.target() != window {
+                    peek.switch(window);
+                }
+            }
+            (Some(window), None) => {
+                if self.peek_next != Some(window) {
+                    self.peek_next = Some(window);
+                    self.start_timer(TIMER_PEEK, self.settings.peek_delay_ms);
+                }
+            }
+            // Between cards: keep what is shown, but start nothing new.
+            (None, _) => {
+                if self.peek_next.take().is_some() {
+                    self.stop_timer(TIMER_PEEK);
+                }
+            }
+        }
+    }
+
+    fn start_peek(&mut self, window: isize) {
+        self.peek = Peek::show(window, self.preview.hwnd());
+        if self.peek.is_some() {
+            log::info!("peek on");
+        }
+    }
+
+    pub fn peek_due(&mut self) {
+        if let Some(window) = self.peek_next.take()
+            && self.preview.is_open()
+        {
+            self.start_peek(window);
+            self.start_timer(TIMER_PEEK_CHECK, PEEK_CHECK_MS);
+        }
+    }
+
+    /// A safety net while peeking: should the "pointer left" notice ever get lost, the
+    /// desktop must not stay in outlines.
+    pub fn peek_check(&mut self) {
+        if self.peek.is_none() {
+            return;
+        }
+        if self.pointer_on_preview() {
+            self.start_timer(TIMER_PEEK_CHECK, PEEK_CHECK_MS);
+        } else {
+            self.end_peek();
+        }
+    }
+
+    /// For the end-to-end test: peek at the first window of the next preview, with no
+    /// pointer there (and so without the safety net).
+    pub fn peek_on_preview(&mut self) {
+        self.peek_requested = true;
+    }
+
+    fn pointer_on_preview(&self) -> bool {
+        let mut at = POINT::default();
+        unsafe { GetCursorPos(&mut at).is_ok() && WindowFromPoint(at) == self.preview.hwnd() }
+    }
+
+    fn cancel_pending_preview(&mut self) {
+        if self.preview_next.take().is_some() {
+            self.stop_timer(TIMER_PREVIEW);
+        }
+    }
+
+    /// `next` replaces the preview after `delay_ms`, unless the pointer moves elsewhere
+    /// first. Repeated moves over the same icon do not restart the wait.
+    fn schedule_preview(&mut self, next: Option<Key>, delay_ms: u32) {
+        let next = Some(next);
+        if self.preview_next != next {
+            self.preview_next = next;
+            self.start_timer(TIMER_PREVIEW, delay_ms);
+        }
+    }
+
+    /// What a preview should make of the pointer at (`x`, `y`).
+    fn under(&self, x: f32, y: f32) -> Under<Key> {
+        let Some(index) = self.hit(x, y) else {
+            return Under::Elsewhere;
+        };
+        let item = &self.items[index];
+        let shown = self.preview.is_open() && self.preview_item.as_ref() == Some(&item.key);
+        // The way to a wide preview slants across the tops of the neighbouring icons.
+        let size = self
+            .display_order()
+            .iter()
+            .position(|&i| i == index)
+            .map_or(self.metrics.icon, |p| self.current.slots[p].width);
+        let near_top = y < self.baseline() - size * 0.6;
+        match item.kind {
+            Kind::Separator => Under::Elsewhere,
+            _ if self.preview.is_open() && !shown && near_top => Under::Elsewhere,
+            Kind::App if !item.windows.is_empty() => Under::App(item.key.clone()),
+            _ => Under::Other,
+        }
+    }
+
+    /// The pointer moved on the dock.
+    fn aim_preview(&mut self, x: f32, y: f32) {
+        self.stop_timer(TIMER_PREVIEW_HIDE);
+        if !self.settings.previews {
+            return;
+        }
+        let shown = self
+            .preview
+            .is_open()
+            .then_some(())
+            .and(self.preview_item.as_ref());
+        match preview::aim(shown, &self.under(x, y)) {
+            Aim::Stay => self.cancel_pending_preview(),
+            Aim::Open(key) => self.schedule_preview(Some(key), self.settings.preview_delay_ms),
+            Aim::Switch(key) => self.schedule_preview(Some(key), PREVIEW_SWITCH_MS),
+            Aim::Dismiss => self.schedule_preview(None, PREVIEW_SWITCH_MS),
+        }
+    }
+
+    /// The wait is over: show or close what was scheduled.
+    pub fn preview_due(&mut self, gfx: &Gfx) -> Result<()> {
+        match self.preview_next.take() {
+            Some(Some(key)) => {
+                self.preview_item = Some(key);
+                self.show_preview(gfx)
+            }
+            Some(None) => {
+                self.close_preview();
+                Ok(())
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// Shows the preview of `preview_item` above its icon.
+    fn show_preview(&mut self, gfx: &Gfx) -> Result<()> {
+        let Some(index) = self
+            .preview_item
+            .as_ref()
+            .and_then(|key| self.items.iter().position(|i| i.key == *key))
+        else {
+            self.close_preview();
+            return Ok(());
+        };
+        if self.menu.is_some() || self.press.is_some() || self.presence != Presence::Shown {
+            return Ok(());
+        }
+        let Some(position) = self.display_order().iter().position(|&i| i == index) else {
+            return Ok(());
+        };
+        let slot = self.current.slots[position];
+        let center = self.screen.left + (self.center() + slot.center()) as i32;
+        // Above the largest an icon gets, so it never covers one and the way up to it
+        // does not move while the icons magnify.
+        let tallest = self.height - self.baseline() + self.metrics.magnified;
+        let icon_top = self.screen.bottom - tallest as i32;
+        let windows = self.items[index].windows.clone();
+        self.hide_label();
+        self.end_peek();
+        self.preview.show(
+            gfx,
+            &self.theme,
+            self.scale,
+            self.screen,
+            &windows,
+            center,
+            icon_top - self.px(8.0) as i32,
+        )?;
+        if std::mem::take(&mut self.peek_requested)
+            && let Some(first) = windows.first()
+        {
+            self.start_peek(first.hwnd);
+        }
+        Ok(())
+    }
+
+    /// The open windows changed: keep the preview truthful.
+    fn update_preview(&mut self, gfx: &Gfx) -> Result<()> {
+        if !self.preview.is_open() {
+            return Ok(());
+        }
+        let current: Option<Vec<isize>> = self
+            .preview_item
+            .as_ref()
+            .and_then(|key| self.items.iter().find(|i| i.key == *key))
+            .map(|item| item.windows.iter().map(|w| w.hwnd).collect());
+        let shown = self.preview.windows();
+        match current {
+            Some(windows) if !windows.is_empty() => {
+                // Order follows recent use and may change on its own: compare as sets.
+                let same =
+                    windows.len() == shown.len() && windows.iter().all(|w| shown.contains(w));
+                if same { Ok(()) } else { self.show_preview(gfx) }
+            }
+            _ => {
+                self.close_preview();
+                self.settle_later();
+                Ok(())
+            }
+        }
+    }
+
+    /// The grace period after the pointer left both dock and preview is over.
+    pub fn hide_preview(&mut self) -> Result<()> {
+        // "Left the dock" can be reported after "moved on the preview", so look where
+        // the pointer really is before taking the preview away from under it.
+        if self.pointer_on_preview() {
+            return Ok(());
+        }
+        self.close_preview();
+        self.settle_later();
+        Ok(())
+    }
+
+    pub fn preview_event(&mut self, gfx: &Gfx, event: PreviewEvent) -> Result<()> {
+        if !self.preview.is_open() {
+            return Ok(());
+        }
+        match event {
+            PreviewEvent::Move(x, y) => {
+                // Arrived: nothing scheduled on the way here applies any more.
+                self.cancel_pending_preview();
+                self.stop_timer(TIMER_PREVIEW_HIDE);
+                self.preview.hover(gfx, &self.theme, x, y)?;
+                self.aim_peek(self.preview.window_at(x, y));
+            }
+            PreviewEvent::Leave => {
+                // The desktop returns at once; the preview itself lingers a moment.
+                self.end_peek();
+                self.start_timer(TIMER_PREVIEW_HIDE, PREVIEW_GRACE_MS);
+            }
+            PreviewEvent::Click(x, y) | PreviewEvent::Dismiss(x, y) => {
+                let dismiss = matches!(event, PreviewEvent::Dismiss(..));
+                self.end_peek();
+                match self.preview.choice(x, y, dismiss) {
+                    Some(Choice::Activate(window)) => {
+                        self.close_preview();
+                        self.settle_later();
+                        tasks::activate(window);
+                    }
+                    // The preview updates once the window is gone.
+                    Some(Choice::Close(window)) => tasks::close(window),
+                    None => {}
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Adds an application chosen elsewhere (Launchpad) at the end of the pins.
+    pub fn add_pin(&mut self, gfx: &Gfx, pin: AppPin) -> Result<()> {
+        let known = self
+            .pins
+            .iter()
+            .any(|p| matches!(p, Pin::App(app) if app.target.eq_ignore_ascii_case(&pin.target)));
+        if known {
+            return Ok(());
+        }
+        self.pins.push(Pin::App(pin));
+        self.pins_changed(gfx)
     }
 
     pub fn update_presence(&mut self) -> Result<()> {
@@ -832,6 +1199,7 @@ impl Dock {
             Presence::Gone => {
                 self.window.set_visible(false);
                 self.hide_label();
+                self.close_preview();
                 return Ok(());
             }
             Presence::Shown => self.window.slide(0.0)?,
@@ -1086,6 +1454,12 @@ impl Dock {
         self.pointer = Some(x - self.center());
         self.relayout()?;
         let hit = self.hit(x, y);
+        self.aim_preview(x, y);
+        // The preview's titles say it better than a label would.
+        if self.preview.is_open() {
+            self.hide_label();
+            return Ok(());
+        }
         self.show_label(gfx, hit)
     }
 
@@ -1098,6 +1472,13 @@ impl Dock {
         self.hide_label();
         self.set_gliding(true)?;
         self.relayout()?;
+        if self.preview.is_open() {
+            self.cancel_pending_preview();
+            // Time to travel from the icon into the preview.
+            self.start_timer(TIMER_PREVIEW_HIDE, PREVIEW_GRACE_MS);
+        } else {
+            self.close_preview();
+        }
         self.settle_later();
         Ok(())
     }
@@ -1118,6 +1499,7 @@ impl Dock {
     }
 
     fn down(&mut self, x: f32, y: f32) -> Result<()> {
+        self.close_preview();
         let Some(index) = self.hit(x, y) else {
             return Ok(());
         };
@@ -1138,6 +1520,7 @@ impl Dock {
     fn drag(&mut self, x: f32, y: f32) -> Result<()> {
         let threshold = unsafe { GetSystemMetrics(SM_CXDRAG) }.max(4) as f32 * 1.5;
         let center = self.center();
+        let lead = self.lead();
         let Some(press) = self.press.as_mut() else {
             return Ok(());
         };
@@ -1163,11 +1546,12 @@ impl Dock {
             .collect();
         let resting = layout::layout(&others, &self.metrics, None);
         let pinned_others = self.pins.len() - usize::from(entry.pin.is_some());
-        let wanted = layout::insertion(&resting, x - center);
+        // Positions in the row; pins start after the leading items.
+        let wanted = layout::insertion(&resting, x - center).saturating_sub(lead);
         press.insert = if wanted <= pinned_others {
-            wanted
+            lead + wanted
         } else if entry.pin.is_some() {
-            pinned_others
+            lead + pinned_others
         } else {
             // A running app dragged elsewhere stays where it was.
             from
@@ -1224,14 +1608,15 @@ impl Dock {
     fn finish_drag(&mut self, gfx: &Gfx, index: usize, press: &Press, y: f32) -> Result<()> {
         let pulled_away = y < self.glass_top() - self.metrics.icon * 0.4;
         let pin = self.items[index].pin;
+        let insert = press.insert.saturating_sub(self.lead());
         match pin {
             Some(from) if pulled_away => {
                 self.pins.remove(from);
             }
-            Some(from) => model::move_pin(&mut self.pins, from, press.insert),
-            None if !pulled_away && press.insert <= self.pins.len() => {
+            Some(from) => model::move_pin(&mut self.pins, from, insert),
+            None if !pulled_away && insert <= self.pins.len() => {
                 match self.pin_from_running(index) {
-                    Some(new) => self.pins.insert(press.insert, new),
+                    Some(new) => self.pins.insert(insert, new),
                     None => return Ok(()),
                 }
             }
@@ -1289,9 +1674,16 @@ impl Dock {
         Ok(())
     }
 
-    pub fn configure(&mut self, gfx: &Gfx, settings: config::Dock, theme: Theme) -> Result<()> {
+    pub fn configure(
+        &mut self,
+        gfx: &Gfx,
+        settings: config::Dock,
+        theme: Theme,
+        show_launchpad: bool,
+    ) -> Result<()> {
         self.settings = settings;
         self.theme = theme;
+        self.show_launchpad = show_launchpad;
         self.rebuild(gfx)?;
         self.reserve();
         self.update_presence()?;
@@ -1364,6 +1756,7 @@ impl Dock {
                 }
             }
             Kind::Trash => apps::launch(self.owner, RECYCLE_BIN, "", false),
+            Kind::Launchpad => push(Command::ToggleLaunchpad),
             Kind::Separator => {}
         }
         Ok(())
@@ -1386,6 +1779,10 @@ impl Dock {
             return menu;
         };
         match entry.kind {
+            Kind::Launchpad => {
+                menu.item("Buka Launchpad", Action::Open);
+                menu.item("Pengaturan (config.toml)", Action::EditConfig);
+            }
             Kind::Trash => {
                 menu.item("Buka", Action::Open);
                 let full = !self.trash_empty;
@@ -1438,6 +1835,7 @@ impl Dock {
         if self.press.is_some() {
             return None;
         }
+        self.close_preview();
         let hit = self.hit(x, y);
         let actions = self.menu_entries(hit);
         let mut shown = Menu::new();
@@ -1495,7 +1893,7 @@ impl Dock {
                 self.trash_changed(gfx)?;
             }
             Action::AddSeparator => {
-                let at = layout::insertion(&self.current, x - self.center()).min(self.pins.len());
+                let at = self.insertion_at(x);
                 self.pins.insert(at, Pin::Separator);
                 self.pins_changed(gfx)?;
             }
@@ -1569,7 +1967,7 @@ impl Dock {
             }
             _ => {}
         }
-        let at = layout::insertion(&self.current, x - self.center()).min(self.pins.len());
+        let at = self.insertion_at(x);
         let new: Vec<Pin> = paths.iter().filter_map(|p| pin_for_path(p)).collect();
         if !new.is_empty() {
             self.pins.splice(at..at, new);
@@ -1599,5 +1997,23 @@ impl Dock {
         let x = self.center() + offset * self.scale;
         let y = self.baseline() - 4.0;
         self.moved(gfx, x, y)
+    }
+
+    /// Hovers the first item whose name contains `name`, as if the pointer rested there.
+    /// For screenshots of window previews.
+    pub fn preview_named(&mut self, gfx: &Gfx, name: &str) -> Result<()> {
+        let found = (0..self.items.len())
+            .find(|&i| self.items[i].kind == Kind::App && self.name_of(i).contains(name));
+        let Some(index) = found else {
+            log::info!("no dock item named like {name}");
+            return Ok(());
+        };
+        let x = self.center() + self.current.slots[index].center();
+        log::info!(
+            "previewing an item with {} window(s) at x={}",
+            self.items[index].windows.len(),
+            x as i32
+        );
+        self.moved(gfx, x, self.baseline() - 4.0)
     }
 }

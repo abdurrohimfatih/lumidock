@@ -4,6 +4,7 @@
 //! |---------------------|------------------------------------------|
 //! | (none)              | run                                      |
 //! | `--quit`            | ask the running instance to exit         |
+//! | `--launchpad`       | open or close Launchpad in that instance |
 //! | `--restore-taskbar` | bring the Windows taskbar back           |
 //! | `--watchdog <pid>`  | internal: restore after `<pid>` dies     |
 
@@ -12,9 +13,11 @@
 mod app;
 mod crash;
 mod dock;
+mod launchpad;
 mod menubar;
 mod panel;
 mod popup;
+mod scroll;
 mod watchdog;
 
 fn main() {
@@ -33,7 +36,11 @@ fn main() {
             }
         }
         Some("--quit") => app::quit_running_instance(),
-        Some("--restore-taskbar") => shell::taskbar::restore(&common::taskbar_state_file()),
+        Some("--launchpad") => app::toggle_launchpad_of_running_instance(),
+        Some("--restore-taskbar") => {
+            shell::peek::cancel();
+            shell::taskbar::restore(&common::taskbar_state_file());
+        }
         Some("--watchdog") => match args.next().and_then(|pid| pid.parse().ok()) {
             Some(pid) => watchdog::run(pid),
             None => log::error!("--watchdog needs a process id"),

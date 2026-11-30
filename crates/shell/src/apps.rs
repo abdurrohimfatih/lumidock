@@ -4,6 +4,7 @@ use std::path::Path;
 
 use windows::Win32::Foundation::{HWND, SIZE};
 use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::Storage::EnhancedStorage::PKEY_Link_TargetParsingPath;
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IPersistFile, STGM_READ,
@@ -235,4 +236,15 @@ pub fn launch(owner: HWND, target: &str, args: &str, elevated: bool) {
 /// Opens the containing folder with the file selected.
 pub fn reveal(owner: HWND, path: &str) {
     launch(owner, "explorer.exe", &format!("/select,\"{path}\""), false);
+}
+
+/// The executable behind an entry of the apps folder, if it is a desktop program.
+pub fn program_behind(source: &str) -> Option<String> {
+    let item: IShellItem2 = shell_item(source).ok()?;
+    unsafe {
+        let path = item.GetString(&PKEY_Link_TargetParsingPath).ok()?;
+        let text = path.to_string().ok();
+        CoTaskMemFree(Some(path.0.cast()));
+        text.filter(|t| t.to_ascii_lowercase().ends_with(".exe"))
+    }
 }

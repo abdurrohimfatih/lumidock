@@ -188,6 +188,19 @@ impl Gfx {
         }
     }
 
+    /// Ends text that does not fit with "…" instead of cutting a letter in half.
+    unsafe fn ellipsize(&self, layout: &IDWriteTextLayout) -> Result<()> {
+        unsafe {
+            let sign = self.dwrite.CreateEllipsisTrimmingSign(layout)?;
+            let options = DWRITE_TRIMMING {
+                granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                delimiter: 0,
+                delimiterCount: 0,
+            };
+            layout.SetTrimming(&options, &sign)
+        }
+    }
+
     /// Width of a single line of text, in pixels.
     pub fn text_width(&self, text: &str, font: Font) -> Result<f32> {
         let layout = self.layout(text, font)?;
@@ -216,6 +229,7 @@ impl Gfx {
                 Align::Right => DWRITE_TEXT_ALIGNMENT_TRAILING,
             })?;
             layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+            self.ellipsize(&layout)?;
         }
         self.surface(width, height, |dc| unsafe {
             // ClearType needs an opaque background; ours is transparent.
@@ -427,6 +441,58 @@ impl Gfx {
                 },
             )
         }
+    }
+
+    /// im-dock's own Launchpad icon: a light tile with nine coloured dots.
+    pub fn launchpad_icon(&self, side: f32) -> Result<CompositionSurfaceBrush> {
+        self.surface(side, side, |dc| unsafe {
+            let solid = |r: u8, g: u8, b: u8| {
+                dc.CreateSolidColorBrush(
+                    &color_f(Color {
+                        A: 255,
+                        R: r,
+                        G: g,
+                        B: b,
+                    }),
+                    None,
+                )
+            };
+            let tile_side = side * TILE;
+            let edge = (side - tile_side) / 2.0;
+            let tile = D2D1_ROUNDED_RECT {
+                rect: rect(edge, edge, tile_side),
+                radiusX: tile_side * CORNER,
+                radiusY: tile_side * CORNER,
+            };
+            dc.FillRoundedRectangle(&tile, &solid(232, 233, 238)?);
+            let colors = [
+                (255, 95, 87),
+                (255, 159, 10),
+                (255, 204, 0),
+                (52, 199, 89),
+                (0, 199, 190),
+                (0, 122, 255),
+                (88, 86, 214),
+                (175, 82, 222),
+                (142, 142, 147),
+            ];
+            let pitch = tile_side * 0.27;
+            let dot = tile_side * 0.19;
+            let start = side / 2.0 - pitch - dot / 2.0;
+            for (index, (r, g, b)) in colors.into_iter().enumerate() {
+                let shape = D2D1_ROUNDED_RECT {
+                    rect: rect(
+                        start + (index % 3) as f32 * pitch,
+                        start + (index / 3) as f32 * pitch,
+                        dot,
+                    ),
+                    radiusX: dot * 0.3,
+                    radiusY: dot * 0.3,
+                };
+                dc.FillRoundedRectangle(&shape, &solid(r, g, b)?);
+            }
+            Ok(())
+        })
     }
 
     /// An icon rendered into a `side` x `side` surface. With `uniform`, it gets the

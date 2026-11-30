@@ -27,6 +27,12 @@ auto_hide = "smart"
 # Seragamkan bentuk ikon seperti macOS
 icon_mask = true
 show_trash = true
+# Thumbnail jendela saat kursor diam di ikon
+previews = true
+preview_delay_ms = 450
+# Sorot thumbnail untuk melihat jendelanya di layar
+peek = true
+peek_delay_ms = 400
 
 [menubar]
 enabled = true
@@ -38,6 +44,13 @@ battery_percent = true
 show_search = true
 # Nama .exe yang ikon tray-nya tidak ditampilkan, mis. ["nusa.exe"]
 hidden_tray = []
+
+[launchpad]
+show_in_dock = true
+# Shortcut global; kosongkan untuk mematikan
+hotkey = "ctrl+alt+space"
+# Nama aplikasi yang tidak ditampilkan
+hidden = []
 "#;
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -47,6 +60,7 @@ pub struct Config {
     pub appearance: Appearance,
     pub dock: Dock,
     pub menubar: MenuBar,
+    pub launchpad: Launchpad,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -108,6 +122,12 @@ pub struct Dock {
     pub auto_hide: AutoHide,
     pub icon_mask: bool,
     pub show_trash: bool,
+    /// Thumbnails of an app's windows when the pointer rests on its icon.
+    pub previews: bool,
+    pub preview_delay_ms: u32,
+    /// Resting on a thumbnail shows that window itself on screen.
+    pub peek: bool,
+    pub peek_delay_ms: u32,
 }
 
 impl Default for Dock {
@@ -119,6 +139,10 @@ impl Default for Dock {
             auto_hide: AutoHide::Smart,
             icon_mask: true,
             show_trash: true,
+            previews: true,
+            preview_delay_ms: 450,
+            peek: true,
+            peek_delay_ms: 400,
         }
     }
 }
@@ -152,6 +176,26 @@ impl Default for MenuBar {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Launchpad {
+    pub show_in_dock: bool,
+    /// Global shortcut such as `ctrl+alt+space`; empty for none.
+    pub hotkey: String,
+    /// Names of applications not to list.
+    pub hidden: Vec<String>,
+}
+
+impl Default for Launchpad {
+    fn default() -> Self {
+        Self {
+            show_in_dock: true,
+            hotkey: "ctrl+alt+space".into(),
+            hidden: Vec::new(),
+        }
+    }
+}
+
 /// Parses and normalizes. A typo is an error, not silently ignored.
 pub fn parse(text: &str) -> Result<Config, String> {
     // Notepad may prepend a byte order mark.
@@ -174,6 +218,8 @@ pub fn parse(text: &str) -> Result<Config, String> {
     dock.icon_size = fix(dock.icon_size, 32.0, 96.0, Dock::default().icon_size);
     dock.magnified_size = fix(dock.magnified_size, dock.icon_size, 128.0, dock.icon_size);
     config.menubar.height = fix(config.menubar.height, 22.0, 44.0, MenuBar::default().height);
+    config.dock.preview_delay_ms = config.dock.preview_delay_ms.clamp(100, 3000);
+    config.dock.peek_delay_ms = config.dock.peek_delay_ms.clamp(0, 3000);
     Ok(config)
 }
 

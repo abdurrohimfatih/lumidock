@@ -14,7 +14,13 @@ param(
     [Nullable[int]]$MenuAt,
     # Click a status icon by name (Controls, Network, Volume, Battery, Bluetooth).
     # Names of networks and devices are replaced while this is used.
-    [string]$Status
+    [string]$Status,
+    # Open Launchpad (application names replaced).
+    [switch]$Launchpad,
+    # Open a test window and show its preview above the dock.
+    [switch]$Preview,
+    # Minimize the test window before previewing it.
+    [switch]$Minimized
 )
 $ErrorActionPreference = 'Stop'
 $exe = Join-Path $PSScriptRoot '..\target\release\im-dock.exe'
@@ -67,9 +73,37 @@ try {
     $backdrop.Show()
     Wait-Pumping 500
     if ($null -ne $Pointer) { $env:IMDOCK_PREVIEW_POINTER = "$Pointer" }
-    if ($Status) { $env:IMDOCK_REDACT = '1' }
+    if ($Status -or $Launchpad) { $env:IMDOCK_REDACT = '1' }
+    if ($Preview) {
+        # Our own window, listed by the taskbar, is what gets previewed: nothing of the user's.
+        $sample = New-Object System.Windows.Forms.Form
+        $sample.Text = 'im-dock test window'
+        $sample.StartPosition = 'Manual'
+        $sample.SetBounds(80, 80, 640, 400)
+        $sample.BackColor = [System.Drawing.Color]::SeaGreen
+        $label = New-Object System.Windows.Forms.Label
+        $label.Text = 'Jendela uji im-dock'
+        $label.Font = New-Object System.Drawing.Font('Segoe UI', 28)
+        $label.ForeColor = [System.Drawing.Color]::White
+        $label.AutoSize = $true
+        $label.Location = New-Object System.Drawing.Point(60, 140)
+        $sample.Controls.Add($label)
+        $sample.Show()
+        Wait-Pumping 800
+        if ($Minimized) { $sample.WindowState = 'Minimized'; Wait-Pumping 800 }
+        $env:IMDOCK_PREVIEW_ITEM = 'PowerShell'
+    }
     Start-Process $exe
     Wait-Pumping 4000
+    if ($Launchpad) {
+        Start-Process $exe -ArgumentList '--launchpad' -Wait
+        Wait-Pumping 6000
+    }
+    if ($Preview) {
+        $log = Get-Content (Join-Path $env:LOCALAPPDATA 'im-dock\im-dock.log') | Where-Object { $_ -match 'previewing an item with' } | Select-Object -Last 1
+        # More than our test window would mean someone's own console is in the preview.
+        if ($log -notmatch 'with 1 window') { throw "not capturing: the preview holds more than the test window ($log)" }
+    }
     if ($null -ne $MenuAt) {
         $bar = [Win]::FindWindow('ImDock.MenuBar', [NullString]::Value)
         [void][Win]::PostMessage($bar, 0x202, [IntPtr]::Zero, [IntPtr]((17 -shl 16) -bor $MenuAt))
@@ -98,9 +132,10 @@ try {
     "window at bottom corner:  $([Win]::ClassAt(20, $screen.Height - 20))"
 }
 finally {
-    Remove-Item Env:\IMDOCK_PREVIEW_POINTER -ErrorAction SilentlyContinue
+    Remove-Item Env:\IMDOCK_PREVIEW_POINTER, Env:\IMDOCK_PREVIEW_ITEM -ErrorAction SilentlyContinue
     Start-Process $exe -ArgumentList '--quit' -Wait
     Wait-Pumping 1500
+    if ($sample) { $sample.Close() }
     $backdrop.Close()
 }
 "saved $Out"
