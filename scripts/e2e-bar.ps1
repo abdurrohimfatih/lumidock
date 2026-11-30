@@ -106,6 +106,15 @@ try {
     Wait-Pumping 1200
     $popup = [Win]::FindWindow('ImDock.Popup', [NullString]::Value)
     Assert-That 'menu is open' ([Win]::IsWindowVisible($popup))
+    # The program name starts right after the logo. Switching used to close the new menu.
+    Send-Click 60 0x202
+    Wait-Pumping 1200
+    Assert-That 'clicking another title switches menus' ([Win]::IsWindowVisible($popup))
+    Send-Click 60 0x202
+    Wait-Pumping 800
+    Assert-That 'clicking the same title closes it' (-not [Win]::IsWindowVisible($popup))
+    Send-Click 25 0x202
+    Wait-Pumping 1200
     # Escape. No entry is ever chosen: the menu holds the power actions.
     [void][Win]::PostMessage($popup, 0x100, [IntPtr]0x1B, [IntPtr]::Zero)
     Wait-Pumping 800

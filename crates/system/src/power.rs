@@ -34,6 +34,13 @@ pub fn battery() -> Option<Battery> {
     )
 }
 
+/// Seconds of battery left, when Windows has an estimate.
+pub fn remaining_seconds() -> Option<u32> {
+    let mut status = SYSTEM_POWER_STATUS::default();
+    unsafe { GetSystemPowerStatus(&mut status) }.ok()?;
+    (status.BatteryLifeTime != u32::MAX).then_some(status.BatteryLifeTime)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

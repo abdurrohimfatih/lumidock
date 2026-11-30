@@ -2,7 +2,7 @@
 
 Pengganti taskbar Windows bergaya macOS. Rencana lengkap: [docs/PLAN.md](docs/PLAN.md).
 
-**Status:** Tahap 3 (Menu bar). Yang sudah, belum, dan catatan: [docs/STAGE3.md](docs/STAGE3.md), [docs/STAGE2.md](docs/STAGE2.md).
+**Status:** Tahap 4 (Control Center). Yang sudah, belum, dan catatan: [docs/STAGE4.md](docs/STAGE4.md), [STAGE3](docs/STAGE3.md), [STAGE2](docs/STAGE2.md).
 
 ## Menjalankan
 
@@ -35,6 +35,8 @@ cargo clippy --workspace --all-targets
 .\scripts\e2e-taskbar.ps1   # menyembunyikan/memulihkan taskbar sungguhan
 .\scripts\e2e-dock.ps1      # perilaku Dock tanpa mouse
 .\scripts\e2e-bar.ps1       # menu bar, tray, ruang layar
+.\scripts\e2e-panel.ps1     # control center (mengubah kecerahan lalu mengembalikannya)
+cargo test -p system --test hardware -- --ignored --nocapture --test-threads=1
 .\scripts\measure.ps1       # RAM, handle, thread, CPU idle
 ```
 

@@ -11,7 +11,10 @@ param(
     # Capture the top of the screen (menu bar) instead of the bottom (dock).
     [switch]$Top,
     # Open the menu of the bar segment at this screen x (physical pixels).
-    [Nullable[int]]$MenuAt
+    [Nullable[int]]$MenuAt,
+    # Click a status icon by name (Controls, Network, Volume, Battery, Bluetooth).
+    # Names of networks and devices are replaced while this is used.
+    [string]$Status
 )
 $ErrorActionPreference = 'Stop'
 $exe = Join-Path $PSScriptRoot '..\target\release\im-dock.exe'
@@ -64,12 +67,22 @@ try {
     $backdrop.Show()
     Wait-Pumping 500
     if ($null -ne $Pointer) { $env:IMDOCK_PREVIEW_POINTER = "$Pointer" }
+    if ($Status) { $env:IMDOCK_REDACT = '1' }
     Start-Process $exe
     Wait-Pumping 4000
     if ($null -ne $MenuAt) {
         $bar = [Win]::FindWindow('ImDock.MenuBar', [NullString]::Value)
         [void][Win]::PostMessage($bar, 0x202, [IntPtr]::Zero, [IntPtr]((17 -shl 16) -bor $MenuAt))
         Wait-Pumping 1200
+    }
+
+    if ($Status) {
+        $log = Get-Content (Join-Path $env:LOCALAPPDATA 'im-dock\im-dock.log') | Where-Object { $_ -match 'menu bar: ' } | Select-Object -Last 1
+        if ($log -notmatch "$Status@(\d+)") { throw "no $Status icon on the bar" }
+        $bar = [Win]::FindWindow('ImDock.MenuBar', [NullString]::Value)
+        [void][Win]::PostMessage($bar, 0x202, [IntPtr]::Zero, [IntPtr]((17 -shl 16) -bor [int]$Matches[1]))
+        # Networks and devices take a few seconds to list.
+        Wait-Pumping 6000
     }
 
     $bitmap = New-Object System.Drawing.Bitmap $screen.Width, $Height

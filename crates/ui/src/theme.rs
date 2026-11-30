@@ -2,6 +2,7 @@
 
 use common::config::{Appearance, ThemeMode};
 use windows::UI::Color;
+use windows::UI::ViewManagement::{UIColorType, UISettings};
 use windows::Win32::System::Registry::*;
 use windows::core::w;
 
@@ -27,6 +28,17 @@ pub fn system_prefers_dark() -> bool {
         )
     };
     result.is_ok() && light == 0
+}
+
+/// The accent colour chosen in Windows; macOS blue if it cannot be read.
+pub fn system_accent() -> Color {
+    let read = || UISettings::new()?.GetColorValue(UIColorType::Accent);
+    read().unwrap_or(Color {
+        A: 255,
+        R: 0,
+        G: 122,
+        B: 255,
+    })
 }
 
 impl Theme {

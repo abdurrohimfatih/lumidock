@@ -34,6 +34,7 @@ use windows::core::{Result, w};
 use windows_numerics::{Vector2, Vector3};
 
 use crate::app::{Command, push};
+use crate::panel::pages::Page;
 use crate::popup::{Anchor, Menu};
 use menus::Profiles;
 
@@ -157,9 +158,16 @@ pub enum Action {
 }
 
 /// A menu the bar wants shown.
-pub struct Request {
+pub struct MenuRequest {
     pub menu: Menu<Action>,
     pub anchor: Anchor,
+}
+
+/// What a click on the bar asks the application to show.
+pub enum Request {
+    Menu(MenuRequest),
+    /// A page of the control center, with the screen position of its top right corner.
+    Panel(Page, (i32, i32)),
 }
 
 struct ActiveApp {
@@ -912,7 +920,7 @@ impl MenuBar {
                 self.hover = hit.clone();
                 match &hit {
                     // With a menu open, sliding along the titles switches menus.
-                    Some(id) if self.open.is_some() && id.has_menu() => {
+                    Some(id) if self.open.as_ref().is_some_and(Id::has_menu) && id.has_menu() => {
                         if self.open.as_ref() != Some(id) {
                             return self.menu_for(id.clone());
                         }
@@ -943,10 +951,6 @@ impl MenuBar {
         Ok(None)
     }
 
-    fn open_settings(&self, page: &str) {
-        apps::launch(self.controller, page, "", false);
-    }
-
     fn press(&mut self, id: Id, button: Button) -> Result<Option<Request>> {
         if id.has_menu() {
             if button == Button::Left {
@@ -958,21 +962,27 @@ impl MenuBar {
             self.tray_click(key, button);
             return Ok(None);
         }
+        let page = match (&id, button) {
+            (Id::Controls, Button::Left) => Some(Page::Overview),
+            (Id::Network, Button::Left) => Some(Page::Wifi),
+            (Id::Volume, Button::Left) => Some(Page::Sound),
+            (Id::Battery, Button::Left) => Some(Page::Battery),
+            (Id::Bluetooth, Button::Left) => Some(Page::Bluetooth),
+            _ => None,
+        };
+        if let Some(page) = page {
+            return self.panel_for(id, page);
+        }
         match (id, button) {
             (Id::Volume, Button::Right | Button::Middle) => {
                 if let Some(speaker) = &self.speaker {
                     speaker.toggle_mute();
                 }
             }
-            // Until the control center exists, these open Windows' own panels.
+            // Windows keeps its notifications to itself, so show its own panel.
             (Id::Clock, Button::Left) => keys::send("win+n"),
-            (Id::Controls, Button::Left) => keys::send("win+a"),
             (Id::Search, Button::Left) => keys::send("win+s"),
             (Id::Language, Button::Left) => keys::send("win+space"),
-            (Id::Network, Button::Left) => self.open_settings("ms-settings:network"),
-            (Id::Volume, Button::Left) => self.open_settings("ms-settings:sound"),
-            (Id::Battery, Button::Left) => self.open_settings("ms-settings:powersleep"),
-            (Id::Bluetooth, Button::Left) => self.open_settings("ms-settings:bluetooth"),
             _ => {}
         }
         Ok(None)
@@ -1103,21 +1113,41 @@ impl MenuBar {
         let Some((menu, x)) = menu.zip(self.segment(&id).and_then(|s| s.x)) else {
             return Ok(None);
         };
-        self.hide_tooltip()?;
-        self.open = Some(id);
-        self.update_highlight()?;
-        Ok(Some(Request {
+        self.mark_open(id)?;
+        Ok(Some(Request::Menu(MenuRequest {
             menu,
             anchor: Anchor {
                 x: self.screen.left + x as i32,
                 y: self.screen.top + (self.height + self.px(4.0)) as i32,
                 above: false,
             },
-        }))
+        })))
     }
 
-    pub fn is_menu_open(&self) -> bool {
-        self.open.is_some()
+    fn mark_open(&mut self, id: Id) -> Result<()> {
+        self.hide_tooltip()?;
+        self.open = Some(id);
+        self.update_highlight()
+    }
+
+    fn panel_for(&mut self, id: Id, page: Page) -> Result<Option<Request>> {
+        let Some((x, width)) = self.segment(&id).and_then(|s| s.x.map(|x| (x, s.width))) else {
+            return Ok(None);
+        };
+        self.mark_open(id)?;
+        let corner = (
+            self.screen.left + (x + width) as i32 + self.px(4.0) as i32,
+            self.screen.top + (self.height + self.px(6.0)) as i32,
+        );
+        Ok(Some(Request::Panel(page, corner)))
+    }
+
+    pub fn speaker(&self) -> Option<&Speaker> {
+        self.speaker.as_ref()
+    }
+
+    pub fn screen(&self) -> (RECT, f32) {
+        (self.screen, self.scale)
     }
 
     /// Clicking the title of the open menu closes it instead of opening it again.
@@ -1185,11 +1215,27 @@ impl MenuBar {
                 .filter(|s| s.x.is_some() && matches!(s.id, Id::Tray(_)) == tray)
                 .count()
         };
+        // Where the status icons sit, for the end-to-end test.
+        let status: Vec<String> = self
+            .segments
+            .iter()
+            .filter(|s| {
+                matches!(
+                    s.id,
+                    Id::Controls | Id::Network | Id::Volume | Id::Battery | Id::Bluetooth
+                )
+            })
+            .filter_map(|s| {
+                let centre = self.screen.left + (s.x? + s.width / 2.0) as i32;
+                Some(format!("{:?}@{centre}", s.id))
+            })
+            .collect();
         format!(
-            "app={} segments={} tray_icons={}",
+            "app={} segments={} tray_icons={} status: {}",
             self.active.name,
             count(false),
             count(true),
+            status.join(" ")
         )
     }
 }

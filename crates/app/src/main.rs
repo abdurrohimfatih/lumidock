@@ -13,6 +13,7 @@ mod app;
 mod crash;
 mod dock;
 mod menubar;
+mod panel;
 mod popup;
 mod watchdog;
 

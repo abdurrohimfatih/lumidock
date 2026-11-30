@@ -3,9 +3,15 @@
 
 pub mod audio;
 pub mod bluetooth;
+pub mod brightness;
+pub mod display;
+pub mod media;
 pub mod network;
 pub mod power;
+pub mod radios;
 pub mod time;
+pub mod wifi;
+pub mod worker;
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;

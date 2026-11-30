@@ -13,16 +13,12 @@
 - Menu bergaya kaca (juga dipakai Dock), bisa dengan panah/Enter/Esc
 - Bar hilang saat aplikasi fullscreen
 
-## Sementara, menunggu Control Center (tahap 4)
+## Klik ikon status
 
-| Klik | Membuka |
-|---|---|
-| jam | panel notifikasi Windows (Win+N) |
-| ikon pengaturan cepat | Quick Settings Windows (Win+A) |
-| cari | pencarian Windows (Win+S) |
-| jaringan, volume, baterai, Bluetooth | halaman Settings terkait |
+Sejak tahap 4 membuka Control Center (lihat STAGE4.md). Jam membuka panel notifikasi
+Windows (Win+N), ikon cari membuka pencarian Windows (Win+S).
 
-Belum ada: indikator media/lirik.
+Belum ada: indikator media/lirik di bar.
 
 ## Cara kerja tray
 

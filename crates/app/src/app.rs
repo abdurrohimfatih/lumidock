@@ -25,6 +25,7 @@ use windows::core::*;
 
 use crate::dock::{self, Dock, DockEvent};
 use crate::menubar::{self, BarEvent, MenuBar};
+use crate::panel::{Panel, PanelEvent};
 use crate::popup::{Anchor, Entry, Menu, Outcome, Popup, PopupEvent};
 
 const CONTROLLER_CLASS: PCWSTR = w!("ImDock.Controller");
@@ -35,6 +36,7 @@ const WM_APP_TRAY: u32 = WM_APP + 2;
 const WM_APP_AUDIO: u32 = WM_APP + 3;
 const WM_APP_NETWORK: u32 = WM_APP + 4;
 const WM_APP_BLUETOOTH: u32 = WM_APP + 5;
+const WM_APP_WORKER: u32 = WM_APP + 6;
 
 const TIMER_HIDE: usize = 1;
 /// Window events come in bursts: act once, shortly after the first.
@@ -52,6 +54,9 @@ pub enum Command {
     Dock(DockEvent),
     Bar(BarEvent),
     Popup(PopupEvent),
+    Panel(PanelEvent),
+    /// The system worker has answers.
+    SystemReplies,
     WindowsChanged,
     ForegroundChanged,
     ForegroundMoved,
@@ -136,6 +141,7 @@ extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         WM_APP_AUDIO => push(Command::AudioChanged(wp.0)),
         WM_APP_NETWORK => push(Command::NetworkChanged),
         WM_APP_BLUETOOTH => push(Command::BluetoothChanged(wp.0)),
+        WM_APP_WORKER => push(Command::SystemReplies),
         // Percentage, cable and power source changes all arrive as this.
         WM_POWERBROADCAST if wp.0 as u32 == PBT_APMPOWERSTATUSCHANGE => {
             push(Command::PowerChanged);
@@ -232,6 +238,7 @@ struct App {
     explorer: Option<u32>,
     menu_owner: Option<MenuOwner>,
     popup: Popup,
+    panel: Panel,
     bar: Option<MenuBar>,
     dock: Dock,
     gfx: Gfx,
@@ -384,9 +391,34 @@ impl App {
             .open(&self.gfx, &self.theme, scale, screen, entries, anchor)
     }
 
+    /// Closes the drop-down menu and the control center, whichever is open.
     fn close_menu(&mut self) -> Result<()> {
         self.popup.close();
+        if self.panel.is_open() {
+            self.panel.close();
+            self.panel_closed()?;
+        }
         self.menu_finished(None)
+    }
+
+    fn panel_closed(&mut self) -> Result<()> {
+        match &mut self.bar {
+            Some(bar) => bar.menu_closed(),
+            None => Ok(()),
+        }
+    }
+
+    fn panel_event(&mut self, event: PanelEvent) -> Result<()> {
+        let speaker = self.bar.as_ref().and_then(MenuBar::speaker);
+        if self.panel.handle(&self.gfx, event, speaker)? {
+            self.panel_closed()?;
+        }
+        Ok(())
+    }
+
+    fn panel_system_changed(&mut self) -> Result<()> {
+        let speaker = self.bar.as_ref().and_then(MenuBar::speaker);
+        self.panel.system_changed(&self.gfx, speaker)
     }
 
     /// The popup is gone; tell its owner what was chosen.
@@ -418,7 +450,7 @@ impl App {
     fn dock_event(&mut self, event: DockEvent) -> Result<()> {
         // A click on the dock closes whatever menu is open.
         let click = matches!(event, DockEvent::Down(..) | DockEvent::Menu(..));
-        if click && self.menu_owner.is_some() {
+        if click && (self.menu_owner.is_some() || self.panel.is_open()) {
             self.close_menu()?;
         }
         if let Some(request) = self.dock.handle(&self.gfx, event)? {
@@ -438,17 +470,37 @@ impl App {
         if bar.is_open_title(&event) {
             return self.close_menu();
         }
-        if press && bar.is_menu_open() {
-            self.close_menu()?;
-        }
         let Some(bar) = &mut self.bar else {
             return Ok(());
         };
-        if let Some(request) = bar.handle(&self.gfx, event)? {
-            let entries = request.menu.entries.clone();
-            self.open_menu(MenuOwner::Bar(request.menu), entries, request.anchor)?;
+        // Moving from one drop-down to another replaces it: closing first would lose
+        // track of which segment is open and flicker the focus.
+        match bar.handle(&self.gfx, event)? {
+            Some(menubar::Request::Menu(request)) => {
+                self.panel.close();
+                let entries = request.menu.entries.clone();
+                self.open_menu(MenuOwner::Bar(request.menu), entries, request.anchor)
+            }
+            Some(menubar::Request::Panel(page, corner)) => {
+                let (screen, scale) = bar.screen();
+                self.popup.close();
+                self.menu_owner = None;
+                self.panel.open(
+                    &self.gfx,
+                    self.theme,
+                    scale,
+                    screen,
+                    page,
+                    corner,
+                    bar.speaker(),
+                )
+            }
+            // A click on something else on the bar dismisses what is floating.
+            None if press && (self.menu_owner.is_some() || self.panel.is_open()) => {
+                self.close_menu()
+            }
+            None => Ok(()),
         }
-        Ok(())
     }
 
     fn with_bar(&mut self, act: impl FnOnce(&mut MenuBar, &Gfx) -> Result<()>) -> Result<()> {
@@ -462,7 +514,7 @@ impl App {
 
     fn update_presence(&mut self) -> Result<()> {
         // While our menu has the focus, the "active window" tells nothing.
-        if self.popup.is_open() {
+        if self.popup.is_open() || self.panel.is_open() {
             return Ok(());
         }
         if let Some(bar) = &mut self.bar {
@@ -529,6 +581,8 @@ impl App {
             Command::Dock(event) => self.dock_event(event),
             Command::Bar(event) => self.bar_event(event),
             Command::Popup(event) => self.popup_event(event),
+            Command::Panel(event) => self.panel_event(event),
+            Command::SystemReplies => self.panel.collect(&self.gfx),
             Command::WindowsChanged => {
                 self.soon(TIMER_REFRESH, 120);
                 Ok(())
@@ -548,12 +602,16 @@ impl App {
                 Ok(())
             }
             Command::TrayChanged => self.with_bar(MenuBar::tray_changed),
-            Command::AudioChanged(what) => self.with_bar(|bar, gfx| bar.audio_changed(gfx, what)),
+            Command::AudioChanged(what) => self
+                .with_bar(|bar, gfx| bar.audio_changed(gfx, what))
+                .and_then(|()| self.panel_system_changed()),
             Command::NetworkChanged => self.with_bar(MenuBar::network_changed),
             Command::BluetoothChanged(state) => {
                 self.with_bar(|bar, gfx| bar.bluetooth_changed(gfx, state))
             }
-            Command::PowerChanged => self.with_bar(MenuBar::power_changed),
+            Command::PowerChanged => self
+                .with_bar(MenuBar::power_changed)
+                .and_then(|()| self.panel_system_changed()),
             Command::Timer(id) => self.timer(id),
         };
         // One failed feature must not take the whole application down.
@@ -707,6 +765,8 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
     let dock = Dock::new(&gfx, controller, config.dock.clone(), theme, pins)?;
     shell::recycle::watch(controller, WM_APP_SHELL_CHANGE);
     let popup = Popup::new(&gfx)?;
+    let notify = system::Notify::new(controller, WM_APP_WORKER);
+    let panel = Panel::new(&gfx, controller, theme, notify)?;
     let mut app = App {
         controller,
         config,
@@ -718,6 +778,7 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
         explorer: taskbar::explorer_pid(),
         menu_owner: None,
         popup,
+        panel,
         bar,
         dock,
         gfx,

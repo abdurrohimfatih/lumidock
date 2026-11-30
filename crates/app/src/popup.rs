@@ -202,6 +202,11 @@ impl Popup {
         self.open
     }
 
+    fn has_focus(&self) -> bool {
+        let active = unsafe { GetForegroundWindow() };
+        active == self.window.hwnd()
+    }
+
     pub fn open(
         &mut self,
         gfx: &Gfx,
@@ -421,7 +426,8 @@ impl Popup {
                 None
             }
             PopupEvent::Click(y) => self.at(y).map(Outcome::Chosen),
-            PopupEvent::Deactivated => Some(Outcome::Dismissed),
+            // A notice from before the menu was reopened must not close it again.
+            PopupEvent::Deactivated => (!self.has_focus()).then_some(Outcome::Dismissed),
             PopupEvent::Key(key) => match VIRTUAL_KEY(key) {
                 VK_ESCAPE => Some(Outcome::Dismissed),
                 VK_RETURN | VK_SPACE => self.selected.map(Outcome::Chosen),
