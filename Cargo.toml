@@ -1,0 +1,26 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "spikes"]
+default-members = ["crates/*"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+
+[workspace.dependencies]
+windows = "0.62.2"
+windows-core = "0.62"
+windows-numerics = "0.3"
+log = { version = "0.4", features = ["std"] }
+serde = { version = "1", features = ["derive"] }
+toml = "0.9"
+common = { path = "crates/common" }
+shell = { path = "crates/shell" }
+ui = { path = "crates/ui" }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+# Keep line tables (in a separate .pdb) so crash backtraces name the source line.
+debug = "line-tables-only"

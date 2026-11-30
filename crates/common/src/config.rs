@@ -1,0 +1,143 @@
+//! `config.toml`. Every field has a default, so a partial file is valid.
+
+use std::path::Path;
+
+use serde::Deserialize;
+
+/// Written on first run. Comments are for the user, so it is text rather than serialized.
+pub const TEMPLATE: &str = r#"# im-dock. Perubahan langsung berlaku setelah file disimpan.
+
+[general]
+# Sembunyikan taskbar Windows selama im-dock berjalan.
+hide_taskbar = true
+
+[appearance]
+# "auto" (ikuti Windows), "light", atau "dark"
+theme = "auto"
+# 0.0 = paling pekat, 1.0 = paling bening
+transparency = 0.5
+"#;
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    pub general: General,
+    pub appearance: Appearance,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct General {
+    pub hide_taskbar: bool,
+}
+
+impl Default for General {
+    fn default() -> Self {
+        Self { hide_taskbar: true }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeMode {
+    #[default]
+    Auto,
+    Light,
+    Dark,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Appearance {
+    pub theme: ThemeMode,
+    pub transparency: f32,
+}
+
+impl Default for Appearance {
+    fn default() -> Self {
+        Self {
+            theme: ThemeMode::Auto,
+            transparency: 0.5,
+        }
+    }
+}
+
+/// Parses and normalizes. A typo is an error, not silently ignored.
+pub fn parse(text: &str) -> Result<Config, String> {
+    // Notepad may prepend a byte order mark.
+    let mut config: Config =
+        toml::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())?;
+    let transparency = &mut config.appearance.transparency;
+    *transparency = if transparency.is_finite() {
+        transparency.clamp(0.0, 1.0)
+    } else {
+        Appearance::default().transparency
+    };
+    Ok(config)
+}
+
+pub fn load(path: &Path) -> Result<Config, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    parse(&text)
+}
+
+/// Creates the file from [`TEMPLATE`] unless it already exists.
+pub fn ensure_exists(path: &Path) -> std::io::Result<()> {
+    if path.exists() {
+        return Ok(());
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(path, TEMPLATE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn template_matches_the_defaults() {
+        assert_eq!(parse(TEMPLATE), Ok(Config::default()));
+    }
+
+    #[test]
+    fn partial_file_keeps_other_defaults() {
+        let config = parse("\u{feff}[appearance]\ntheme = \"light\"\n").unwrap();
+        assert_eq!(config.appearance.theme, ThemeMode::Light);
+        assert_eq!(config.appearance.transparency, 0.5);
+        assert!(config.general.hide_taskbar);
+    }
+
+    #[test]
+    fn transparency_is_clamped() {
+        assert_eq!(
+            parse("[appearance]\ntransparency = 7.5")
+                .unwrap()
+                .appearance
+                .transparency,
+            1.0
+        );
+        assert_eq!(
+            parse("[appearance]\ntransparency = -1.0")
+                .unwrap()
+                .appearance
+                .transparency,
+            0.0
+        );
+        assert_eq!(
+            parse("[appearance]\ntransparency = nan")
+                .unwrap()
+                .appearance
+                .transparency,
+            0.5
+        );
+    }
+
+    #[test]
+    fn typos_and_wrong_types_are_errors() {
+        assert!(parse("[general]\nhide_taskbr = false").is_err());
+        assert!(parse("[appearance]\ntheme = \"blue\"").is_err());
+        assert!(parse("[general").is_err());
+    }
+}
