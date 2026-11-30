@@ -1,0 +1,1546 @@
+//! The dock: one full-width window along the bottom of the primary screen. Only the part
+//! it currently occupies takes the mouse (see [`GlassWindow::set_clickable`]).
+
+mod layout;
+mod menu;
+mod model;
+mod view;
+mod visibility;
+
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use common::config::{self, AutoHide};
+use common::dock_file::{self, AppPin, DockFile, Pin};
+use shell::appbar::BottomStrip;
+use shell::apps::{self, APPS_FOLDER, RECYCLE_BIN};
+use shell::recycle;
+use shell::tasks::{self, Scanner, WindowInfo};
+use ui::gfx::{Gfx, Pixels};
+use ui::glass::{Area, GlassWindow};
+use ui::mask;
+use ui::theme::Theme;
+use windows::UI::Composition::{CompositionSurfaceBrush, ContainerVisual, SpriteVisual};
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::{
+    DragAcceptFiles, DragFinish, DragQueryFileW, DragQueryPoint, HDROP,
+};
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::{Result, w};
+use windows_numerics::{Vector2, Vector3};
+
+use crate::app::{Command, push};
+use layout::{Layout, Metrics};
+use menu::{Entry, item};
+use model::{Item, Key, Kind};
+use view::{GLIDE, Glides, View};
+use visibility::Presence;
+
+/// Controller timer IDs the dock owns.
+pub const TIMER_SETTLE: usize = 10;
+pub const TIMER_LAUNCH: usize = 11;
+pub const TIMER_TRACK: usize = 12;
+pub const TIMER_NAMES: usize = 13;
+
+const SETTLE_MS: u32 = 240;
+const LAUNCH_POLL_MS: u32 = 400;
+/// An app that shows no window within this time stops bouncing.
+const LAUNCH_PATIENCE: Duration = Duration::from_secs(8);
+const WM_MOUSELEAVE: u32 = 0x02A3;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum DockEvent {
+    Move(f32, f32),
+    Leave,
+    Down(f32, f32),
+    Up(f32, f32),
+    CaptureLost,
+    Menu(f32, f32),
+    /// Middle click.
+    NewInstance(f32, f32),
+    Drop(Vec<String>, f32, f32),
+}
+
+fn point_of(lp: LPARAM) -> (f32, f32) {
+    // Signed: coordinates go negative during capture.
+    let x = (lp.0 & 0xFFFF) as u16 as i16;
+    let y = ((lp.0 >> 16) & 0xFFFF) as u16 as i16;
+    (f32::from(x), f32::from(y))
+}
+
+fn dropped_files(drop: HDROP) -> DockEvent {
+    let mut at = POINT::default();
+    let mut paths = Vec::new();
+    unsafe {
+        let _ = DragQueryPoint(drop, &mut at);
+        for index in 0..DragQueryFileW(drop, u32::MAX, None) {
+            let mut buffer = [0u16; 1024];
+            let length = DragQueryFileW(drop, index, Some(&mut buffer));
+            paths.push(String::from_utf16_lossy(&buffer[..length as usize]));
+        }
+        DragFinish(drop);
+    }
+    DockEvent::Drop(paths, at.x as f32, at.y as f32)
+}
+
+extern "system" fn dock_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let send = |event| push(Command::Dock(event));
+    let (x, y) = point_of(lp);
+    match msg {
+        WM_MOUSEMOVE => {
+            let mut track = TRACKMOUSEEVENT {
+                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: hwnd,
+                dwHoverTime: 0,
+            };
+            unsafe {
+                let _ = TrackMouseEvent(&mut track);
+            }
+            send(DockEvent::Move(x, y));
+        }
+        WM_MOUSELEAVE => send(DockEvent::Leave),
+        WM_LBUTTONDOWN => {
+            unsafe {
+                SetCapture(hwnd);
+            }
+            send(DockEvent::Down(x, y));
+        }
+        WM_LBUTTONUP => {
+            // Queued before releasing, which reports "capture lost" synchronously.
+            send(DockEvent::Up(x, y));
+            unsafe {
+                let _ = ReleaseCapture();
+            }
+        }
+        WM_CAPTURECHANGED => send(DockEvent::CaptureLost),
+        WM_RBUTTONUP => send(DockEvent::Menu(x, y)),
+        WM_MBUTTONUP => send(DockEvent::NewInstance(x, y)),
+        WM_DROPFILES => send(dropped_files(HDROP(wp.0 as *mut _))),
+        WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+        _ => return unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
+    }
+    LRESULT(0)
+}
+
+fn is_program(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    lower.ends_with(".exe") || lower.ends_with(".lnk")
+}
+
+fn exists(path: &str) -> bool {
+    std::path::Path::new(path).exists()
+}
+
+fn pin_for_path(path: &str) -> Option<Pin> {
+    if std::path::Path::new(path).is_dir() {
+        let name = apps::item_name(path).unwrap_or_else(|| apps::file_stem(path));
+        return Some(Pin::Folder {
+            name,
+            path: path.to_string(),
+        });
+    }
+    if !is_program(path) {
+        return None;
+    }
+    let exe = if path.to_ascii_lowercase().ends_with(".lnk") {
+        apps::shortcut_target(path).unwrap_or_default()
+    } else {
+        path.to_string()
+    };
+    Some(Pin::App(AppPin {
+        name: apps::file_stem(path),
+        target: path.to_string(),
+        exe,
+        ..Default::default()
+    }))
+}
+
+/// What a pin made from a running app launches: the installed app if Windows knows it.
+fn target_of(window: &WindowInfo) -> String {
+    match &window.aumid {
+        Some(aumid) if apps::is_installed_app(aumid) => format!("{APPS_FOLDER}{aumid}"),
+        _ => window.exe.clone(),
+    }
+}
+
+fn running_name(window: &WindowInfo) -> String {
+    let installed = window
+        .aumid
+        .as_ref()
+        .and_then(|id| apps::item_name(&format!("{APPS_FOLDER}{id}")));
+    installed
+        .or_else(|| apps::file_description(&window.exe))
+        .unwrap_or_else(|| {
+            if window.exe.is_empty() {
+                window.title.clone()
+            } else {
+                apps::file_stem(&window.exe)
+            }
+        })
+}
+
+/// Window titles can be very long.
+fn shorten(text: &str) -> String {
+    if text.chars().count() <= 60 {
+        return text.to_string();
+    }
+    text.chars().take(59).chain(['…']).collect()
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Action {
+    Activate(isize),
+    NewInstance,
+    Elevated,
+    Keep,
+    Remove,
+    Reveal,
+    CloseAll,
+    Open,
+    EmptyTrash,
+    AddSeparator,
+    EditConfig,
+    EditPins,
+    Quit,
+}
+
+struct Press {
+    key: Key,
+    from: (f32, f32),
+    at: (f32, f32),
+    dragging: bool,
+    /// Index in the row without the dragged item.
+    insert: usize,
+}
+
+pub struct Dock {
+    owner: HWND,
+    // Declared before the window: the reservation must be released first.
+    strip: Option<BottomStrip>,
+    window: GlassWindow,
+    /// Holds the item visuals, below the name tag.
+    row: ContainerVisual,
+    label: SpriteVisual,
+    labelled: Option<Key>,
+    /// Rendered name tags and their widths.
+    names: HashMap<Key, (CompositionSurfaceBrush, f32)>,
+    glides: Glides,
+    /// False while the icons follow the pointer directly.
+    gliding: bool,
+    dot: Option<CompositionSurfaceBrush>,
+    settings: config::Dock,
+    theme: Theme,
+    pins: Vec<Pin>,
+    screen: RECT,
+    scale: f32,
+    metrics: Metrics,
+    /// Window height; its width is the screen's.
+    height: f32,
+    items: Vec<Item>,
+    views: HashMap<Key, View>,
+    icons: HashMap<(String, u32), CompositionSurfaceBrush>,
+    current: Layout,
+    scanner: Scanner,
+    order: Vec<String>,
+    /// Pointer x relative to the dock centre while hovering.
+    pointer: Option<f32>,
+    hovering: bool,
+    menu_open: bool,
+    press: Option<Press>,
+    presence: Presence,
+    launching: HashMap<Key, Instant>,
+    trash_empty: bool,
+}
+
+/// Reads `dock.toml`, creating it on first run from MyDockFinder's list if present.
+pub fn load_pins() -> Vec<Pin> {
+    let path = common::dock_file();
+    if path.exists() {
+        return match dock_file::load(&path) {
+            Ok(file) => file.items,
+            Err(e) => {
+                log::error!("dock.toml is invalid, using an empty dock: {e}");
+                Vec::new()
+            }
+        };
+    }
+    let pins = import_pins().unwrap_or_else(|| {
+        log::info!("starting with a default dock");
+        let explorer = r"C:\Windows\explorer.exe";
+        vec![Pin::App(AppPin {
+            name: "Explorer".into(),
+            target: explorer.into(),
+            exe: explorer.into(),
+            ids: vec!["Microsoft.Windows.Explorer".into()],
+            ..Default::default()
+        })]
+    });
+    if let Err(e) = dock_file::save(
+        &path,
+        &DockFile {
+            items: pins.clone(),
+        },
+    ) {
+        log::error!("could not write dock.toml: {e}");
+    }
+    pins
+}
+
+pub fn import_pins() -> Option<Vec<Pin>> {
+    let source = shell::import::mydockfinder_ico_ini()?;
+    let bytes = std::fs::read(&source)
+        .inspect_err(|e| log::warn!("cannot read {}: {e}", source.display()))
+        .ok()?;
+    let mut pins = shell::import::parse(&shell::import::decode(&bytes));
+    if pins.is_empty() {
+        return None;
+    }
+    // Custom icons live in MyDockFinder's folder; keep our own copies.
+    for pin in &mut pins {
+        let Pin::App(app) = pin else { continue };
+        if app.icon.is_empty() {
+            continue;
+        }
+        let from = std::path::PathBuf::from(&app.icon);
+        let copied = from.file_name().and_then(|name| {
+            let to = common::icon_dir().join(name);
+            std::fs::create_dir_all(common::icon_dir()).ok()?;
+            std::fs::copy(&from, &to).ok()?;
+            Some(to.to_string_lossy().into_owned())
+        });
+        app.icon = copied.unwrap_or_default();
+    }
+    log::info!("imported {} pins from MyDockFinder", pins.len());
+    Some(pins)
+}
+
+impl Dock {
+    pub fn new(
+        gfx: &Gfx,
+        owner: HWND,
+        settings: config::Dock,
+        theme: Theme,
+        pins: Vec<Pin>,
+    ) -> Result<Self> {
+        let mut window = GlassWindow::new(gfx, w!("ImDock.Dock"), Some(dock_proc))?;
+        let row = gfx.compositor.CreateContainerVisual()?;
+        let label = gfx.compositor.CreateSpriteVisual()?;
+        label.SetIsVisible(false)?;
+        window.content().Children()?.InsertAtTop(&row)?;
+        window.content().Children()?.InsertAtTop(&label)?;
+        window.animate(&gfx.compositor, GLIDE)?;
+        unsafe { DragAcceptFiles(window.hwnd(), true) };
+
+        let mut dock = Self {
+            owner,
+            strip: None,
+            window,
+            row,
+            label,
+            labelled: None,
+            names: HashMap::new(),
+            glides: Glides::new(gfx)?,
+            gliding: true,
+            dot: None,
+            settings,
+            theme,
+            pins,
+            screen: RECT::default(),
+            scale: 1.0,
+            metrics: Metrics {
+                icon: 1.0,
+                magnified: 1.0,
+                gap: 0.0,
+                separator: 0.0,
+            },
+            height: 0.0,
+            items: Vec::new(),
+            views: HashMap::new(),
+            icons: HashMap::new(),
+            current: layout::layout(
+                &[],
+                &Metrics {
+                    icon: 1.0,
+                    magnified: 1.0,
+                    gap: 0.0,
+                    separator: 0.0,
+                },
+                None,
+            ),
+            scanner: Scanner::default(),
+            order: Vec::new(),
+            pointer: None,
+            hovering: false,
+            menu_open: false,
+            press: None,
+            presence: Presence::Shown,
+            launching: HashMap::new(),
+            trash_empty: recycle::is_empty(),
+        };
+        dock.rebuild(gfx)?;
+        dock.window.set_visible(true);
+        dock.update_presence()?;
+        dock.update_region();
+        Ok(dock)
+    }
+
+    // ----- geometry -----
+
+    fn px(&self, logical: f32) -> f32 {
+        (logical * self.scale).round()
+    }
+
+    fn width(&self) -> f32 {
+        (self.screen.right - self.screen.left) as f32
+    }
+
+    fn center(&self) -> f32 {
+        self.width() / 2.0
+    }
+
+    fn pad(&self) -> f32 {
+        self.px(7.0)
+    }
+
+    fn margin(&self) -> f32 {
+        self.px(6.0)
+    }
+
+    fn glass_height(&self) -> f32 {
+        self.metrics.icon + 2.0 * self.pad()
+    }
+
+    fn glass_top(&self) -> f32 {
+        self.height - self.margin() - self.glass_height()
+    }
+
+    fn label_height(&self) -> f32 {
+        self.px(28.0)
+    }
+
+    fn label_gap(&self) -> f32 {
+        self.px(8.0)
+    }
+
+    /// The y coordinate icons stand on.
+    fn baseline(&self) -> f32 {
+        self.height - self.margin() - self.pad()
+    }
+
+    fn separators(&self) -> Vec<bool> {
+        self.items
+            .iter()
+            .map(|i| i.kind == Kind::Separator)
+            .collect()
+    }
+
+    fn resting(&self) -> Layout {
+        layout::layout(&self.separators(), &self.metrics, None)
+    }
+
+    fn measure_screen(&mut self) -> Result<()> {
+        let mut monitor = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        unsafe {
+            let primary = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
+            GetMonitorInfoW(primary, &mut monitor).ok()?;
+        }
+        self.screen = monitor.rcMonitor;
+        self.scale = unsafe { GetDpiForWindow(self.window.hwnd()) }.max(96) as f32 / 96.0;
+        Ok(())
+    }
+
+    /// Icon sizes, shrunk if the row would not fit on the screen.
+    fn measure_icons(&mut self) -> Result<()> {
+        let icon = self.px(self.settings.icon_size);
+        let magnified = if self.settings.magnification {
+            self.px(self.settings.magnified_size)
+        } else {
+            icon
+        };
+        let mut metrics = Metrics {
+            icon,
+            magnified,
+            gap: self.px(4.0),
+            separator: self.px(12.0),
+        };
+        self.metrics = metrics;
+        let resting = self.resting();
+        let wanted = resting.right - resting.left;
+        let room = self.width() - 4.0 * (self.margin() + self.pad()) - 2.0 * (magnified - icon);
+        if wanted > room && wanted > 0.0 {
+            let factor = (room / wanted).max(0.3);
+            metrics.icon = (metrics.icon * factor).floor();
+            metrics.magnified = (metrics.magnified * factor).floor();
+            metrics.gap = (metrics.gap * factor).floor();
+            metrics.separator = (metrics.separator * factor).floor();
+            self.metrics = metrics;
+        }
+        // Room for the bounce or the name tag, whichever is taller.
+        let headroom = (self.metrics.icon * 0.5).max(self.label_gap() + self.label_height() + 2.0);
+        let height = self.margin() + 2.0 * self.pad() + self.metrics.magnified + headroom;
+        if height != self.height {
+            self.height = height;
+            self.window.set_window(RECT {
+                top: self.screen.bottom - height as i32,
+                ..self.screen
+            })?;
+            self.reserve();
+        }
+        Ok(())
+    }
+
+    /// In "never hide" mode maximized windows must stop above the dock.
+    fn reserve(&mut self) {
+        self.strip = None;
+        if self.settings.auto_hide == AutoHide::Never {
+            let height = (self.glass_height() + self.margin()) as i32;
+            self.strip = Some(BottomStrip::reserve(
+                self.window.hwnd(),
+                self.screen,
+                height,
+            ));
+        }
+    }
+
+    // ----- content -----
+
+    /// Discards every visual and builds the dock again (new theme, size or settings).
+    fn rebuild(&mut self, gfx: &Gfx) -> Result<()> {
+        self.row.Children()?.RemoveAll()?;
+        self.views.clear();
+        self.icons.clear();
+        self.names.clear();
+        self.items.clear();
+        self.labelled = None;
+        self.height = 0.0;
+        self.measure_screen()?;
+        self.window.set_theme(&self.theme)?;
+        self.label.SetIsVisible(false)?;
+        let side = (4.0 * self.scale).round().max(3.0);
+        self.dot = Some(gfx.dot(side, self.theme.text)?);
+        self.refresh(gfx)
+    }
+
+    /// Rescans the open windows and updates the row.
+    pub fn refresh(&mut self, gfx: &Gfx) -> Result<()> {
+        let windows = self.scanner.scan();
+        let items = model::build(
+            &self.pins,
+            &windows,
+            &mut self.order,
+            self.settings.show_trash,
+        );
+        let same_row = items.len() == self.items.len()
+            && items.iter().zip(&self.items).all(|(a, b)| a.key == b.key);
+        self.items = items;
+
+        self.launching.retain(|key, _| {
+            self.items
+                .iter()
+                .any(|i| i.key == *key && i.windows.is_empty())
+        });
+        if !same_row {
+            self.rearrange(gfx)?;
+            // Names and window counts only: titles may be private.
+            log::info!("dock: {}", self.describe());
+        }
+        self.update_indicators(gfx)
+    }
+
+    /// Adds and removes visuals to match `items`, then places everything.
+    fn rearrange(&mut self, gfx: &Gfx) -> Result<()> {
+        let children = self.row.Children()?;
+        let gone: Vec<Key> = self
+            .views
+            .keys()
+            .filter(|key| !self.items.iter().any(|i| i.key == **key))
+            .cloned()
+            .collect();
+        for key in gone {
+            if let Some(view) = self.views.remove(&key) {
+                children.Remove(&view.slot)?;
+            }
+        }
+        let old_side = self.metrics.magnified;
+        self.measure_screen()?;
+        self.measure_icons()?;
+        if old_side != self.metrics.magnified {
+            // Icons were rendered for another size.
+            children.RemoveAll()?;
+            self.views.clear();
+            self.icons.clear();
+        }
+
+        let mut added = Vec::new();
+        for index in 0..self.items.len() {
+            let key = self.items[index].key.clone();
+            if self.views.contains_key(&key) {
+                continue;
+            }
+            let view = View::new(gfx)?;
+            if self.items[index].kind == Kind::Separator {
+                view.fill_separator(gfx, self.theme.text)?;
+            } else {
+                let brush = self.icon_for(gfx, index)?;
+                view.set_picture(&brush)?;
+            }
+            children.InsertAtTop(&view.slot)?;
+            self.views.insert(key.clone(), view);
+            added.push(key);
+        }
+        self.relayout()?;
+        unsafe {
+            SetTimer(Some(self.owner), TIMER_NAMES, 300, None);
+        }
+        for key in added {
+            if let Some(view) = self.views.get(&key) {
+                view.set_gliding(self.gliding.then_some(&self.glides))?;
+            }
+        }
+        self.update_region();
+        Ok(())
+    }
+
+    fn update_indicators(&mut self, gfx: &Gfx) -> Result<()> {
+        let height = self.metrics.icon * 0.4;
+        for entry in &self.items {
+            let Some(view) = self.views.get_mut(&entry.key) else {
+                continue;
+            };
+            view.set_running(self.dot.as_ref().filter(|_| !entry.windows.is_empty()))?;
+            view.set_bouncing(
+                gfx,
+                self.launching.contains_key(&entry.key).then_some(height),
+            )?;
+        }
+        Ok(())
+    }
+
+    fn app_pin(&self, index: usize) -> Option<&AppPin> {
+        match self.pins.get(self.items.get(index)?.pin?)? {
+            Pin::App(app) => Some(app),
+            _ => None,
+        }
+    }
+
+    fn name_of(&self, index: usize) -> String {
+        let entry = &self.items[index];
+        if let Some(Pin::App(AppPin { name, .. }) | Pin::Folder { name, .. }) =
+            entry.pin.and_then(|i| self.pins.get(i))
+        {
+            return name.clone();
+        }
+        match entry.kind {
+            Kind::Trash => "Recycle Bin".into(),
+            _ => entry.windows.first().map(running_name).unwrap_or_default(),
+        }
+    }
+
+    /// Where the item's picture comes from, and whether to give it the uniform shape.
+    fn icon_source(&self, index: usize) -> (String, bool) {
+        let entry = &self.items[index];
+        let uniform = self.settings.icon_mask;
+        match entry.kind {
+            Kind::Trash => (RECYCLE_BIN.into(), false),
+            Kind::Separator => (String::new(), false),
+            Kind::Folder => match entry.pin.and_then(|i| self.pins.get(i)) {
+                Some(Pin::Folder { path, .. }) => (path.clone(), false),
+                _ => (String::new(), false),
+            },
+            Kind::App => {
+                let source = match self.app_pin(index) {
+                    Some(app) if !app.icon.is_empty() && exists(&app.icon) => app.icon.clone(),
+                    Some(app) if app.target.to_ascii_lowercase().ends_with(".lnk") => {
+                        // The shortcut's own icon carries an arrow overlay.
+                        apps::shortcut_target(&app.target)
+                            .filter(|t| exists(t))
+                            .unwrap_or_else(|| app.target.clone())
+                    }
+                    Some(app) => app.target.clone(),
+                    None => entry.windows.first().map(target_of).unwrap_or_default(),
+                };
+                (source, uniform)
+            }
+        }
+    }
+
+    fn icon_for(&mut self, gfx: &Gfx, index: usize) -> Result<CompositionSurfaceBrush> {
+        let (source, uniform) = self.icon_source(index);
+        let side = self.metrics.magnified.max(1.0);
+        let key = (source, side as u32);
+        if let Some(brush) = self.icons.get(&key) {
+            return Ok(brush.clone());
+        }
+        let mut image = (!key.0.is_empty())
+            .then(|| apps::icon(&key.0, 256))
+            .flatten();
+        if image
+            .as_ref()
+            .is_some_and(|i| mask::is_framed_small_icon(&i.pixels, i.width, i.height))
+        {
+            image = apps::small_icon(&key.0, 48).or(image);
+        }
+        let brush = match &image {
+            Some(image) => gfx.icon(
+                Pixels {
+                    width: image.width,
+                    height: image.height,
+                    bgra: &image.pixels,
+                },
+                side,
+                uniform,
+            )?,
+            // No icon available: a blank tile keeps the item usable.
+            None => gfx.icon(
+                Pixels {
+                    width: 1,
+                    height: 1,
+                    bgra: &[0; 4],
+                },
+                side,
+                true,
+            )?,
+        };
+        self.icons.insert(key, brush.clone());
+        Ok(brush)
+    }
+
+    pub fn trash_changed(&mut self, gfx: &Gfx) -> Result<()> {
+        let empty = recycle::is_empty();
+        if empty == self.trash_empty {
+            return Ok(());
+        }
+        self.trash_empty = empty;
+        self.icons.retain(|(source, _), _| source != RECYCLE_BIN);
+        if let Some(index) = self.items.iter().position(|i| i.kind == Kind::Trash) {
+            let brush = self.icon_for(gfx, index)?;
+            if let Some(view) = self.views.get(&Key::Trash) {
+                view.set_picture(&brush)?;
+            }
+        }
+        Ok(())
+    }
+
+    // ----- placement -----
+
+    /// The row in display order, which differs from `items` while dragging.
+    fn display_order(&self) -> Vec<usize> {
+        let mut order: Vec<usize> = (0..self.items.len()).collect();
+        if let Some(press) = self.press.as_ref().filter(|p| p.dragging)
+            && let Some(from) = self.items.iter().position(|i| i.key == press.key)
+        {
+            order.remove(from);
+            order.insert(press.insert.min(order.len()), from);
+        }
+        order
+    }
+
+    fn relayout(&mut self) -> Result<()> {
+        let order = self.display_order();
+        let separators: Vec<bool> = order
+            .iter()
+            .map(|&i| self.items[i].kind == Kind::Separator)
+            .collect();
+        let dragged = self
+            .press
+            .as_ref()
+            .filter(|p| p.dragging)
+            .map(|p| (p.key.clone(), p.at));
+        let pointer = self.pointer.filter(|_| dragged.is_none());
+        let placed = layout::layout(&separators, &self.metrics, pointer);
+
+        let (center, baseline, pad) = (self.center(), self.baseline(), self.pad());
+        let dot = (4.0 * self.scale).round().max(3.0);
+        let drop = ((pad - dot) / 2.0).round();
+        let line = self.scale.round().max(1.0);
+        for (slot, &index) in placed.slots.iter().zip(&order) {
+            let entry = &self.items[index];
+            let Some(view) = self.views.get(&entry.key) else {
+                continue;
+            };
+            let x = center + slot.left;
+            if entry.kind == Kind::Separator {
+                let height = self.metrics.icon * 0.82;
+                let y = baseline - self.metrics.icon + (self.metrics.icon - height) / 2.0;
+                view.place_separator(x, y, slot.width, height, line)?;
+            } else if let Some((_, at)) = dragged.as_ref().filter(|(key, _)| *key == entry.key) {
+                let size = self.metrics.icon;
+                view.place_icon(at.0 - size / 2.0, at.1 - size / 2.0, size, dot, drop)?;
+            } else {
+                view.place_icon(x, baseline - slot.width, slot.width, dot, drop)?;
+            }
+        }
+        self.window.set_glass(
+            Area {
+                x: center + placed.left - pad,
+                y: self.glass_top(),
+                width: (placed.right - placed.left + 2.0 * pad).max(self.glass_height()),
+                height: self.glass_height(),
+            },
+            self.glass_height() * 0.32,
+        )?;
+        self.current = placed;
+        Ok(())
+    }
+
+    // ----- auto-hide and input region -----
+
+    fn in_use(&self) -> bool {
+        self.hovering || self.menu_open || self.press.is_some()
+    }
+
+    pub fn update_presence(&mut self) -> Result<()> {
+        let resting = self.resting();
+        let dock = RECT {
+            left: self.screen.left + (self.center() + resting.left - self.pad()) as i32,
+            right: self.screen.left + (self.center() + resting.right + self.pad()) as i32,
+            top: self.screen.bottom - (self.glass_height() + self.margin()) as i32,
+            bottom: self.screen.bottom,
+        };
+        let next = visibility::presence(
+            self.settings.auto_hide,
+            self.in_use(),
+            tasks::foreground_state(),
+            dock,
+        );
+        if next == self.presence {
+            return Ok(());
+        }
+        let previous = std::mem::replace(&mut self.presence, next);
+        match next {
+            Presence::Gone => {
+                self.window.set_visible(false);
+                self.hide_label();
+                return Ok(());
+            }
+            Presence::Shown => self.window.slide(0.0)?,
+            Presence::Tucked => {
+                self.window
+                    .slide(self.glass_height() + 2.0 * self.margin())?;
+                self.hide_label();
+            }
+        }
+        if previous == Presence::Gone {
+            self.window.set_visible(true);
+        }
+        if next == Presence::Tucked {
+            // Shrinking the region now would cut off the slide.
+            self.settle_later();
+        } else {
+            self.update_region();
+        }
+        Ok(())
+    }
+
+    fn update_region(&self) {
+        let (center, height, pad) = (self.center(), self.height, self.pad());
+        let resting = self.resting();
+        let rows = |left: f32, right: f32, top: f32| RECT {
+            left: (center + left - pad).floor() as i32,
+            right: (center + right + pad).ceil() as i32,
+            top: top.floor() as i32,
+            bottom: height.ceil() as i32,
+        };
+        let region = if self.press.as_ref().is_some_and(|p| p.dragging) {
+            RECT {
+                left: 0,
+                top: 0,
+                right: self.width() as i32,
+                bottom: height as i32,
+            }
+        } else if self.presence == Presence::Tucked {
+            // A sliver on the screen edge that brings the dock back.
+            rows(resting.left, resting.right, height - 2.0)
+        } else if self.hovering || self.menu_open {
+            let extent = layout::max_extent(&self.separators(), &self.metrics);
+            rows(
+                -extent,
+                extent,
+                self.baseline()
+                    - self.metrics.magnified
+                    - self.label_gap()
+                    - self.label_height()
+                    - 2.0,
+            )
+        } else if !self.launching.is_empty() {
+            // Room for the bounce.
+            rows(
+                resting.left,
+                resting.right,
+                self.glass_top() - self.metrics.icon * 0.5,
+            )
+        } else {
+            rows(resting.left, resting.right, self.glass_top())
+        };
+        self.window.set_clickable(region);
+    }
+
+    fn settle_later(&self) {
+        unsafe {
+            SetTimer(Some(self.owner), TIMER_SETTLE, SETTLE_MS, None);
+        }
+    }
+
+    /// Runs a moment after the dock fell out of use, once animations have finished.
+    pub fn settle(&mut self) -> Result<()> {
+        let before = self.presence;
+        self.update_presence()?;
+        // If it only now started to slide away, that call scheduled another round.
+        if !(self.presence == Presence::Tucked && before != Presence::Tucked) {
+            self.update_region();
+        }
+        Ok(())
+    }
+
+    // ----- label -----
+
+    fn hide_label(&mut self) {
+        if self.labelled.take().is_some()
+            && let Err(e) = self.label.SetIsVisible(false)
+        {
+            log::warn!("could not hide the label: {e}");
+        }
+    }
+
+    /// The rendered name tag of an item and its width, drawn on first use.
+    fn name_tag(
+        &mut self,
+        gfx: &Gfx,
+        index: usize,
+    ) -> Result<Option<(CompositionSurfaceBrush, f32)>> {
+        let key = &self.items[index].key;
+        if let Some(tag) = self.names.get(key) {
+            return Ok(Some(tag.clone()));
+        }
+        let name = shorten(&self.name_of(index));
+        if name.is_empty() {
+            return Ok(None);
+        }
+        let font = 13.0 * self.scale;
+        let width = (gfx.text_width(&name, font)? + 24.0 * self.scale).ceil();
+        let brush = gfx.pill(&name, font, &self.theme, width, self.label_height())?;
+        let tag = (brush, width);
+        self.names
+            .insert(self.items[index].key.clone(), tag.clone());
+        Ok(Some(tag))
+    }
+
+    /// Draws every name tag ahead of time: doing it on first hover drops a frame.
+    pub fn prepare_names(&mut self, gfx: &Gfx) -> Result<()> {
+        for index in 0..self.items.len() {
+            if self.items[index].kind != Kind::Separator {
+                self.name_tag(gfx, index)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn show_label(&mut self, gfx: &Gfx, index: Option<usize>) -> Result<()> {
+        let Some(index) = index.filter(|&i| self.items[i].kind != Kind::Separator) else {
+            self.hide_label();
+            return Ok(());
+        };
+        let Some(position) = self.display_order().iter().position(|&i| i == index) else {
+            return Ok(());
+        };
+        let slot = self.current.slots[position];
+        let key = self.items[index].key.clone();
+        let height = self.label_height();
+        let Some((brush, width)) = self.name_tag(gfx, index)? else {
+            self.hide_label();
+            return Ok(());
+        };
+        // Keep it inside the area the window region allows while hovering.
+        let extent = layout::max_extent(&self.separators(), &self.metrics) + self.pad();
+        let left = self.center() + slot.center() - width / 2.0;
+        let right_limit = (self.center() + extent - width).max(self.center() - extent);
+        let left = left.clamp(self.center() - extent, right_limit).round();
+        let top = self.baseline() - slot.width - self.label_gap() - height;
+        self.label.SetOffset(Vector3 {
+            X: left,
+            Y: top.max(0.0),
+            Z: 0.0,
+        })?;
+        if self.labelled.as_ref() != Some(&key) {
+            self.label.SetSize(Vector2 {
+                X: width,
+                Y: height,
+            })?;
+            self.label.SetBrush(&brush)?;
+            self.label.SetIsVisible(true)?;
+            self.labelled = Some(key);
+        }
+        Ok(())
+    }
+
+    // ----- tracking -----
+
+    /// Gliding smooths entering, leaving and reordering. While icons follow the
+    /// pointer it must be off, or they lag behind and stutter.
+    fn set_gliding(&mut self, on: bool) -> Result<()> {
+        if on == self.gliding {
+            return Ok(());
+        }
+        self.gliding = on;
+        let glides = on.then_some(&self.glides);
+        for view in self.views.values() {
+            view.set_gliding(glides)?;
+        }
+        self.window.set_gliding(on)
+    }
+
+    fn track_later(&self) {
+        unsafe {
+            SetTimer(
+                Some(self.owner),
+                TIMER_TRACK,
+                GLIDE.as_millis() as u32 + 20,
+                None,
+            );
+        }
+    }
+
+    /// The entry animation is over: follow the pointer directly from now on.
+    pub fn start_tracking(&mut self) -> Result<()> {
+        if self.hovering && self.press.is_none() {
+            self.set_gliding(false)?;
+        }
+        Ok(())
+    }
+
+    // ----- input -----
+
+    /// The item at window position (`x`, `y`).
+    fn hit(&self, x: f32, y: f32) -> Option<usize> {
+        let position = layout::slot_at(&self.current, x - self.center())?;
+        let index = *self.display_order().get(position)?;
+        let reach = self.current.slots[position].width.max(self.metrics.icon);
+        (y >= self.baseline() - reach - 2.0).then_some(index)
+    }
+
+    pub fn handle(&mut self, gfx: &Gfx, event: DockEvent) -> Result<()> {
+        match event {
+            DockEvent::Move(x, y) => self.moved(gfx, x, y),
+            DockEvent::Leave => self.left(),
+            DockEvent::Down(x, y) => self.down(x, y),
+            DockEvent::Up(x, y) => self.up(gfx, x, y),
+            DockEvent::CaptureLost => self.cancel(),
+            DockEvent::Menu(x, y) => self.menu(gfx, x, y),
+            DockEvent::NewInstance(x, y) => {
+                if let Some(index) = self.hit(x, y)
+                    && self.items[index].kind == Kind::App
+                {
+                    self.launch(gfx, index, false)?;
+                }
+                Ok(())
+            }
+            DockEvent::Drop(paths, x, y) => self.dropped(gfx, &paths, x, y),
+        }
+    }
+
+    fn moved(&mut self, gfx: &Gfx, x: f32, y: f32) -> Result<()> {
+        if self.press.is_some() {
+            return self.drag(x, y);
+        }
+        if !self.hovering {
+            self.hovering = true;
+            self.update_presence()?;
+            self.update_region();
+            self.set_gliding(true)?;
+            self.track_later();
+        }
+        self.pointer = Some(x - self.center());
+        self.relayout()?;
+        let hit = self.hit(x, y);
+        self.show_label(gfx, hit)
+    }
+
+    fn left(&mut self) -> Result<()> {
+        if self.press.is_some() || self.menu_open {
+            return Ok(());
+        }
+        self.hovering = false;
+        self.pointer = None;
+        self.hide_label();
+        self.set_gliding(true)?;
+        self.relayout()?;
+        self.settle_later();
+        Ok(())
+    }
+
+    /// After a drag or menu no "mouse left" arrives if the pointer is already away.
+    fn check_pointer(&mut self) -> Result<()> {
+        let mut at = POINT::default();
+        let over =
+            unsafe { GetCursorPos(&mut at).is_ok() && WindowFromPoint(at) == self.window.hwnd() };
+        if over {
+            self.settle_later();
+            // A drag turns gliding back on; resume tracking once things settle.
+            self.track_later();
+            Ok(())
+        } else {
+            self.left()
+        }
+    }
+
+    fn down(&mut self, x: f32, y: f32) -> Result<()> {
+        let Some(index) = self.hit(x, y) else {
+            return Ok(());
+        };
+        let key = self.items[index].key.clone();
+        if let Some(view) = self.views.get(&key) {
+            view.set_pressed(true)?;
+        }
+        self.press = Some(Press {
+            key,
+            from: (x, y),
+            at: (x, y),
+            dragging: false,
+            insert: index,
+        });
+        Ok(())
+    }
+
+    fn drag(&mut self, x: f32, y: f32) -> Result<()> {
+        let threshold = unsafe { GetSystemMetrics(SM_CXDRAG) }.max(4) as f32 * 1.5;
+        let center = self.center();
+        let Some(press) = self.press.as_mut() else {
+            return Ok(());
+        };
+        let Some(from) = self.items.iter().position(|i| i.key == press.key) else {
+            return Ok(());
+        };
+        press.at = (x, y);
+        let entry = &self.items[from];
+        // Pins can be rearranged; running apps can be dragged in among them.
+        let movable = entry.pin.is_some() || entry.kind == Kind::App;
+        let far = (x - press.from.0).hypot(y - press.from.1) > threshold;
+        let started = !press.dragging && movable && far;
+        press.dragging |= started;
+        if !press.dragging {
+            return Ok(());
+        }
+        let others: Vec<bool> = self
+            .items
+            .iter()
+            .enumerate()
+            .filter(|&(i, _)| i != from)
+            .map(|(_, item)| item.kind == Kind::Separator)
+            .collect();
+        let resting = layout::layout(&others, &self.metrics, None);
+        let pinned_others = self.pins.len() - usize::from(entry.pin.is_some());
+        let wanted = layout::insertion(&resting, x - center);
+        press.insert = if wanted <= pinned_others {
+            wanted
+        } else if entry.pin.is_some() {
+            pinned_others
+        } else {
+            // A running app dragged elsewhere stays where it was.
+            from
+        };
+        if started {
+            let dragged = press.key.clone();
+            self.pointer = None;
+            self.hide_label();
+            self.update_region();
+            self.set_gliding(true)?;
+            if let Some(view) = self.views.get(&dragged) {
+                view.set_gliding(None)?;
+            }
+        }
+        self.relayout()
+    }
+
+    fn release(&mut self) -> Result<Option<Press>> {
+        let press = self.press.take();
+        if let Some(view) = press.as_ref().and_then(|p| self.views.get(&p.key)) {
+            view.set_pressed(false)?;
+            if press.as_ref().is_some_and(|p| p.dragging) {
+                view.set_gliding(self.gliding.then_some(&self.glides))?;
+            }
+        }
+        Ok(press)
+    }
+
+    fn up(&mut self, gfx: &Gfx, x: f32, y: f32) -> Result<()> {
+        let Some(press) = self.release()? else {
+            return Ok(());
+        };
+        let index = self.items.iter().position(|i| i.key == press.key);
+        if press.dragging {
+            if let Some(index) = index {
+                self.finish_drag(gfx, index, &press, y)?;
+            }
+            self.relayout()?;
+            self.update_region();
+        } else if let Some(index) = index.filter(|&i| self.hit(x, y) == Some(i)) {
+            self.activate(gfx, index)?;
+        }
+        self.check_pointer()
+    }
+
+    fn cancel(&mut self) -> Result<()> {
+        if self.release()?.is_some() {
+            self.relayout()?;
+            self.check_pointer()?;
+        }
+        Ok(())
+    }
+
+    fn finish_drag(&mut self, gfx: &Gfx, index: usize, press: &Press, y: f32) -> Result<()> {
+        let pulled_away = y < self.glass_top() - self.metrics.icon * 0.4;
+        let pin = self.items[index].pin;
+        match pin {
+            Some(from) if pulled_away => {
+                self.pins.remove(from);
+            }
+            Some(from) => model::move_pin(&mut self.pins, from, press.insert),
+            None if !pulled_away && press.insert <= self.pins.len() => {
+                match self.pin_from_running(index) {
+                    Some(new) => self.pins.insert(press.insert, new),
+                    None => return Ok(()),
+                }
+            }
+            None => return Ok(()),
+        }
+        self.pins_changed(gfx)
+    }
+
+    // ----- actions -----
+
+    fn pin_from_running(&self, index: usize) -> Option<Pin> {
+        let window = self.items.get(index)?.windows.first()?;
+        let target = target_of(window);
+        if target.is_empty() {
+            return None;
+        }
+        Some(Pin::App(AppPin {
+            name: running_name(window),
+            target,
+            exe: window.exe.clone(),
+            ids: window.aumid.iter().cloned().collect(),
+            ..Default::default()
+        }))
+    }
+
+    fn pins_changed(&mut self, gfx: &Gfx) -> Result<()> {
+        let path = common::dock_file();
+        // Never overwrite hand edits that do not parse.
+        if path.exists() && dock_file::load(&path).is_err() {
+            let kept = path.with_extension("toml.bad");
+            match std::fs::rename(&path, &kept) {
+                Ok(()) => log::warn!("invalid dock.toml kept as {}", kept.display()),
+                Err(e) => log::warn!("could not set invalid dock.toml aside: {e}"),
+            }
+        }
+        let file = DockFile {
+            items: self.pins.clone(),
+        };
+        if let Err(e) = dock_file::save(&path, &file) {
+            log::error!("could not save the dock: {e}");
+        }
+        // Keys depend on pin positions, so build the row afresh.
+        self.rebuild(gfx)
+    }
+
+    /// `dock.toml` was changed on disk.
+    pub fn set_pins(&mut self, gfx: &Gfx, pins: Vec<Pin>) -> Result<()> {
+        if pins == self.pins {
+            return Ok(());
+        }
+        log::info!("dock.toml reloaded");
+        self.pins = pins;
+        self.rebuild(gfx)?;
+        self.update_region();
+        Ok(())
+    }
+
+    pub fn configure(&mut self, gfx: &Gfx, settings: config::Dock, theme: Theme) -> Result<()> {
+        self.settings = settings;
+        self.theme = theme;
+        self.rebuild(gfx)?;
+        self.reserve();
+        self.update_presence()?;
+        self.update_region();
+        Ok(())
+    }
+
+    /// Resolution or scaling changed.
+    pub fn display_changed(&mut self, gfx: &Gfx) -> Result<()> {
+        self.rebuild(gfx)?;
+        self.update_presence()?;
+        self.update_region();
+        Ok(())
+    }
+
+    fn launch(&mut self, gfx: &Gfx, index: usize, elevated: bool) -> Result<()> {
+        let (target, args) = match self.app_pin(index) {
+            Some(app) => (app.target.clone(), app.args.clone()),
+            None => match self.items[index].windows.first() {
+                Some(window) => (target_of(window), String::new()),
+                None => return Ok(()),
+            },
+        };
+        if self.items[index].windows.is_empty() {
+            self.launching.insert(
+                self.items[index].key.clone(),
+                Instant::now() + LAUNCH_PATIENCE,
+            );
+            self.update_indicators(gfx)?;
+            self.update_region();
+            unsafe {
+                SetTimer(Some(self.owner), TIMER_LAUNCH, LAUNCH_POLL_MS, None);
+            }
+        }
+        apps::launch(self.owner, &target, &args, elevated);
+        Ok(())
+    }
+
+    /// Stops bounces that have run out of patience.
+    pub fn check_launches(&mut self, gfx: &Gfx) -> Result<()> {
+        let now = Instant::now();
+        self.launching.retain(|_, deadline| *deadline > now);
+        self.update_indicators(gfx)?;
+        if self.launching.is_empty() {
+            unsafe {
+                let _ = KillTimer(Some(self.owner), TIMER_LAUNCH);
+            }
+            self.settle_later();
+        }
+        Ok(())
+    }
+
+    fn activate(&mut self, gfx: &Gfx, index: usize) -> Result<()> {
+        let key = self.items[index].key.clone();
+        // The row may be a moment behind: look again before deciding.
+        self.refresh(gfx)?;
+        let Some(index) = self.items.iter().position(|i| i.key == key) else {
+            return Ok(());
+        };
+        let entry = &self.items[index];
+        match entry.kind {
+            Kind::App => match model::click(&entry.windows, tasks::foreground()) {
+                model::Click::Launch => return self.launch(gfx, index, false),
+                model::Click::Activate(window) => tasks::activate(window),
+                model::Click::Minimize(window) => tasks::minimize(window),
+            },
+            Kind::Folder => {
+                if let Some(Pin::Folder { path, .. }) = entry.pin.and_then(|i| self.pins.get(i)) {
+                    apps::launch(self.owner, path, "", false);
+                }
+            }
+            Kind::Trash => apps::launch(self.owner, RECYCLE_BIN, "", false),
+            Kind::Separator => {}
+        }
+        Ok(())
+    }
+
+    fn menu_entries(&self, index: Option<usize>) -> Vec<Entry<Action>> {
+        let mut entries = Vec::new();
+        let Some(entry) = index.map(|i| &self.items[i]) else {
+            entries.extend([
+                item("Tambah separator", Action::AddSeparator),
+                Entry::Separator,
+                item("Pengaturan (config.toml)", Action::EditConfig),
+                item("Daftar pin (dock.toml)", Action::EditPins),
+                Entry::Separator,
+                item("Keluar im-dock\tCtrl+Alt+Shift+Q", Action::Quit),
+            ]);
+            return entries;
+        };
+        match entry.kind {
+            Kind::Trash => {
+                entries.push(item("Buka", Action::Open));
+                if !self.trash_empty {
+                    entries.push(item("Kosongkan Recycle Bin…", Action::EmptyTrash));
+                }
+            }
+            Kind::Separator => {
+                if entry.pin.is_some() {
+                    entries.push(item("Hapus separator", Action::Remove));
+                } else {
+                    return self.menu_entries(None);
+                }
+            }
+            Kind::Folder => entries.extend([
+                item("Buka", Action::Open),
+                item("Hapus dari Dock", Action::Remove),
+            ]),
+            Kind::App => {
+                for window in entry.windows.iter().take(12) {
+                    entries.push(item(shorten(&window.title), Action::Activate(window.hwnd)));
+                }
+                if !entry.windows.is_empty() {
+                    entries.push(Entry::Separator);
+                }
+                let open = if entry.windows.is_empty() {
+                    "Buka"
+                } else {
+                    "Buka jendela baru"
+                };
+                entries.push(item(open, Action::NewInstance));
+                let store_app = self
+                    .app_pin(index.unwrap_or_default())
+                    .is_some_and(|app| app.target.starts_with(APPS_FOLDER));
+                if !store_app {
+                    entries.push(item("Jalankan sebagai administrator", Action::Elevated));
+                }
+                entries.push(item("Buka lokasi file", Action::Reveal));
+                entries.push(Entry::Separator);
+                entries.push(if entry.pin.is_some() {
+                    item("Hapus dari Dock", Action::Remove)
+                } else {
+                    item("Pertahankan di Dock", Action::Keep)
+                });
+                if !entry.windows.is_empty() {
+                    entries.push(item("Tutup semua jendela", Action::CloseAll));
+                }
+            }
+        }
+        entries
+    }
+
+    fn menu(&mut self, gfx: &Gfx, x: f32, y: f32) -> Result<()> {
+        if self.press.is_some() {
+            return Ok(());
+        }
+        let hit = self.hit(x, y);
+        let key = hit.map(|i| self.items[i].key.clone());
+        let entries = self.menu_entries(hit);
+        self.hide_label();
+        self.menu_open = true;
+        self.update_region();
+        let choice = menu::show(self.owner, &entries);
+        self.menu_open = false;
+        if let Some(action) = choice? {
+            self.refresh(gfx)?;
+            let index = key.and_then(|key| self.items.iter().position(|i| i.key == key));
+            self.perform(gfx, action, index, x)?;
+        }
+        self.check_pointer()
+    }
+
+    fn perform(&mut self, gfx: &Gfx, action: Action, index: Option<usize>, x: f32) -> Result<()> {
+        match action {
+            Action::Activate(window) => tasks::activate(window),
+            Action::Quit => push(Command::Quit),
+            Action::EditConfig => self.edit(&common::config_file()),
+            Action::EditPins => self.edit(&common::dock_file()),
+            Action::EmptyTrash => {
+                recycle::empty(self.owner);
+                self.trash_changed(gfx)?;
+            }
+            Action::AddSeparator => {
+                let at = layout::insertion(&self.current, x - self.center()).min(self.pins.len());
+                self.pins.insert(at, Pin::Separator);
+                self.pins_changed(gfx)?;
+            }
+            Action::NewInstance | Action::Elevated => {
+                if let Some(index) = index {
+                    self.launch(gfx, index, matches!(action, Action::Elevated))?;
+                }
+            }
+            Action::Open => {
+                if let Some(index) = index {
+                    self.activate(gfx, index)?;
+                }
+            }
+            Action::Keep => {
+                if let Some(pin) = index.and_then(|i| self.pin_from_running(i)) {
+                    self.pins.push(pin);
+                    self.pins_changed(gfx)?;
+                }
+            }
+            Action::Remove => {
+                if let Some(pin) = index.and_then(|i| self.items[i].pin) {
+                    self.pins.remove(pin);
+                    self.pins_changed(gfx)?;
+                }
+            }
+            Action::Reveal => {
+                if let Some(index) = index {
+                    let running = self.items[index].windows.first().map(|w| w.exe.clone());
+                    let pinned = self.app_pin(index).map(|a| a.exe.clone());
+                    if let Some(path) = running.into_iter().chain(pinned).find(|p| exists(p)) {
+                        apps::reveal(self.owner, &path);
+                    }
+                }
+            }
+            Action::CloseAll => {
+                if let Some(index) = index {
+                    for window in &self.items[index].windows {
+                        tasks::close(window.hwnd);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn edit(&self, file: &std::path::Path) {
+        apps::launch(
+            self.owner,
+            "notepad.exe",
+            &format!("\"{}\"", file.display()),
+            false,
+        );
+    }
+
+    /// Files dropped from Explorer: onto the trash, onto an app, or to pin them.
+    fn dropped(&mut self, gfx: &Gfx, paths: &[String], x: f32, y: f32) -> Result<()> {
+        let hit = self.hit(x, y);
+        let pinnable = |path: &String| is_program(path) || std::path::Path::new(path).is_dir();
+        match hit.map(|i| (i, self.items[i].kind)) {
+            Some((_, Kind::Trash)) => {
+                recycle::discard(self.owner, paths);
+                return self.trash_changed(gfx);
+            }
+            Some((index, Kind::App)) if !paths.iter().all(pinnable) => {
+                if let Some(app) = self.app_pin(index) {
+                    let quoted: Vec<String> = paths.iter().map(|p| format!("\"{p}\"")).collect();
+                    let args = format!("{} {}", app.args, quoted.join(" "));
+                    apps::launch(self.owner, &app.target, args.trim(), false);
+                }
+                return Ok(());
+            }
+            _ => {}
+        }
+        let at = layout::insertion(&self.current, x - self.center()).min(self.pins.len());
+        let new: Vec<Pin> = paths.iter().filter_map(|p| pin_for_path(p)).collect();
+        if !new.is_empty() {
+            self.pins.splice(at..at, new);
+            self.pins_changed(gfx)?;
+        }
+        Ok(())
+    }
+
+    // ----- diagnostics -----
+
+    /// One line per item, for the log.
+    pub fn describe(&self) -> String {
+        self.items
+            .iter()
+            .enumerate()
+            .map(|(i, item)| match item.kind {
+                Kind::Separator => "|".to_string(),
+                _ => format!("{}({})", self.name_of(i), item.windows.len()),
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// Shows the dock as if the pointer were `offset` logical pixels from its centre.
+    /// For screenshots; the real pointer is not moved.
+    pub fn preview_pointer(&mut self, gfx: &Gfx, offset: f32) -> Result<()> {
+        let x = self.center() + offset * self.scale;
+        let y = self.baseline() - 4.0;
+        self.moved(gfx, x, y)
+    }
+}

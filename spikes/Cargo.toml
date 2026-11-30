@@ -5,6 +5,8 @@ version.workspace = true
 publish = false
 
 [dependencies]
+common.workspace = true
+ui.workspace = true
 windows-core.workspace = true
 windows-numerics.workspace = true
 png = "0.18"

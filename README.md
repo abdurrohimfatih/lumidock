@@ -2,7 +2,7 @@
 
 Pengganti taskbar Windows bergaya macOS. Rencana lengkap: [docs/PLAN.md](docs/PLAN.md).
 
-**Status:** Tahap 1 (fondasi). Belum ada Dock; yang tampil baru panel kaca sementara.
+**Status:** Tahap 2 (Dock). Lihat [docs/STAGE2.md](docs/STAGE2.md) untuk yang sudah, belum, dan masalah terbuka.
 
 ## Menjalankan
 
@@ -13,7 +13,7 @@ cargo build --release
 .\target\release\im-dock.exe
 ```
 
-Keluar: klik kanan panel > Keluar, atau `Ctrl+Alt+Shift+Q`, atau `im-dock.exe --quit`.
+Keluar: klik kanan area kosong atau separator di Dock > Keluar, atau `Ctrl+Alt+Shift+Q`, atau `im-dock.exe --quit`.
 
 Kalau taskbar Windows tidak muncul lagi: `.\target\release\im-dock.exe --restore-taskbar`
 

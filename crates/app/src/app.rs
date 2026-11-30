@@ -1,4 +1,4 @@
-//! The UI thread: message loop, global events and (for now) a placeholder panel.
+//! The UI thread: message loop and global events.
 //!
 //! Window procedures never touch application state. They queue a [`Command`], and the
 //! main loop acts on it. This rules out re-entrancy bugs, where an API call made while
@@ -8,39 +8,46 @@ use std::cell::{Cell, RefCell};
 use std::error::Error;
 
 use common::config::{self, Config};
+use common::dock_file;
 use shell::taskbar::{self, ShowWatcher};
+use shell::tasks::{self, EventHooks};
 use ui::gfx::Gfx;
-use ui::glass::GlassPanel;
 use ui::theme::{self, Theme};
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Accessibility::HWINEVENTHOOK;
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
+use crate::dock::{self, Dock, DockEvent};
+
 const CONTROLLER_CLASS: PCWSTR = w!("ImDock.Controller");
-const PANEL_CLASS: PCWSTR = w!("ImDock.Panel");
 const INSTANCE_MUTEX: PCWSTR = w!(r"Local\ImDock.Instance");
 const HOTKEY_QUIT: i32 = 1;
-const TIMER_HIDE: usize = 1;
-const MENU_CONFIG: usize = 1;
-const MENU_QUIT: usize = 2;
+const WM_APP_SHELL_CHANGE: u32 = WM_APP + 1;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Command {
+const TIMER_HIDE: usize = 1;
+/// Window events come in bursts: act once, shortly after the first.
+const TIMER_REFRESH: usize = 2;
+const TIMER_PRESENCE: usize = 3;
+const TIMER_TRASH: usize = 4;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Command {
     Quit,
-    HideTaskbar,
     TaskbarShown,
     ExplorerRestarted,
-    Relayout,
+    DisplayChanged,
     Retheme,
-    Menu,
+    Dock(DockEvent),
+    WindowsChanged,
+    ForegroundChanged,
+    ForegroundMoved,
+    ShellChanged,
+    Timer(usize),
 }
 
 thread_local! {
@@ -48,8 +55,19 @@ thread_local! {
     static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
 }
 
-fn push(command: Command) {
-    COMMANDS.with_borrow_mut(|queue| queue.push(command));
+pub fn push(command: Command) {
+    COMMANDS.with_borrow_mut(|queue| {
+        // Only the newest pointer position matters, and a repeated notice is one notice.
+        match (queue.last_mut(), command) {
+            (
+                Some(Command::Dock(last @ DockEvent::Move(..))),
+                Command::Dock(new @ DockEvent::Move(..)),
+            ) => *last = new,
+            (Some(Command::WindowsChanged), Command::WindowsChanged)
+            | (Some(Command::ForegroundMoved), Command::ForegroundMoved) => {}
+            (_, command) => queue.push(command),
+        }
+    });
 }
 
 pub fn error_box(text: &str) {
@@ -81,14 +99,18 @@ extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
     match msg {
         WM_CLOSE => push(Command::Quit),
         WM_HOTKEY if wp.0 == HOTKEY_QUIT as usize => push(Command::Quit),
-        WM_TIMER if wp.0 == TIMER_HIDE => {
-            unsafe {
-                let _ = KillTimer(Some(hwnd), TIMER_HIDE);
+        WM_TIMER => {
+            // The launch timer repeats until the dock stops it; the rest fire once.
+            if wp.0 != dock::TIMER_LAUNCH {
+                unsafe {
+                    let _ = KillTimer(Some(hwnd), wp.0);
+                }
             }
-            push(Command::HideTaskbar);
+            push(Command::Timer(wp.0));
         }
-        WM_DISPLAYCHANGE | WM_DPICHANGED => push(Command::Relayout),
+        WM_DISPLAYCHANGE | WM_DPICHANGED => push(Command::DisplayChanged),
         WM_SETTINGCHANGE => push(Command::Retheme),
+        WM_APP_SHELL_CHANGE => push(Command::ShellChanged),
         WM_QUERYENDSESSION => return LRESULT(1),
         // The process may be ended as soon as this returns, so restore here and now.
         WM_ENDSESSION => {
@@ -97,15 +119,6 @@ extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             }
         }
         _ if msg != 0 && msg == TASKBAR_CREATED.get() => push(Command::ExplorerRestarted),
-        _ => return unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
-    }
-    LRESULT(0)
-}
-
-extern "system" fn panel_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    match msg {
-        WM_RBUTTONUP => push(Command::Menu),
-        WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         _ => return unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
     }
     LRESULT(0)
@@ -122,6 +135,37 @@ unsafe extern "system" fn on_explorer_show(
 ) {
     if object == OBJID_WINDOW.0 && taskbar::is_taskbar(hwnd) {
         push(Command::TaskbarShown);
+    }
+}
+
+unsafe extern "system" fn on_window_event(
+    _hook: HWINEVENTHOOK,
+    event: u32,
+    hwnd: HWND,
+    object: i32,
+    child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    // Events about carets, cursors, list items and so on are of no interest.
+    if object != OBJID_WINDOW.0 || child != 0 {
+        return;
+    }
+    match event {
+        EVENT_SYSTEM_FOREGROUND => push(Command::ForegroundChanged),
+        EVENT_SYSTEM_MOVESIZEEND => push(Command::ForegroundMoved),
+        EVENT_OBJECT_LOCATIONCHANGE => {
+            if tasks::foreground() == hwnd.0 as isize {
+                push(Command::ForegroundMoved);
+            }
+        }
+        // A destroyed window can no longer be asked whether it was top-level.
+        EVENT_OBJECT_DESTROY => push(Command::WindowsChanged),
+        _ => {
+            if unsafe { GetAncestor(hwnd, GA_ROOT) } == hwnd {
+                push(Command::WindowsChanged);
+            }
+        }
     }
 }
 
@@ -148,8 +192,13 @@ struct App {
     controller: HWND,
     config: Config,
     theme: Theme,
-    watcher: Option<ShowWatcher>,
-    panel: GlassPanel,
+    taskbar_watch: Option<ShowWatcher>,
+    _window_hooks: EventHooks,
+    /// Move events of the active window's process.
+    location_hooks: Option<EventHooks>,
+    /// Timers already running, so a stream of events cannot postpone them forever.
+    pending: Vec<usize>,
+    dock: Dock,
     gfx: Gfx,
 }
 
@@ -162,74 +211,58 @@ impl App {
             log::error!("leaving the taskbar alone, cannot record its state: {e}");
             return;
         }
-        self.watcher = ShowWatcher::new(Some(on_explorer_show));
-        if self.watcher.is_none() {
+        self.taskbar_watch = ShowWatcher::new(Some(on_explorer_show));
+        if self.taskbar_watch.is_none() {
             log::warn!("cannot watch Explorer; the taskbar may reappear");
         }
-        self.schedule_hide(taskbar::SETTLE_MS);
+        self.start_timer(TIMER_HIDE, taskbar::SETTLE_MS);
     }
 
-    fn schedule_hide(&self, delay_ms: u32) {
+    fn start_timer(&self, id: usize, delay_ms: u32) {
         unsafe {
-            SetTimer(Some(self.controller), TIMER_HIDE, delay_ms, None);
+            SetTimer(Some(self.controller), id, delay_ms, None);
+        }
+    }
+
+    /// Starts a one-shot timer unless it is already counting down.
+    fn soon(&mut self, id: usize, delay_ms: u32) {
+        if !self.pending.contains(&id) {
+            self.pending.push(id);
+            self.start_timer(id, delay_ms);
         }
     }
 
     fn show_taskbar(&mut self) {
-        self.watcher = None;
+        self.taskbar_watch = None;
         unsafe {
             let _ = KillTimer(Some(self.controller), TIMER_HIDE);
         }
         taskbar::restore(&common::taskbar_state_file());
     }
 
-    /// Placeholder until the dock arrives: a pill at the bottom centre of the primary screen.
-    fn layout(&self) -> Result<()> {
-        let scale = unsafe { GetDpiForWindow(self.panel.hwnd()) }.max(96) as f32 / 96.0;
-        let mut monitor = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        unsafe {
-            let handle = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
-            GetMonitorInfoW(handle, &mut monitor).ok()?;
-        }
-        let (width, height) = ((320.0 * scale) as i32, (64.0 * scale) as i32);
-        let left = (monitor.rcMonitor.left + monitor.rcMonitor.right - width) / 2;
-        let bottom = monitor.rcMonitor.bottom - (8.0 * scale) as i32;
-        let rect = RECT {
-            left,
-            top: bottom - height,
-            right: left + width,
-            bottom,
-        };
-        self.panel.set_bounds(rect, 22.0 * scale)?;
-        self.panel.set_theme(&self.theme)?;
+    fn current_theme(&self) -> Theme {
+        Theme::resolve(&self.config.appearance, theme::system_prefers_dark())
+    }
 
-        let label = self.gfx.compositor.CreateSpriteVisual()?;
-        label.SetSize(self.panel.content().Size()?)?;
-        label.SetBrush(&self.gfx.text(
-            "im-dock  ·  klik kanan",
-            15.0 * scale,
-            self.theme.text,
-            width as f32,
-            height as f32,
-        )?)?;
-        let children = self.panel.content().Children()?;
-        children.RemoveAll()?;
-        children.InsertAtTop(&label)
+    fn configure_dock(&mut self) -> Result<()> {
+        self.theme = self.current_theme();
+        self.dock
+            .configure(&self.gfx, self.config.dock.clone(), self.theme)
     }
 
     fn retheme(&mut self) -> Result<()> {
-        let theme = Theme::resolve(&self.config.appearance, theme::system_prefers_dark());
-        if theme != self.theme {
-            self.theme = theme;
-            self.layout()?;
+        if self.current_theme() != self.theme {
+            self.configure_dock()?;
         }
         Ok(())
     }
 
-    fn reload_config(&mut self) -> Result<()> {
+    /// Something changed in the config directory.
+    fn reload(&mut self) -> Result<()> {
+        match dock_file::load(&common::dock_file()) {
+            Ok(file) => self.dock.set_pins(&self.gfx, file.items)?,
+            Err(e) => log::warn!("keeping the previous dock: {e}"),
+        }
         let new = match config::load(&common::config_file()) {
             Ok(new) => new,
             Err(e) => {
@@ -242,6 +275,7 @@ impl App {
         }
         log::info!("config reloaded");
         let hide_changed = new.general.hide_taskbar != self.config.general.hide_taskbar;
+        let dock_changed = new.dock != self.config.dock;
         self.config = new;
         if hide_changed {
             if self.config.general.hide_taskbar {
@@ -250,80 +284,108 @@ impl App {
                 self.show_taskbar();
             }
         }
+        if dock_changed {
+            return self.configure_dock();
+        }
         self.retheme()
     }
 
-    fn menu(&self) -> Result<()> {
-        unsafe {
-            let menu = CreatePopupMenu()?;
-            AppendMenuW(menu, MF_STRING, MENU_CONFIG, w!("Buka config"))?;
-            AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
-            AppendMenuW(
-                menu,
-                MF_STRING,
-                MENU_QUIT,
-                w!("Keluar im-dock\tCtrl+Alt+Shift+Q"),
-            )?;
-            let mut at = POINT::default();
-            GetCursorPos(&mut at)?;
-            // Without a foreground window the menu would not close on an outside click.
-            let _ = SetForegroundWindow(self.controller);
-            let flags = TPM_RETURNCMD | TPM_NONOTIFY | TPM_BOTTOMALIGN;
-            let choice =
-                TrackPopupMenu(menu, flags, at.x, at.y, None, self.controller, None).0 as usize;
-            DestroyMenu(menu)?;
-            match choice {
-                MENU_CONFIG => {
-                    let path = HSTRING::from(common::config_file().as_os_str());
-                    ShellExecuteW(
-                        None,
-                        w!("open"),
-                        w!("notepad.exe"),
-                        &path,
-                        None,
-                        SW_SHOWNORMAL,
-                    );
-                }
-                MENU_QUIT => push(Command::Quit),
-                _ => {}
-            }
-        }
-        Ok(())
-    }
-
-    /// Returns false when the application should exit.
-    fn handle(&mut self, command: Command) -> bool {
-        let result = match command {
-            Command::Quit => return false,
-            Command::HideTaskbar => {
+    fn timer(&mut self, id: usize) -> Result<()> {
+        self.pending.retain(|&pending| pending != id);
+        match id {
+            TIMER_HIDE => {
                 if self.config.general.hide_taskbar {
                     taskbar::hide_windows();
                 }
                 Ok(())
             }
+            TIMER_REFRESH => {
+                self.dock.refresh(&self.gfx)?;
+                self.dock.update_presence()
+            }
+            TIMER_PRESENCE => self.dock.update_presence(),
+            TIMER_TRASH => self.dock.trash_changed(&self.gfx),
+            dock::TIMER_SETTLE => self.dock.settle(),
+            dock::TIMER_LAUNCH => self.dock.check_launches(&self.gfx),
+            dock::TIMER_TRACK => self.dock.start_tracking(),
+            dock::TIMER_NAMES => self.dock.prepare_names(&self.gfx),
+            _ => Ok(()),
+        }
+    }
+
+    fn follow_foreground(&mut self) {
+        self.location_hooks = Some(EventHooks::location(
+            tasks::foreground(),
+            Some(on_window_event),
+        ));
+    }
+
+    /// Returns false when the application should exit.
+    fn handle(&mut self, command: Command) -> bool {
+        let what = format!("{command:?}");
+        let result = match command {
+            Command::Quit => return false,
             Command::TaskbarShown => {
-                self.schedule_hide(150);
+                self.start_timer(TIMER_HIDE, 150);
                 Ok(())
             }
             Command::ExplorerRestarted => {
                 log::info!("Explorer restarted");
                 self.hide_taskbar();
+                self.follow_foreground();
                 Ok(())
             }
-            Command::Relayout => self.layout(),
+            Command::DisplayChanged => self.dock.display_changed(&self.gfx),
             Command::Retheme => self.retheme(),
-            Command::Menu => self.menu(),
+            Command::Dock(event) => self.dock.handle(&self.gfx, event),
+            Command::WindowsChanged => {
+                self.soon(TIMER_REFRESH, 120);
+                Ok(())
+            }
+            Command::ForegroundChanged => {
+                self.follow_foreground();
+                self.soon(TIMER_REFRESH, 120);
+                self.dock.update_presence()
+            }
+            Command::ForegroundMoved => {
+                self.soon(TIMER_PRESENCE, 150);
+                Ok(())
+            }
+            Command::ShellChanged => {
+                self.soon(TIMER_TRASH, 1000);
+                Ok(())
+            }
+            Command::Timer(id) => self.timer(id),
         };
         // One failed feature must not take the whole application down.
         if let Err(e) = result {
-            log::error!("{command:?} failed: {e}");
+            log::error!("{what} failed: {e}");
         }
         true
+    }
+
+    /// Returns false when the application should exit.
+    fn drain(&mut self) -> bool {
+        // Handling a command may queue more, hence the loop.
+        loop {
+            let pending = COMMANDS.with_borrow_mut(std::mem::take);
+            if pending.is_empty() {
+                return true;
+            }
+            for command in pending {
+                if !self.handle(command) {
+                    return false;
+                }
+            }
+        }
     }
 
     fn run(&mut self, watch: &DirectoryWatch) -> Result<()> {
         let mut message = MSG::default();
         loop {
+            if !self.drain() {
+                return Ok(());
+            }
             let woke = unsafe {
                 MsgWaitForMultipleObjectsEx(
                     Some(&[watch.0]),
@@ -337,8 +399,8 @@ impl App {
             }
             if woke == WAIT_OBJECT_0 {
                 unsafe { FindNextChangeNotification(watch.0)? };
-                if let Err(e) = self.reload_config() {
-                    log::error!("applying the new config failed: {e}");
+                if let Err(e) = self.reload() {
+                    log::error!("applying the changed files failed: {e}");
                 }
             }
             unsafe {
@@ -348,18 +410,6 @@ impl App {
                     }
                     let _ = TranslateMessage(&message);
                     DispatchMessageW(&message);
-                }
-            }
-            // Handling a command may queue more, hence the loop.
-            loop {
-                let pending = COMMANDS.with_borrow_mut(std::mem::take);
-                if pending.is_empty() {
-                    break;
-                }
-                for command in pending {
-                    if !self.handle(command) {
-                        return Ok(());
-                    }
                 }
             }
         }
@@ -431,9 +481,10 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
     let gfx = Gfx::new()?;
     TASKBAR_CREATED.set(unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) });
     let controller = create_controller()?;
-    let watch = DirectoryWatch::new(&common::config_dir())?;
     let theme = Theme::resolve(&config.appearance, theme::system_prefers_dark());
-    let panel = GlassPanel::new(&gfx, PANEL_CLASS, Some(panel_proc))?;
+    let pins = dock::load_pins();
+    // Watch only after our own first writes.
+    let watch = DirectoryWatch::new(&common::config_dir())?;
 
     let modifiers = MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT;
     if let Err(e) =
@@ -445,17 +496,28 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
     // The watchdog must exist before the first change it may have to undo.
     crate::watchdog::spawn()?;
 
+    let dock = Dock::new(&gfx, controller, config.dock.clone(), theme, pins)?;
+    shell::recycle::watch(controller, WM_APP_SHELL_CHANGE);
     let mut app = App {
         controller,
         config,
         theme,
-        watcher: None,
-        panel,
+        taskbar_watch: None,
+        _window_hooks: EventHooks::window_list(Some(on_window_event)),
+        location_hooks: None,
+        pending: Vec::new(),
+        dock,
         gfx,
     };
-    app.layout()?;
-    app.panel.show();
+    app.follow_foreground();
     app.hide_taskbar();
+    // For screenshots: magnify as if the pointer were this far from the centre.
+    if let Some(offset) = std::env::var("IMDOCK_PREVIEW_POINTER")
+        .ok()
+        .and_then(|value| value.parse().ok())
+    {
+        app.dock.preview_pointer(&app.gfx, offset)?;
+    }
     app.run(&watch)?;
     log::info!("exiting");
     Ok(())

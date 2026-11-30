@@ -11,18 +11,57 @@ use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_WARP;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::DirectWrite::*;
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::System::WinRT::Composition::*;
 use windows::Win32::System::WinRT::*;
 use windows::Win32::UI::HiDpi::*;
 use windows::core::*;
+use windows_numerics::Matrix3x2;
+
+use crate::mask::{self, Bounds, Shape};
+use crate::theme::Theme;
+
+/// Part of the icon cell the tile occupies; macOS leaves a margin around its icons.
+const TILE: f32 = 0.9;
+const CORNER: f32 = 0.235;
+/// Part of the tile a glyph occupies.
+const GLYPH: f32 = 0.72;
 
 pub struct Gfx {
     pub compositor: Compositor,
+    factory: ID2D1Factory1,
     graphics: CompositionGraphicsDevice,
     dwrite: IDWriteFactory,
     // Composition needs this queue alive on the thread; declared last so it drops last.
     _queue: DispatcherQueueController,
+}
+
+/// Premultiplied BGRA pixels, top row first.
+#[derive(Clone, Copy)]
+pub struct Pixels<'a> {
+    pub width: u32,
+    pub height: u32,
+    pub bgra: &'a [u8],
+}
+
+fn color_f(color: Color) -> D2D1_COLOR_F {
+    let channel = |c: u8| f32::from(c) / 255.0;
+    D2D1_COLOR_F {
+        r: channel(color.R),
+        g: channel(color.G),
+        b: channel(color.B),
+        a: channel(color.A),
+    }
+}
+
+fn rect(left: f32, top: f32, side: f32) -> D2D_RECT_F {
+    D2D_RECT_F {
+        left,
+        top,
+        right: left + side,
+        bottom: top + side,
+    }
 }
 
 impl Gfx {
@@ -30,6 +69,7 @@ impl Gfx {
     pub fn new() -> Result<Self> {
         unsafe {
             SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)?;
+            // Single-threaded apartment: also what the shell APIs expect.
             RoInitialize(RO_INIT_SINGLETHREADED)?;
             let queue = CreateDispatcherQueueController(DispatcherQueueOptions {
                 dwSize: size_of::<DispatcherQueueOptions>() as u32,
@@ -61,6 +101,7 @@ impl Gfx {
 
             Ok(Self {
                 compositor,
+                factory,
                 graphics,
                 dwrite,
                 _queue: queue,
@@ -68,14 +109,12 @@ impl Gfx {
         }
     }
 
-    /// A single line of text centred in a `width` x `height` surface (physical pixels).
-    pub fn text(
+    /// Creates a surface and lets `paint` draw on it; coordinates start at (0, 0).
+    fn surface(
         &self,
-        text: &str,
-        font_px: f32,
-        color: Color,
         width: f32,
         height: f32,
+        paint: impl FnOnce(&ID2D1DeviceContext) -> Result<()>,
     ) -> Result<CompositionSurfaceBrush> {
         let surface = self.graphics.CreateDrawingSurface(
             Size {
@@ -85,8 +124,25 @@ impl Gfx {
             DirectXPixelFormat::B8G8R8A8UIntNormalized,
             DirectXAlphaMode::Premultiplied,
         )?;
+        let draw: ICompositionDrawingSurfaceInterop = surface.cast()?;
+        unsafe {
+            let mut offset = POINT::default();
+            let dc: ID2D1DeviceContext = draw.BeginDraw(None, &mut offset)?;
+            // The surface may be a region of a shared atlas.
+            dc.SetTransform(&Matrix3x2::translation(offset.x as f32, offset.y as f32));
+            dc.Clear(Some(&D2D1_COLOR_F::default()));
+            // EndDraw must run even if drawing fails, or the device stays locked.
+            let painted = paint(&dc);
+            dc.SetTransform(&Matrix3x2::identity());
+            draw.EndDraw()?;
+            painted?;
+        }
+        self.compositor.CreateSurfaceBrushWithSurface(&surface)
+    }
+
+    fn layout(&self, text: &str, font_px: f32) -> Result<IDWriteTextLayout> {
         let wide: Vec<u16> = text.encode_utf16().collect();
-        let format = unsafe {
+        unsafe {
             let format = self.dwrite.CreateTextFormat(
                 w!("Segoe UI Variable Text"),
                 None,
@@ -96,54 +152,200 @@ impl Gfx {
                 font_px,
                 w!("en-us"),
             )?;
-            format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
-            format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
             format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-            format
-        };
-        let draw: ICompositionDrawingSurfaceInterop = surface.cast()?;
-        unsafe {
-            let mut offset = POINT::default();
-            let dc: ID2D1DeviceContext = draw.BeginDraw(None, &mut offset)?;
-            // EndDraw must run even if drawing fails, or the device stays locked.
-            let painted = (|| -> Result<()> {
-                dc.Clear(Some(&D2D1_COLOR_F {
-                    r: 0.0,
-                    g: 0.0,
-                    b: 0.0,
-                    a: 0.0,
-                }));
-                // ClearType needs an opaque background; ours is transparent.
-                dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-                let channel = |c: u8| f32::from(c) / 255.0;
-                let brush = dc.CreateSolidColorBrush(
-                    &D2D1_COLOR_F {
-                        r: channel(color.R),
-                        g: channel(color.G),
-                        b: channel(color.B),
-                        a: channel(color.A),
-                    },
-                    None,
-                )?;
-                let (left, top) = (offset.x as f32, offset.y as f32);
-                dc.DrawText(
-                    &wide,
-                    &format,
-                    &D2D_RECT_F {
-                        left,
-                        top,
-                        right: left + width,
-                        bottom: top + height,
-                    },
-                    &brush,
-                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                    DWRITE_MEASURING_MODE_NATURAL,
-                );
-                Ok(())
-            })();
-            draw.EndDraw()?;
-            painted?;
+            self.dwrite.CreateTextLayout(&wide, &format, 4096.0, 512.0)
         }
-        self.compositor.CreateSurfaceBrushWithSurface(&surface)
+    }
+
+    /// Width of a single line of text, in pixels.
+    pub fn text_width(&self, text: &str, font_px: f32) -> Result<f32> {
+        let layout = self.layout(text, font_px)?;
+        let mut metrics = DWRITE_TEXT_METRICS::default();
+        unsafe { layout.GetMetrics(&mut metrics)? };
+        Ok(metrics.widthIncludingTrailingWhitespace)
+    }
+
+    /// A name tag: `text` centred on a rounded, nearly opaque pill filling the surface.
+    pub fn pill(
+        &self,
+        text: &str,
+        font_px: f32,
+        theme: &Theme,
+        width: f32,
+        height: f32,
+    ) -> Result<CompositionSurfaceBrush> {
+        let layout = self.layout(text, font_px)?;
+        unsafe {
+            layout.SetMaxWidth(width)?;
+            layout.SetMaxHeight(height)?;
+            layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+            layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+        }
+        let (fill, text_color) = (
+            Color {
+                A: 235,
+                ..theme.tint
+            },
+            theme.text,
+        );
+        self.surface(width, height, |dc| unsafe {
+            let shape = D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F {
+                    left: 0.5,
+                    top: 0.5,
+                    right: width - 0.5,
+                    bottom: height - 0.5,
+                },
+                radiusX: height * 0.32,
+                radiusY: height * 0.32,
+            };
+            let background = dc.CreateSolidColorBrush(&color_f(fill), None)?;
+            dc.FillRoundedRectangle(&shape, &background);
+            let edge = Color {
+                A: 70,
+                R: 255,
+                G: 255,
+                B: 255,
+            };
+            let edge = dc.CreateSolidColorBrush(&color_f(edge), None)?;
+            dc.DrawRoundedRectangle(&shape, &edge, 1.0, None);
+            // ClearType needs an opaque background; ours is not quite.
+            dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            let ink = dc.CreateSolidColorBrush(&color_f(text_color), None)?;
+            dc.DrawTextLayout(
+                windows_numerics::Vector2::default(),
+                &layout,
+                &ink,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+            );
+            Ok(())
+        })
+    }
+
+    /// An anti-aliased dot filling a `side` x `side` surface.
+    pub fn dot(&self, side: f32, color: Color) -> Result<CompositionSurfaceBrush> {
+        self.surface(side, side, |dc| unsafe {
+            let brush = dc.CreateSolidColorBrush(&color_f(color), None)?;
+            let radius = side / 2.0;
+            dc.FillEllipse(
+                &D2D1_ELLIPSE {
+                    point: windows_numerics::Vector2 {
+                        X: radius,
+                        Y: radius,
+                    },
+                    radiusX: radius,
+                    radiusY: radius,
+                },
+                &brush,
+            );
+            Ok(())
+        })
+    }
+
+    /// An icon rendered into a `side` x `side` surface. With `uniform`, it gets the
+    /// rounded-square shape: full-bleed art is rounded, glyphs are put on a light tile.
+    pub fn icon(&self, image: Pixels, side: f32, uniform: bool) -> Result<CompositionSurfaceBrush> {
+        if image.bgra.len() != (image.width * image.height * 4) as usize {
+            return Err(Error::empty());
+        }
+        let whole = Bounds {
+            left: 0,
+            top: 0,
+            right: image.width,
+            bottom: image.height,
+        };
+        let area = mask::bounds(image.bgra, image.width, image.height).unwrap_or(whole);
+        let shape = uniform.then(|| mask::classify(image.bgra, image.width, area));
+        self.surface(side, side, |dc| unsafe {
+            let bitmap = dc.CreateBitmap(
+                D2D_SIZE_U {
+                    width: image.width,
+                    height: image.height,
+                },
+                Some(image.bgra.as_ptr().cast()),
+                image.width * 4,
+                &D2D1_BITMAP_PROPERTIES1 {
+                    pixelFormat: D2D1_PIXEL_FORMAT {
+                        format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                        alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                    },
+                    dpiX: 96.0,
+                    dpiY: 96.0,
+                    ..Default::default()
+                },
+            )?;
+            let source = D2D_RECT_F {
+                left: area.left as f32,
+                top: area.top as f32,
+                right: area.right as f32,
+                bottom: area.bottom as f32,
+            };
+            // Fits `source` into a square of side `into`, keeping its proportions.
+            let fitted = |into: f32| {
+                let (w, h) = (source.right - source.left, source.bottom - source.top);
+                let scale = into / w.max(h);
+                let (w, h) = (w * scale, h * scale);
+                let (left, top) = ((side - w) / 2.0, (side - h) / 2.0);
+                D2D_RECT_F {
+                    left,
+                    top,
+                    right: left + w,
+                    bottom: top + h,
+                }
+            };
+            let draw = |target: D2D_RECT_F| {
+                dc.DrawBitmap(
+                    &bitmap,
+                    Some(&target),
+                    1.0,
+                    D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
+                    Some(&source),
+                    None,
+                );
+            };
+            let tile_side = side * TILE;
+            let tile = D2D1_ROUNDED_RECT {
+                rect: rect(
+                    (side - tile_side) / 2.0,
+                    (side - tile_side) / 2.0,
+                    tile_side,
+                ),
+                radiusX: tile_side * CORNER,
+                radiusY: tile_side * CORNER,
+            };
+            match shape {
+                None => draw(fitted(side * 0.94)),
+                Some(Shape::Glyph) => {
+                    let white = dc.CreateSolidColorBrush(
+                        &D2D1_COLOR_F {
+                            r: 0.97,
+                            g: 0.97,
+                            b: 0.98,
+                            a: 1.0,
+                        },
+                        None,
+                    )?;
+                    dc.FillRoundedRectangle(&tile, &white);
+                    draw(fitted(tile_side * GLYPH));
+                }
+                Some(Shape::FullBleed) => {
+                    let geometry = self.factory.CreateRoundedRectangleGeometry(&tile)?;
+                    let layer = D2D1_LAYER_PARAMETERS1 {
+                        contentBounds: rect(0.0, 0.0, side),
+                        geometricMask: std::mem::ManuallyDrop::new(Some(geometry.cast()?)),
+                        maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                        maskTransform: Matrix3x2::identity(),
+                        opacity: 1.0,
+                        ..Default::default()
+                    };
+                    dc.PushLayer(&layer, None);
+                    draw(fitted(tile_side));
+                    dc.PopLayer();
+                    // PushLayer only borrows the geometry.
+                    drop(std::mem::ManuallyDrop::into_inner(layer.geometricMask));
+                }
+            }
+            Ok(())
+        })
     }
 }

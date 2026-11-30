@@ -16,6 +16,17 @@ hide_taskbar = true
 theme = "auto"
 # 0.0 = paling pekat, 1.0 = paling bening
 transparency = 0.5
+
+[dock]
+# Ukuran ikon dalam piksel logis (32-96)
+icon_size = 52
+magnification = true
+magnified_size = 80
+# "never" (selalu tampil), "smart" (sembunyi kalau tertutup jendela), "always"
+auto_hide = "smart"
+# Seragamkan bentuk ikon seperti macOS
+icon_mask = true
+show_trash = true
 "#;
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -23,6 +34,7 @@ transparency = 0.5
 pub struct Config {
     pub general: General,
     pub appearance: Appearance,
+    pub dock: Dock,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -62,6 +74,43 @@ impl Default for Appearance {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AutoHide {
+    /// Always visible; maximized windows stop above the dock.
+    Never,
+    /// Hides only while the active window would overlap it.
+    #[default]
+    Smart,
+    /// Hidden until the pointer touches the screen edge.
+    Always,
+}
+
+/// Sizes are in logical pixels (scaled by the display DPI).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Dock {
+    pub icon_size: f32,
+    pub magnification: bool,
+    pub magnified_size: f32,
+    pub auto_hide: AutoHide,
+    pub icon_mask: bool,
+    pub show_trash: bool,
+}
+
+impl Default for Dock {
+    fn default() -> Self {
+        Self {
+            icon_size: 52.0,
+            magnification: true,
+            magnified_size: 80.0,
+            auto_hide: AutoHide::Smart,
+            icon_mask: true,
+            show_trash: true,
+        }
+    }
+}
+
 /// Parses and normalizes. A typo is an error, not silently ignored.
 pub fn parse(text: &str) -> Result<Config, String> {
     // Notepad may prepend a byte order mark.
@@ -73,6 +122,16 @@ pub fn parse(text: &str) -> Result<Config, String> {
     } else {
         Appearance::default().transparency
     };
+    let dock = &mut config.dock;
+    let fix = |value: f32, low: f32, high: f32, fallback: f32| {
+        if value.is_finite() {
+            value.clamp(low, high)
+        } else {
+            fallback
+        }
+    };
+    dock.icon_size = fix(dock.icon_size, 32.0, 96.0, Dock::default().icon_size);
+    dock.magnified_size = fix(dock.magnified_size, dock.icon_size, 128.0, dock.icon_size);
     Ok(config)
 }
 
@@ -139,5 +198,20 @@ mod tests {
         assert!(parse("[general]\nhide_taskbr = false").is_err());
         assert!(parse("[appearance]\ntheme = \"blue\"").is_err());
         assert!(parse("[general").is_err());
+    }
+
+    #[test]
+    fn dock_sizes_stay_in_range_and_ordered() {
+        let dock = parse("[dock]\nicon_size = 500\nmagnified_size = 10")
+            .unwrap()
+            .dock;
+        assert_eq!((dock.icon_size, dock.magnified_size), (96.0, 96.0));
+        assert_eq!(
+            parse("[dock]\nauto_hide = \"never\"")
+                .unwrap()
+                .dock
+                .auto_hide,
+            AutoHide::Never
+        );
     }
 }

@@ -1,0 +1,238 @@
+//! Names, icons and launching.
+
+use std::path::Path;
+
+use windows::Win32::Foundation::{HWND, SIZE};
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::Storage::FileSystem::*;
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IPersistFile, STGM_READ,
+};
+use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::core::{HSTRING, Interface, PCWSTR, w};
+
+/// Premultiplied BGRA, top row first.
+#[derive(Debug, Clone)]
+pub struct Image {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+
+pub const APPS_FOLDER: &str = r"shell:AppsFolder\";
+pub const RECYCLE_BIN: &str = "::{645FF040-5081-101B-9F08-00AA002F954E}";
+
+fn shell_item<T: Interface>(source: &str) -> windows::core::Result<T> {
+    unsafe { SHCreateItemFromParsingName(&HSTRING::from(source), None) }
+}
+
+/// True if Windows knows an installed app by this Application User Model ID.
+pub fn is_installed_app(aumid: &str) -> bool {
+    shell_item::<IShellItem>(&format!("{APPS_FOLDER}{aumid}")).is_ok()
+}
+
+/// The name Explorer shows for a shell item.
+pub fn item_name(source: &str) -> Option<String> {
+    let item: IShellItem = shell_item(source).ok()?;
+    unsafe {
+        let name = item.GetDisplayName(SIGDN_NORMALDISPLAY).ok()?;
+        let text = name.to_string().ok();
+        CoTaskMemFree(Some(name.0.cast()));
+        text
+    }
+}
+
+/// The "File description" from an executable's version resource, e.g. "Google Chrome".
+pub fn file_description(exe: &str) -> Option<String> {
+    let path = HSTRING::from(exe);
+    unsafe {
+        let size = GetFileVersionInfoSizeW(&path, None);
+        if size == 0 {
+            return None;
+        }
+        let mut data = vec![0u8; size as usize];
+        GetFileVersionInfoW(&path, None, size, data.as_mut_ptr().cast()).ok()?;
+
+        let query = |key: &str| -> Option<(*const u16, usize)> {
+            let key = HSTRING::from(key);
+            let mut value = std::ptr::null_mut();
+            let mut length = 0;
+            VerQueryValueW(data.as_ptr().cast(), &key, &mut value, &mut length)
+                .as_bool()
+                .then_some((value.cast_const().cast(), length as usize))
+        };
+        // The first translation: language and code page.
+        let (translation, bytes) = query(r"\VarFileInfo\Translation")?;
+        if bytes < 4 {
+            return None;
+        }
+        let (language, code_page) = (*translation, *translation.add(1));
+        let (text, length) = query(&format!(
+            r"\StringFileInfo\{language:04x}{code_page:04x}\FileDescription"
+        ))?;
+        let text = std::slice::from_raw_parts(text, length);
+        let text = String::from_utf16_lossy(text)
+            .trim_end_matches('\0')
+            .trim()
+            .to_string();
+        (!text.is_empty()).then_some(text)
+    }
+}
+
+pub fn file_stem(path: &str) -> String {
+    Path::new(path)
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_string())
+}
+
+/// The program a shortcut points at.
+pub fn shortcut_target(lnk: &str) -> Option<String> {
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        link.cast::<IPersistFile>()
+            .ok()?
+            .Load(&HSTRING::from(lnk), STGM_READ)
+            .ok()?;
+        let mut buffer = [0u16; 1024];
+        link.GetPath(&mut buffer, std::ptr::null_mut(), 0).ok()?;
+        let length = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
+        (length > 0).then(|| String::from_utf16_lossy(&buffer[..length]))
+    }
+}
+
+fn is_picture(source: &str) -> bool {
+    let lower = source.to_ascii_lowercase();
+    [".png", ".jpg", ".jpeg", ".bmp"]
+        .iter()
+        .any(|ext| lower.ends_with(ext))
+}
+
+/// The icon of a program, shortcut, folder or shell item (or the picture itself).
+pub fn icon(source: &str, size: u32) -> Option<Image> {
+    image_of(source, size, SIIGBF_BIGGERSIZEOK)
+}
+
+/// Like [`icon`], but never a larger rendition than asked for.
+pub fn small_icon(source: &str, size: u32) -> Option<Image> {
+    image_of(source, size, SIIGBF_RESIZETOFIT)
+}
+
+fn image_of(source: &str, size: u32, fit: SIIGBF) -> Option<Image> {
+    let factory: IShellItemImageFactory = shell_item(source)
+        .inspect_err(|e| log::warn!("no shell item for {source}: {e}"))
+        .ok()?;
+    let flags = if is_picture(source) {
+        fit
+    } else {
+        SIIGBF_ICONONLY | fit
+    };
+    let wanted = SIZE {
+        cx: size as i32,
+        cy: size as i32,
+    };
+    unsafe {
+        let bitmap = factory
+            .GetImage(wanted, flags)
+            .inspect_err(|e| log::warn!("no icon for {source}: {e}"))
+            .ok()?;
+        let image = read_bitmap(bitmap);
+        let _ = DeleteObject(bitmap.into());
+        image
+    }
+}
+
+unsafe fn read_bitmap(bitmap: HBITMAP) -> Option<Image> {
+    unsafe {
+        let mut shape = BITMAP::default();
+        if GetObjectW(
+            bitmap.into(),
+            size_of::<BITMAP>() as i32,
+            Some((&raw mut shape).cast()),
+        ) == 0
+        {
+            return None;
+        }
+        let (width, height) = (shape.bmWidth, shape.bmHeight.abs());
+        let mut info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                biHeight: -height,
+                biPlanes: 1,
+                biBitCount: 32,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut pixels = vec![0u8; (width * height * 4) as usize];
+        let screen = GetDC(None);
+        let lines = GetDIBits(
+            screen,
+            bitmap,
+            0,
+            height as u32,
+            Some(pixels.as_mut_ptr().cast()),
+            &mut info,
+            DIB_RGB_COLORS,
+        );
+        ReleaseDC(None, screen);
+        if lines != height {
+            return None;
+        }
+        // Bitmaps without an alpha channel read as fully transparent: make them opaque.
+        let (quads, _) = pixels.as_chunks_mut::<4>();
+        if quads.iter().all(|p| p[3] == 0) {
+            for pixel in quads {
+                pixel[3] = 255;
+            }
+        }
+        Some(Image {
+            width: width as u32,
+            height: height as u32,
+            pixels,
+        })
+    }
+}
+
+/// Opens a program, document, folder or app. `elevated` asks for administrator rights.
+pub fn launch(owner: HWND, target: &str, args: &str, elevated: bool) {
+    let target_wide = HSTRING::from(target);
+    let args_wide = HSTRING::from(args);
+    // Programs expect to start in their own folder.
+    let directory = Path::new(target)
+        .parent()
+        .filter(|p| p.is_absolute())
+        .map(|p| HSTRING::from(p.as_os_str()));
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOASYNC,
+        hwnd: owner,
+        lpVerb: if elevated {
+            w!("runas")
+        } else {
+            PCWSTR::null()
+        },
+        lpFile: PCWSTR(target_wide.as_ptr()),
+        lpParameters: if args.is_empty() {
+            PCWSTR::null()
+        } else {
+            PCWSTR(args_wide.as_ptr())
+        },
+        lpDirectory: directory
+            .as_ref()
+            .map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    // Windows shows its own error dialog if this fails.
+    if let Err(e) = unsafe { ShellExecuteExW(&mut info) } {
+        log::warn!("could not open {target}: {e}");
+    }
+}
+
+/// Opens the containing folder with the file selected.
+pub fn reveal(owner: HWND, path: &str) {
+    launch(owner, "explorer.exe", &format!("/select,\"{path}\""), false);
+}
