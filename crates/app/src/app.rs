@@ -18,16 +18,23 @@ use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Accessibility::HWINEVENTHOOK;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
 use crate::dock::{self, Dock, DockEvent};
+use crate::menubar::{self, BarEvent, MenuBar};
+use crate::popup::{Anchor, Entry, Menu, Outcome, Popup, PopupEvent};
 
 const CONTROLLER_CLASS: PCWSTR = w!("ImDock.Controller");
 const INSTANCE_MUTEX: PCWSTR = w!(r"Local\ImDock.Instance");
 const HOTKEY_QUIT: i32 = 1;
 const WM_APP_SHELL_CHANGE: u32 = WM_APP + 1;
+const WM_APP_TRAY: u32 = WM_APP + 2;
+const WM_APP_AUDIO: u32 = WM_APP + 3;
+const WM_APP_NETWORK: u32 = WM_APP + 4;
+const WM_APP_BLUETOOTH: u32 = WM_APP + 5;
 
 const TIMER_HIDE: usize = 1;
 /// Window events come in bursts: act once, shortly after the first.
@@ -43,11 +50,25 @@ pub enum Command {
     DisplayChanged,
     Retheme,
     Dock(DockEvent),
+    Bar(BarEvent),
+    Popup(PopupEvent),
     WindowsChanged,
     ForegroundChanged,
     ForegroundMoved,
     ShellChanged,
+    TrayChanged,
+    AudioChanged(usize),
+    NetworkChanged,
+    BluetoothChanged(usize),
+    PowerChanged,
     Timer(usize),
+}
+
+/// Who asked for the open menu.
+enum MenuOwner {
+    Dock,
+    /// The bar's actions, by entry.
+    Bar(Menu<menubar::Action>),
 }
 
 thread_local! {
@@ -111,6 +132,15 @@ extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         WM_DISPLAYCHANGE | WM_DPICHANGED => push(Command::DisplayChanged),
         WM_SETTINGCHANGE => push(Command::Retheme),
         WM_APP_SHELL_CHANGE => push(Command::ShellChanged),
+        WM_APP_TRAY => push(Command::TrayChanged),
+        WM_APP_AUDIO => push(Command::AudioChanged(wp.0)),
+        WM_APP_NETWORK => push(Command::NetworkChanged),
+        WM_APP_BLUETOOTH => push(Command::BluetoothChanged(wp.0)),
+        // Percentage, cable and power source changes all arrive as this.
+        WM_POWERBROADCAST if wp.0 as u32 == PBT_APMPOWERSTATUSCHANGE => {
+            push(Command::PowerChanged);
+            return LRESULT(1);
+        }
         WM_QUERYENDSESSION => return LRESULT(1),
         // The process may be ended as soon as this returns, so restore here and now.
         WM_ENDSESSION => {
@@ -198,8 +228,30 @@ struct App {
     location_hooks: Option<EventHooks>,
     /// Timers already running, so a stream of events cannot postpone them forever.
     pending: Vec<usize>,
+    /// Distinguishes a restarted Explorer from our own request for tray icons.
+    explorer: Option<u32>,
+    menu_owner: Option<MenuOwner>,
+    popup: Popup,
+    bar: Option<MenuBar>,
     dock: Dock,
     gfx: Gfx,
+}
+
+fn new_bar(
+    gfx: &Gfx,
+    controller: HWND,
+    settings: config::MenuBar,
+    theme: Theme,
+) -> Result<MenuBar> {
+    let messages = menubar::Messages {
+        tray: WM_APP_TRAY,
+        audio: WM_APP_AUDIO,
+        network: WM_APP_NETWORK,
+        bluetooth: WM_APP_BLUETOOTH,
+    };
+    let bar = MenuBar::new(gfx, controller, messages, settings, theme)?;
+    log::info!("menu bar: {}", bar.describe());
+    Ok(bar)
 }
 
 impl App {
@@ -250,9 +302,30 @@ impl App {
             .configure(&self.gfx, self.config.dock.clone(), self.theme)
     }
 
+    /// Creates, reconfigures or removes the menu bar to match the settings.
+    fn configure_bar(&mut self) -> Result<()> {
+        let settings = self.config.menubar.clone();
+        match &mut self.bar {
+            Some(bar) if settings.enabled => bar.configure(&self.gfx, settings, self.theme),
+            Some(_) => {
+                self.bar = None;
+                Ok(())
+            }
+            None if settings.enabled => {
+                self.bar = Some(new_bar(&self.gfx, self.controller, settings, self.theme)?);
+                Ok(())
+            }
+            None => Ok(()),
+        }
+    }
+
     fn retheme(&mut self) -> Result<()> {
         if self.current_theme() != self.theme {
+            self.close_menu()?;
             self.configure_dock()?;
+            if self.bar.is_some() {
+                self.configure_bar()?;
+            }
         }
         Ok(())
     }
@@ -274,8 +347,10 @@ impl App {
             return Ok(());
         }
         log::info!("config reloaded");
+        self.close_menu()?;
         let hide_changed = new.general.hide_taskbar != self.config.general.hide_taskbar;
         let dock_changed = new.dock != self.config.dock;
+        let bar_changed = new.menubar != self.config.menubar;
         self.config = new;
         if hide_changed {
             if self.config.general.hide_taskbar {
@@ -285,9 +360,115 @@ impl App {
             }
         }
         if dock_changed {
-            return self.configure_dock();
+            self.configure_dock()?;
         }
-        self.retheme()
+        self.retheme()?;
+        if bar_changed {
+            self.configure_bar()?;
+        }
+        Ok(())
+    }
+
+    // ----- menus -----
+
+    fn open_menu(&mut self, owner: MenuOwner, entries: Vec<Entry>, anchor: Anchor) -> Result<()> {
+        let scale = unsafe { GetDpiForWindow(self.controller) }.max(96) as f32 / 96.0;
+        let screen = RECT {
+            left: 0,
+            top: 0,
+            right: unsafe { GetSystemMetrics(SM_CXSCREEN) },
+            bottom: unsafe { GetSystemMetrics(SM_CYSCREEN) },
+        };
+        self.menu_owner = Some(owner);
+        self.popup
+            .open(&self.gfx, &self.theme, scale, screen, entries, anchor)
+    }
+
+    fn close_menu(&mut self) -> Result<()> {
+        self.popup.close();
+        self.menu_finished(None)
+    }
+
+    /// The popup is gone; tell its owner what was chosen.
+    fn menu_finished(&mut self, choice: Option<usize>) -> Result<()> {
+        match self.menu_owner.take() {
+            Some(MenuOwner::Dock) => self.dock.menu_closed(&self.gfx, choice),
+            Some(MenuOwner::Bar(actions)) => {
+                let Some(bar) = &mut self.bar else {
+                    return Ok(());
+                };
+                bar.menu_closed()?;
+                if let Some(action) = choice.and_then(|i| actions.action(i)) {
+                    bar.perform(action);
+                }
+                Ok(())
+            }
+            None => Ok(()),
+        }
+    }
+
+    fn popup_event(&mut self, event: PopupEvent) -> Result<()> {
+        match self.popup.handle(event)? {
+            Some(Outcome::Chosen(index)) => self.menu_finished(Some(index)),
+            Some(Outcome::Dismissed) => self.menu_finished(None),
+            None => Ok(()),
+        }
+    }
+
+    fn dock_event(&mut self, event: DockEvent) -> Result<()> {
+        // A click on the dock closes whatever menu is open.
+        let click = matches!(event, DockEvent::Down(..) | DockEvent::Menu(..));
+        if click && self.menu_owner.is_some() {
+            self.close_menu()?;
+        }
+        if let Some(request) = self.dock.handle(&self.gfx, event)? {
+            self.open_menu(MenuOwner::Dock, request.menu.entries, request.anchor)?;
+        }
+        Ok(())
+    }
+
+    fn bar_event(&mut self, event: BarEvent) -> Result<()> {
+        let press = matches!(event, BarEvent::Press(..));
+        if press && self.dock.is_menu_open() {
+            self.close_menu()?;
+        }
+        let Some(bar) = &self.bar else {
+            return Ok(());
+        };
+        if bar.is_open_title(&event) {
+            return self.close_menu();
+        }
+        if press && bar.is_menu_open() {
+            self.close_menu()?;
+        }
+        let Some(bar) = &mut self.bar else {
+            return Ok(());
+        };
+        if let Some(request) = bar.handle(&self.gfx, event)? {
+            let entries = request.menu.entries.clone();
+            self.open_menu(MenuOwner::Bar(request.menu), entries, request.anchor)?;
+        }
+        Ok(())
+    }
+
+    fn with_bar(&mut self, act: impl FnOnce(&mut MenuBar, &Gfx) -> Result<()>) -> Result<()> {
+        match &mut self.bar {
+            Some(bar) => act(bar, &self.gfx),
+            None => Ok(()),
+        }
+    }
+
+    // ----- events -----
+
+    fn update_presence(&mut self) -> Result<()> {
+        // While our menu has the focus, the "active window" tells nothing.
+        if self.popup.is_open() {
+            return Ok(());
+        }
+        if let Some(bar) = &mut self.bar {
+            bar.update_presence();
+        }
+        self.dock.update_presence()
     }
 
     fn timer(&mut self, id: usize) -> Result<()> {
@@ -301,14 +482,15 @@ impl App {
             }
             TIMER_REFRESH => {
                 self.dock.refresh(&self.gfx)?;
-                self.dock.update_presence()
+                self.update_presence()
             }
-            TIMER_PRESENCE => self.dock.update_presence(),
+            TIMER_PRESENCE => self.update_presence(),
             TIMER_TRASH => self.dock.trash_changed(&self.gfx),
             dock::TIMER_SETTLE => self.dock.settle(),
             dock::TIMER_LAUNCH => self.dock.check_launches(&self.gfx),
             dock::TIMER_TRACK => self.dock.start_tracking(),
             dock::TIMER_NAMES => self.dock.prepare_names(&self.gfx),
+            menubar::TIMER_CLOCK => self.with_bar(MenuBar::tick),
             _ => Ok(()),
         }
     }
@@ -330,14 +512,23 @@ impl App {
                 Ok(())
             }
             Command::ExplorerRestarted => {
-                log::info!("Explorer restarted");
-                self.hide_taskbar();
-                self.follow_foreground();
+                let explorer = taskbar::explorer_pid();
+                if explorer != self.explorer {
+                    self.explorer = explorer;
+                    log::info!("Explorer restarted");
+                    self.hide_taskbar();
+                    self.follow_foreground();
+                }
                 Ok(())
             }
-            Command::DisplayChanged => self.dock.display_changed(&self.gfx),
+            Command::DisplayChanged => self
+                .close_menu()
+                .and_then(|()| self.dock.display_changed(&self.gfx))
+                .and_then(|()| self.with_bar(MenuBar::display_changed)),
             Command::Retheme => self.retheme(),
-            Command::Dock(event) => self.dock.handle(&self.gfx, event),
+            Command::Dock(event) => self.dock_event(event),
+            Command::Bar(event) => self.bar_event(event),
+            Command::Popup(event) => self.popup_event(event),
             Command::WindowsChanged => {
                 self.soon(TIMER_REFRESH, 120);
                 Ok(())
@@ -345,7 +536,8 @@ impl App {
             Command::ForegroundChanged => {
                 self.follow_foreground();
                 self.soon(TIMER_REFRESH, 120);
-                self.dock.update_presence()
+                self.with_bar(MenuBar::foreground_changed)
+                    .and_then(|()| self.update_presence())
             }
             Command::ForegroundMoved => {
                 self.soon(TIMER_PRESENCE, 150);
@@ -355,6 +547,13 @@ impl App {
                 self.soon(TIMER_TRASH, 1000);
                 Ok(())
             }
+            Command::TrayChanged => self.with_bar(MenuBar::tray_changed),
+            Command::AudioChanged(what) => self.with_bar(|bar, gfx| bar.audio_changed(gfx, what)),
+            Command::NetworkChanged => self.with_bar(MenuBar::network_changed),
+            Command::BluetoothChanged(state) => {
+                self.with_bar(|bar, gfx| bar.bluetooth_changed(gfx, state))
+            }
+            Command::PowerChanged => self.with_bar(MenuBar::power_changed),
             Command::Timer(id) => self.timer(id),
         };
         // One failed feature must not take the whole application down.
@@ -496,8 +695,18 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
     // The watchdog must exist before the first change it may have to undo.
     crate::watchdog::spawn()?;
 
+    // The bar is optional: without it the dock still works. It reserves its strip
+    // before the dock measures the screen.
+    let bar = if config.menubar.enabled {
+        new_bar(&gfx, controller, config.menubar.clone(), theme)
+            .inspect_err(|e| log::error!("no menu bar: {e}"))
+            .ok()
+    } else {
+        None
+    };
     let dock = Dock::new(&gfx, controller, config.dock.clone(), theme, pins)?;
     shell::recycle::watch(controller, WM_APP_SHELL_CHANGE);
+    let popup = Popup::new(&gfx)?;
     let mut app = App {
         controller,
         config,
@@ -506,6 +715,10 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
         _window_hooks: EventHooks::window_list(Some(on_window_event)),
         location_hooks: None,
         pending: Vec::new(),
+        explorer: taskbar::explorer_pid(),
+        menu_owner: None,
+        popup,
+        bar,
         dock,
         gfx,
     };

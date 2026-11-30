@@ -10,7 +10,9 @@ use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_HOSTBACKDROPBRUSH, DwmSetWindowAttribute};
-use windows::Win32::Graphics::Gdi::{CreateRectRgn, SetWindowRgn};
+use windows::Win32::Graphics::Gdi::{
+    CombineRgn, CreateRectRgn, DeleteObject, RGN_OR, SetWindowRgn,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -51,8 +53,18 @@ pub struct GlassWindow {
 }
 
 impl GlassWindow {
-    /// Starts hidden and unsized.
+    /// Starts hidden and unsized. It never takes the keyboard focus.
     pub fn new(gfx: &Gfx, class: PCWSTR, wndproc: WNDPROC) -> Result<Self> {
+        Self::create(gfx, class, wndproc, WS_EX_NOACTIVATE)
+    }
+
+    /// Like [`Self::new`], but can be activated: for menus, which close when they lose
+    /// the focus.
+    pub fn new_focusable(gfx: &Gfx, class: PCWSTR, wndproc: WNDPROC) -> Result<Self> {
+        Self::create(gfx, class, wndproc, WINDOW_EX_STYLE(0))
+    }
+
+    fn create(gfx: &Gfx, class: PCWSTR, wndproc: WNDPROC, extra: WINDOW_EX_STYLE) -> Result<Self> {
         let hwnd = unsafe {
             let instance: HINSTANCE = GetModuleHandleW(None)?.into();
             // Fails if the class already exists, which is fine for a second window.
@@ -64,7 +76,7 @@ impl GlassWindow {
                 ..Default::default()
             });
             CreateWindowExW(
-                WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | extra,
                 class,
                 class,
                 WS_POPUP,
@@ -243,8 +255,8 @@ impl GlassWindow {
             Y: size.Y - EDGE_WIDTH,
         })?;
         self.edge_geometry.SetCornerRadius(Vector2 {
-            X: radius - half,
-            Y: radius - half,
+            X: (radius - half).max(0.0),
+            Y: (radius - half).max(0.0),
         })
     }
 
@@ -257,11 +269,26 @@ impl GlassWindow {
         })
     }
 
+    /// A full-width bar has no use for the bright outline.
+    pub fn set_edge_visible(&self, visible: bool) -> Result<()> {
+        self.edge.SetIsVisible(visible)
+    }
+
     /// Only this rectangle (window coordinates) is drawn and takes mouse input; the
     /// rest of the window behaves as if it were not there.
     pub fn set_clickable(&self, rect: RECT) {
+        self.set_regions(&[rect]);
+    }
+
+    /// Like [`Self::set_clickable`] for the union of several rectangles.
+    pub fn set_regions(&self, rects: &[RECT]) {
         unsafe {
-            let region = CreateRectRgn(rect.left, rect.top, rect.right, rect.bottom);
+            let region = CreateRectRgn(0, 0, 0, 0);
+            for rect in rects {
+                let part = CreateRectRgn(rect.left, rect.top, rect.right, rect.bottom);
+                CombineRgn(Some(region), Some(region), Some(part), RGN_OR);
+                let _ = DeleteObject(part.into());
+            }
             // The system owns the region after this call.
             if SetWindowRgn(self.hwnd, Some(region), false) == 0 {
                 log::warn!("could not set the window region");

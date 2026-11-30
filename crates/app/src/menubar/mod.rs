@@ -1,0 +1,1260 @@
+//! The menu bar along the top of the primary screen.
+//!
+//! Left: the system menu, the active program and its menus. Right: tray icons, status
+//! and the clock. It never takes the focus, so shortcuts reach the active program.
+
+mod layout;
+pub mod menus;
+
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
+
+use common::config;
+use shell::appbar::{Edge, Strip};
+use shell::apps::{self, APPS_FOLDER};
+use shell::keys;
+use shell::session;
+use shell::tasks::{self, WindowInfo};
+use shell::tray::{self, Button, IconKey, TrayHost, TrayIcon};
+use system::audio::Speaker;
+use system::network::{self, Network};
+use system::power::{self, Battery};
+use system::{Notify, bluetooth, time};
+use ui::gfx::{Align, Face, Font, Gfx, Pixels};
+use ui::glass::{Area, GlassWindow};
+use ui::theme::Theme;
+use windows::UI::Color;
+use windows::UI::Composition::{CompositionSurfaceBrush, ContainerVisual, SpriteVisual};
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::{Result, w};
+use windows_numerics::{Vector2, Vector3};
+
+use crate::app::{Command, push};
+use crate::popup::{Anchor, Menu};
+use menus::Profiles;
+
+pub const TIMER_CLOCK: usize = 20;
+const WM_MOUSELEAVE: u32 = 0x02A3;
+/// One notch of the wheel changes the volume by this fraction.
+const WHEEL_STEP: f32 = 0.02;
+
+mod glyph {
+    pub const SEARCH: &str = "\u{E721}";
+    pub const CONTROLS: &str = "\u{E9E9}";
+    pub const BLUETOOTH: &str = "\u{E702}";
+    pub const WIFI: [&str; 4] = ["\u{E871}", "\u{E872}", "\u{E873}", "\u{E701}"];
+    pub const WIRED: &str = "\u{E839}";
+    pub const OFFLINE: &str = "\u{E774}";
+    pub const MUTE: &str = "\u{E74F}";
+    pub const VOLUME: [&str; 4] = ["\u{E992}", "\u{E993}", "\u{E994}", "\u{E995}"];
+
+    /// Segoe Fluent Icons has eleven battery levels, with and without a plug.
+    pub fn battery(percent: u8, charging: bool) -> char {
+        let tenth = u32::from(percent.min(100) + 5) / 10;
+        let code = match (charging, tenth) {
+            (false, 10) => 0xE83F,
+            (false, t) => 0xE850 + t,
+            (true, 10) => 0xEA93,
+            (true, 9) => 0xE83E,
+            (true, t) => 0xE85A + t,
+        };
+        char::from_u32(code).unwrap_or('?')
+    }
+
+    pub fn volume(level: f32, muted: bool) -> &'static str {
+        if muted {
+            MUTE
+        } else if level <= 0.0 {
+            VOLUME[0]
+        } else if level < 0.34 {
+            VOLUME[1]
+        } else if level < 0.67 {
+            VOLUME[2]
+        } else {
+            VOLUME[3]
+        }
+    }
+
+    pub fn wifi(bars: u8) -> &'static str {
+        match bars {
+            0 | 1 => WIFI[0],
+            2 => WIFI[1],
+            3 => WIFI[2],
+            _ => WIFI[3],
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum BarEvent {
+    Move(f32, f32),
+    Leave,
+    Press(f32, f32, Button),
+    Wheel(f32, f32, i32),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Id {
+    Logo,
+    App,
+    Title(usize),
+    Clock,
+    Controls,
+    Search,
+    Network,
+    Volume,
+    Battery,
+    Bluetooth,
+    Language,
+    Tray(IconKey),
+}
+
+impl Id {
+    fn has_menu(&self) -> bool {
+        matches!(self, Id::Logo | Id::App | Id::Title(_))
+    }
+}
+
+/// What a segment shows; equal content looks the same, so its picture is reused.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Content {
+    Logo,
+    Text(String, bool),
+    /// An icon-font glyph with optional text before it.
+    Glyph(String, String),
+    Tray(IconKey, u32),
+}
+
+/// Segments of one end of the bar, in placing order.
+type Side = Vec<(Id, Content)>;
+
+struct Segment {
+    id: Id,
+    content: Content,
+    width: f32,
+    /// Left edge; `None` when it does not fit.
+    x: Option<f32>,
+    visual: SpriteVisual,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Action {
+    Session(session::Action),
+    Open(&'static str),
+    EditConfig,
+    Quit,
+    NewInstance,
+    Minimize,
+    Maximize,
+    Close,
+    CloseAll,
+    /// Index into the shortcuts of the open menu.
+    Keys(usize),
+}
+
+/// A menu the bar wants shown.
+pub struct Request {
+    pub menu: Menu<Action>,
+    pub anchor: Anchor,
+}
+
+struct ActiveApp {
+    window: isize,
+    exe: String,
+    aumid: Option<String>,
+    name: String,
+}
+
+extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let x = f32::from((lp.0 & 0xFFFF) as u16 as i16);
+    let y = f32::from(((lp.0 >> 16) & 0xFFFF) as u16 as i16);
+    let send = |event| push(Command::Bar(event));
+    match msg {
+        WM_MOUSEMOVE => {
+            let mut track = TRACKMOUSEEVENT {
+                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: hwnd,
+                dwHoverTime: 0,
+            };
+            unsafe {
+                let _ = TrackMouseEvent(&mut track);
+            }
+            send(BarEvent::Move(x, y));
+        }
+        WM_MOUSELEAVE => send(BarEvent::Leave),
+        WM_LBUTTONUP => send(BarEvent::Press(x, y, Button::Left)),
+        WM_RBUTTONUP => send(BarEvent::Press(x, y, Button::Right)),
+        WM_MBUTTONUP => send(BarEvent::Press(x, y, Button::Middle)),
+        WM_MOUSEWHEEL => {
+            // Unlike the other messages, the position is in screen coordinates.
+            let mut at = POINT {
+                x: x as i32,
+                y: y as i32,
+            };
+            unsafe {
+                let _ = ScreenToClient(hwnd, &mut at);
+            }
+            let notches = i32::from((wp.0 >> 16) as u16 as i16) / WHEEL_DELTA as i32;
+            send(BarEvent::Wheel(at.x as f32, at.y as f32, notches));
+        }
+        WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+        _ => return unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
+    }
+    LRESULT(0)
+}
+
+fn app_name(window: &WindowInfo) -> String {
+    window
+        .aumid
+        .as_ref()
+        .and_then(|id| apps::item_name(&format!("{APPS_FOLDER}{id}")))
+        .or_else(|| apps::file_description(&window.exe))
+        .unwrap_or_else(|| {
+            if window.exe.is_empty() {
+                window.title.clone()
+            } else {
+                apps::file_stem(&window.exe)
+            }
+        })
+}
+
+/// The three-letter code of the active keyboard layout, if there is more than one.
+fn language_of(window: isize) -> Option<String> {
+    unsafe {
+        if GetKeyboardLayoutList(None) < 2 {
+            return None;
+        }
+        let thread = GetWindowThreadProcessId(tasks::handle(window), None);
+        let layout = GetKeyboardLayout(thread);
+        let language = (layout.0 as usize & 0xFFFF) as u32;
+        let mut buffer = [0u16; 16];
+        let length = windows::Win32::Globalization::GetLocaleInfoW(
+            language,
+            windows::Win32::Globalization::LOCALE_SABBREVLANGNAME,
+            Some(&mut buffer),
+        );
+        (length > 1).then(|| String::from_utf16_lossy(&buffer[..length as usize - 1]))
+    }
+}
+
+pub struct MenuBar {
+    // Declared before the window: the reservation must be released first.
+    strip: Option<Strip>,
+    window: GlassWindow,
+    highlight: SpriteVisual,
+    row: ContainerVisual,
+    tooltip: SpriteVisual,
+    settings: config::MenuBar,
+    theme: Theme,
+    screen: RECT,
+    scale: f32,
+    height: f32,
+    segments: Vec<Segment>,
+    pictures: HashMap<Content, (CompositionSurfaceBrush, f32)>,
+    profiles: Profiles,
+    active: ActiveApp,
+    battery: Option<Battery>,
+    network: Network,
+    _network_watch: Option<network::Watch>,
+    bluetooth_on: bool,
+    speaker: Option<Speaker>,
+    language: Option<String>,
+    tray_icons: Vec<TrayIcon>,
+    /// Stops hosting when dropped.
+    tray: Option<TrayHost>,
+    hover: Option<Id>,
+    /// The segment whose menu is open.
+    open: Option<Id>,
+    shortcuts: Vec<String>,
+    last_tray_click: Option<(IconKey, Instant)>,
+    logged_tray: String,
+    fullscreen: bool,
+    controller: HWND,
+}
+
+/// Messages the bar's sources post to the controller.
+pub struct Messages {
+    pub tray: u32,
+    pub audio: u32,
+    pub network: u32,
+    pub bluetooth: u32,
+}
+
+fn with_alpha(color: Color, alpha: u8) -> Color {
+    Color { A: alpha, ..color }
+}
+
+pub fn load_profiles() -> Profiles {
+    let path = common::menus_file();
+    let user = std::fs::read_to_string(&path).ok().and_then(|text| {
+        Profiles::parse(&text)
+            .inspect_err(|e| log::warn!("ignoring menus.toml: {e}"))
+            .ok()
+    });
+    Profiles::with_user(user)
+}
+
+impl MenuBar {
+    pub fn new(
+        gfx: &Gfx,
+        controller: HWND,
+        messages: Messages,
+        settings: config::MenuBar,
+        theme: Theme,
+    ) -> Result<Self> {
+        let window = GlassWindow::new(gfx, w!("ImDock.MenuBar"), Some(bar_proc))?;
+        window.set_edge_visible(false)?;
+        let c = &gfx.compositor;
+        let highlight = c.CreateSpriteVisual()?;
+        let row = c.CreateContainerVisual()?;
+        let tooltip = c.CreateSpriteVisual()?;
+        highlight.SetIsVisible(false)?;
+        tooltip.SetIsVisible(false)?;
+        let layers = window.content().Children()?;
+        layers.InsertAtTop(&highlight)?;
+        layers.InsertAtTop(&row)?;
+        layers.InsertAtTop(&tooltip)?;
+
+        let notify = |message| Notify::new(controller, message);
+        // Each source is optional: one that fails leaves its indicator out.
+        let speaker = Speaker::new(notify(messages.audio))
+            .inspect_err(|e| log::warn!("no volume indicator: {e}"))
+            .ok();
+        let network_watch = network::Watch::new(notify(messages.network))
+            .inspect_err(|e| log::warn!("network changes will show late: {e}"))
+            .ok();
+        bluetooth::query(notify(messages.bluetooth));
+        let tray = TrayHost::start(controller, messages.tray)
+            .inspect_err(|e| log::error!("no tray icons: {e}"))
+            .ok();
+
+        let mut bar = Self {
+            strip: None,
+            window,
+            highlight,
+            row,
+            tooltip,
+            settings,
+            theme,
+            screen: RECT::default(),
+            scale: 1.0,
+            height: 0.0,
+            segments: Vec::new(),
+            pictures: HashMap::new(),
+            profiles: load_profiles(),
+            active: ActiveApp {
+                window: 0,
+                exe: String::new(),
+                aumid: None,
+                name: "Desktop".into(),
+            },
+            battery: power::battery(),
+            network: network::status(),
+            _network_watch: network_watch,
+            bluetooth_on: false,
+            speaker,
+            language: None,
+            tray_icons: Vec::new(),
+            tray,
+            hover: None,
+            open: None,
+            shortcuts: Vec::new(),
+            last_tray_click: None,
+            logged_tray: String::new(),
+            fullscreen: false,
+            controller,
+        };
+        bar.follow(tasks::foreground());
+        bar.arrange_window(gfx)?;
+        bar.window.set_visible(true);
+        bar.schedule_clock();
+        Ok(bar)
+    }
+
+    fn px(&self, logical: f32) -> f32 {
+        (logical * self.scale).round()
+    }
+
+    fn width(&self) -> f32 {
+        (self.screen.right - self.screen.left) as f32
+    }
+
+    /// Room below the bar for tray tooltips; clicks pass through it.
+    fn tooltip_room(&self) -> f32 {
+        self.px(36.0)
+    }
+
+    fn arrange_window(&mut self, gfx: &Gfx) -> Result<()> {
+        let mut monitor = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        unsafe {
+            let primary = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
+            GetMonitorInfoW(primary, &mut monitor).ok()?;
+        }
+        self.screen = monitor.rcMonitor;
+        self.scale = unsafe { GetDpiForWindow(self.window.hwnd()) }.max(96) as f32 / 96.0;
+        self.height = self.px(self.settings.height);
+        self.window.set_window(RECT {
+            bottom: self.screen.top + (self.height + self.tooltip_room()) as i32,
+            ..self.screen
+        })?;
+        self.window.set_glass(
+            Area {
+                x: 0.0,
+                y: 0.0,
+                width: self.width(),
+                height: self.height,
+            },
+            0.0,
+        )?;
+        self.window.set_theme(&self.theme)?;
+        self.strip = None;
+        self.strip = Some(Strip::reserve(
+            self.window.hwnd(),
+            self.screen,
+            Edge::Top,
+            self.height as i32,
+        ));
+        self.set_region(None);
+
+        self.pictures.clear();
+        self.row.Children()?.RemoveAll()?;
+        self.segments.clear();
+        self.render(gfx)
+    }
+
+    fn set_region(&self, extra: Option<RECT>) {
+        let bar = RECT {
+            left: 0,
+            top: 0,
+            right: self.width() as i32,
+            bottom: self.height as i32,
+        };
+        match extra {
+            Some(extra) => self.window.set_regions(&[bar, extra]),
+            None => self.window.set_regions(&[bar]),
+        }
+    }
+
+    pub fn configure(&mut self, gfx: &Gfx, settings: config::MenuBar, theme: Theme) -> Result<()> {
+        self.settings = settings;
+        self.theme = theme;
+        self.profiles = load_profiles();
+        self.hide_tooltip()?;
+        self.arrange_window(gfx)
+    }
+
+    pub fn display_changed(&mut self, gfx: &Gfx) -> Result<()> {
+        self.arrange_window(gfx)
+    }
+
+    // ----- state -----
+
+    /// Notes which program is active. Our own windows and the shell are ignored, so the
+    /// name stays while a menu is open.
+    fn follow(&mut self, window: isize) {
+        let Some(program) = tasks::program_of(window) else {
+            return;
+        };
+        self.language = language_of(window);
+        if program.exe != self.active.exe || program.aumid != self.active.aumid {
+            self.active.name = app_name(&program);
+            self.active.exe = program.exe;
+            self.active.aumid = program.aumid;
+        }
+        self.active.window = window;
+    }
+
+    pub fn foreground_changed(&mut self, gfx: &Gfx) -> Result<()> {
+        self.follow(tasks::foreground());
+        self.render(gfx)?;
+        self.update_presence();
+        Ok(())
+    }
+
+    /// Fullscreen video and games cover the bar.
+    pub fn update_presence(&mut self) {
+        if self.open.is_some() {
+            return;
+        }
+        let active = tasks::foreground_state();
+        let fullscreen = active.fullscreen
+            && active
+                .rect
+                .is_some_and(|r| r.left <= self.screen.left && r.top <= self.screen.top);
+        if fullscreen != self.fullscreen {
+            self.fullscreen = fullscreen;
+            self.window.set_visible(!fullscreen);
+        }
+    }
+
+    fn schedule_clock(&self) {
+        unsafe {
+            SetTimer(
+                Some(self.controller),
+                TIMER_CLOCK,
+                time::until_next_minute(),
+                None,
+            );
+        }
+    }
+
+    /// Once a minute: the time, and anything that changes without telling.
+    pub fn tick(&mut self, gfx: &Gfx) -> Result<()> {
+        self.schedule_clock();
+        self.battery = power::battery();
+        self.network = network::status();
+        self.render(gfx)
+    }
+
+    pub fn power_changed(&mut self, gfx: &Gfx) -> Result<()> {
+        self.battery = power::battery();
+        self.render(gfx)
+    }
+
+    pub fn network_changed(&mut self, gfx: &Gfx) -> Result<()> {
+        self.network = network::status();
+        self.render(gfx)
+    }
+
+    pub fn bluetooth_changed(&mut self, gfx: &Gfx, state: usize) -> Result<()> {
+        self.bluetooth_on = state == bluetooth::ON;
+        self.render(gfx)
+    }
+
+    pub fn audio_changed(&mut self, gfx: &Gfx, what: usize) -> Result<()> {
+        if what == system::audio::DEVICE_CHANGED
+            && let Some(speaker) = &mut self.speaker
+        {
+            speaker.follow_default();
+        }
+        self.render(gfx)
+    }
+
+    pub fn tray_changed(&mut self, gfx: &Gfx) -> Result<()> {
+        if let Some(tray) = &self.tray {
+            self.tray_icons = tray.icons();
+        }
+        self.render(gfx)?;
+        // Logged when icons come or go, not when one merely changes its picture.
+        let shown = self.tray_positions();
+        if shown != self.logged_tray {
+            log::info!("tray: {shown}");
+            self.logged_tray = shown;
+        }
+        Ok(())
+    }
+
+    // ----- drawing -----
+
+    /// Everything the bar should show now: the left side left to right, the right side
+    /// from the right edge inwards.
+    fn wanted(&self) -> (Side, Side) {
+        let text = |t: &str, bold| Content::Text(t.to_string(), bold);
+        let glyph = |g: &str| Content::Glyph(g.to_string(), String::new());
+
+        let mut left = vec![
+            (Id::Logo, Content::Logo),
+            (Id::App, text(&self.active.name, true)),
+        ];
+        left.extend(
+            self.profiles
+                .for_program(&self.active.exe)
+                .iter()
+                .enumerate()
+                .map(|(i, menu)| (Id::Title(i), text(&menu.title, false))),
+        );
+
+        let mut right = Vec::new();
+        let clock = time::now(&self.settings.date_format, &self.settings.time_format);
+        if !clock.is_empty() {
+            right.push((Id::Clock, text(&clock, false)));
+        }
+        right.push((Id::Controls, glyph(glyph::CONTROLS)));
+        if self.settings.show_search {
+            right.push((Id::Search, glyph(glyph::SEARCH)));
+        }
+        right.push((
+            Id::Network,
+            glyph(match self.network {
+                Network::Offline => glyph::OFFLINE,
+                Network::Wired => glyph::WIRED,
+                Network::Wifi(bars) => glyph::wifi(bars),
+            }),
+        ));
+        if let Some(volume) = self.speaker.as_ref().and_then(Speaker::volume) {
+            right.push((Id::Volume, glyph(glyph::volume(volume.level, volume.muted))));
+        }
+        if let Some(battery) = self.battery {
+            let percent = if self.settings.battery_percent {
+                format!("{}%", battery.percent)
+            } else {
+                String::new()
+            };
+            let icon = glyph::battery(battery.percent, battery.plugged_in);
+            right.push((Id::Battery, Content::Glyph(icon.to_string(), percent)));
+        }
+        if self.bluetooth_on {
+            right.push((Id::Bluetooth, glyph(glyph::BLUETOOTH)));
+        }
+        if let Some(language) = &self.language {
+            right.push((Id::Language, text(language, false)));
+        }
+        // Newest tray icons appear furthest left, as on the taskbar.
+        right.extend(
+            self.tray_icons
+                .iter()
+                .filter(|icon| {
+                    !icon.hidden
+                        && icon.image.is_some()
+                        && !tray::is_system_status(icon.key)
+                        && !self.is_hidden(icon)
+                })
+                .map(|icon| (Id::Tray(icon.key), Content::Tray(icon.key, icon.revision))),
+        );
+        (left, right)
+    }
+
+    fn is_hidden(&self, icon: &TrayIcon) -> bool {
+        if self.settings.hidden_tray.is_empty() {
+            return false;
+        }
+        let name = program_name(icon);
+        self.settings
+            .hidden_tray
+            .iter()
+            .any(|hidden| hidden.eq_ignore_ascii_case(&name))
+    }
+
+    /// Which programs' icons are shown and where (screen x of each centre). Program
+    /// names only: tooltips can hold private text.
+    fn tray_positions(&self) -> String {
+        self.segments
+            .iter()
+            .filter_map(|s| {
+                let (Id::Tray(key), Some(x)) = (&s.id, s.x) else {
+                    return None;
+                };
+                let icon = self.tray_icons.iter().find(|i| i.key == *key)?;
+                let centre = self.screen.left + (x + s.width / 2.0) as i32;
+                Some(format!("{}@{centre}", program_name(icon)))
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    fn font(&self, face: Face, logical: f32, bold: bool) -> Font {
+        Font {
+            face,
+            px: logical * self.scale,
+            bold,
+        }
+    }
+
+    /// The picture of a segment and the width it occupies, including padding.
+    fn picture(&mut self, gfx: &Gfx, content: &Content) -> Result<(CompositionSurfaceBrush, f32)> {
+        if let Some(found) = self.pictures.get(content) {
+            return Ok(found.clone());
+        }
+        let color = self.theme.text;
+        let (height, pad) = (self.height, self.px(9.0));
+        let made = match content {
+            Content::Logo => {
+                let side = self.px(13.0);
+                (gfx.logo(side, color)?, side)
+            }
+            Content::Text(text, bold) => {
+                let font = self.font(Face::Text, 13.0, *bold);
+                let width = gfx.text_width(text, font)?.ceil().min(self.px(260.0)) + 1.0;
+                let brush = gfx.text(text, font, color, width, height, Align::Left)?;
+                (brush, width)
+            }
+            Content::Glyph(glyph, extra) => {
+                let icon = self.font(Face::Icons, 15.0, false);
+                let side = gfx.text_width(glyph, icon)?.ceil() + 1.0;
+                if extra.is_empty() {
+                    (
+                        gfx.text(glyph, icon, color, side, height, Align::Left)?,
+                        side,
+                    )
+                } else {
+                    // Percentage before the battery, drawn as one segment.
+                    let font = self.font(Face::Text, 12.0, false);
+                    let text = gfx.text_width(extra, font)?.ceil() + 1.0;
+                    let width = text + self.px(5.0) + side;
+                    let brush =
+                        gfx.labelled_icon(extra, font, glyph, icon, color, width, height)?;
+                    (brush, width)
+                }
+            }
+            Content::Tray(key, _) => {
+                let side = self.px(16.0);
+                let image = self
+                    .tray_icons
+                    .iter()
+                    .find(|i| i.key == *key)
+                    .and_then(|i| i.image.as_ref());
+                let brush = match image {
+                    Some(image) => gfx.image(
+                        Pixels {
+                            width: image.width,
+                            height: image.height,
+                            bgra: &image.pixels,
+                        },
+                        side,
+                    )?,
+                    None => gfx.round_rect(side, side, side / 4.0, with_alpha(color, 60))?,
+                };
+                (brush, side)
+            }
+        };
+        let padded = (made.0, made.1 + 2.0 * pad);
+        self.pictures.insert(content.clone(), padded.clone());
+        Ok(padded)
+    }
+
+    fn render(&mut self, gfx: &Gfx) -> Result<()> {
+        let (left, right) = self.wanted();
+        let unchanged = left.len() + right.len() == self.segments.len()
+            && left
+                .iter()
+                .chain(&right)
+                .zip(&self.segments)
+                .all(|((id, content), s)| s.id == *id && s.content == *content);
+        if unchanged {
+            return Ok(());
+        }
+
+        let children = self.row.Children()?;
+        children.RemoveAll()?;
+        let left_count = left.len();
+        let mut segments = Vec::new();
+        for (id, content) in left.into_iter().chain(right) {
+            let (brush, width) = self.picture(gfx, &content)?;
+            let pad = self.px(9.0);
+            let visual = gfx.compositor.CreateSpriteVisual()?;
+            visual.SetBrush(&brush)?;
+            let inner = width - 2.0 * pad;
+            // Text fills the bar's height; icons are square and centred.
+            let height = match &content {
+                Content::Logo | Content::Tray(..) => inner,
+                _ => self.height,
+            };
+            visual.SetSize(Vector2 {
+                X: inner,
+                Y: height,
+            })?;
+            segments.push(Segment {
+                id,
+                content,
+                width,
+                x: None,
+                visual,
+            });
+        }
+
+        let widths = |part: &[Segment]| part.iter().map(|s| s.width).collect::<Vec<_>>();
+        let (lefts, rights) = layout::place(
+            self.width(),
+            self.px(6.0),
+            &widths(&segments[..left_count]),
+            &widths(&segments[left_count..]),
+        );
+        let pad = self.px(9.0);
+        for (segment, x) in segments.iter_mut().zip(lefts.into_iter().chain(rights)) {
+            segment.x = x;
+            let Some(x) = x else { continue };
+            let size = segment.visual.Size()?;
+            segment.visual.SetOffset(Vector3 {
+                X: (x + pad).round(),
+                Y: ((self.height - size.Y) / 2.0).round(),
+                Z: 0.0,
+            })?;
+            children.InsertAtTop(&segment.visual)?;
+        }
+        self.segments = segments;
+
+        // Pictures nobody shows any more (old clock values, animated tray icons).
+        let used: HashSet<&Content> = self.segments.iter().map(|s| &s.content).collect();
+        self.pictures.retain(|content, _| used.contains(content));
+
+        self.update_highlight()
+    }
+
+    fn segment(&self, id: &Id) -> Option<&Segment> {
+        self.segments.iter().find(|s| s.id == *id && s.x.is_some())
+    }
+
+    fn hit(&self, x: f32, y: f32) -> Option<Id> {
+        if y < 0.0 || y >= self.height {
+            return None;
+        }
+        self.segments
+            .iter()
+            .find(|s| s.x.is_some_and(|left| x >= left && x < left + s.width))
+            .map(|s| s.id.clone())
+    }
+
+    fn update_highlight(&mut self) -> Result<()> {
+        let shown = self.open.as_ref().or(self.hover.as_ref());
+        let Some((x, width)) = shown
+            .and_then(|id| self.segment(id))
+            .and_then(|s| s.x.map(|x| (x, s.width)))
+        else {
+            return self.highlight.SetIsVisible(false);
+        };
+        let inset = self.px(3.0);
+        let (width, height) = (width, self.height - 2.0 * inset);
+        let alpha = if self.open.is_some() { 55 } else { 30 };
+        let brush = self.highlight_brush(width, height, alpha)?;
+        self.highlight.SetBrush(&brush)?;
+        self.highlight.SetSize(Vector2 {
+            X: width,
+            Y: height,
+        })?;
+        self.highlight.SetOffset(Vector3 {
+            X: x,
+            Y: inset,
+            Z: 0.0,
+        })?;
+        self.highlight.SetIsVisible(true)
+    }
+
+    /// A flat colour clipped round: no surface to render per width.
+    fn highlight_brush(
+        &self,
+        width: f32,
+        height: f32,
+        alpha: u8,
+    ) -> Result<windows::UI::Composition::CompositionColorBrush> {
+        let compositor = self.highlight.Compositor()?;
+        let geometry = compositor.CreateRoundedRectangleGeometry()?;
+        geometry.SetSize(Vector2 {
+            X: width,
+            Y: height,
+        })?;
+        let radius = self.px(6.0);
+        geometry.SetCornerRadius(Vector2 {
+            X: radius,
+            Y: radius,
+        })?;
+        self.highlight
+            .SetClip(&compositor.CreateGeometricClipWithGeometry(&geometry)?)?;
+        compositor.CreateColorBrushWithColor(with_alpha(self.theme.text, alpha))
+    }
+
+    fn hide_tooltip(&mut self) -> Result<()> {
+        self.tooltip.SetIsVisible(false)?;
+        self.set_region(None);
+        Ok(())
+    }
+
+    /// The tray icon's own tooltip text, under the icon.
+    fn show_tooltip(&mut self, gfx: &Gfx, id: &Id) -> Result<()> {
+        let Id::Tray(key) = id else {
+            return self.hide_tooltip();
+        };
+        let tip = self
+            .tray_icons
+            .iter()
+            .find(|i| i.key == *key)
+            .map(|i| i.tip.lines().next().unwrap_or_default().trim().to_string())
+            .unwrap_or_default();
+        let Some((x, width)) = self.segment(id).and_then(|s| s.x.map(|x| (x, s.width))) else {
+            return Ok(());
+        };
+        if tip.is_empty() {
+            return self.hide_tooltip();
+        }
+        let tip: String = tip.chars().take(80).collect();
+        let font = self.font(Face::Text, 12.0, false);
+        let wide = (gfx.text_width(&tip, font)? + self.px(20.0)).ceil();
+        let high = self.px(26.0);
+        let left = (x + width / 2.0 - wide / 2.0)
+            .clamp(0.0, (self.width() - wide).max(0.0))
+            .round();
+        let top = self.height + self.px(5.0);
+        self.tooltip
+            .SetBrush(&gfx.pill(&tip, font, &self.theme, wide, high)?)?;
+        self.tooltip.SetSize(Vector2 { X: wide, Y: high })?;
+        self.tooltip.SetOffset(Vector3 {
+            X: left,
+            Y: top,
+            Z: 0.0,
+        })?;
+        self.tooltip.SetIsVisible(true)?;
+        self.set_region(Some(RECT {
+            left: left as i32,
+            top: top as i32,
+            right: (left + wide) as i32,
+            bottom: (top + high) as i32,
+        }));
+        Ok(())
+    }
+
+    // ----- input -----
+
+    /// Returns a menu to show, if the event asks for one.
+    pub fn handle(&mut self, gfx: &Gfx, event: BarEvent) -> Result<Option<Request>> {
+        match event {
+            BarEvent::Move(x, y) => {
+                let hit = self.hit(x, y);
+                if hit == self.hover {
+                    return Ok(None);
+                }
+                self.hover = hit.clone();
+                match &hit {
+                    // With a menu open, sliding along the titles switches menus.
+                    Some(id) if self.open.is_some() && id.has_menu() => {
+                        if self.open.as_ref() != Some(id) {
+                            return self.menu_for(id.clone());
+                        }
+                    }
+                    Some(id) => self.show_tooltip(gfx, id)?,
+                    None => self.hide_tooltip()?,
+                }
+                self.update_highlight()?;
+            }
+            BarEvent::Leave => {
+                self.hover = None;
+                self.hide_tooltip()?;
+                self.update_highlight()?;
+            }
+            BarEvent::Wheel(x, y, notches) => {
+                if self.hit(x, y) == Some(Id::Volume)
+                    && let Some(speaker) = &self.speaker
+                {
+                    speaker.adjust(notches as f32 * WHEEL_STEP);
+                }
+            }
+            BarEvent::Press(x, y, button) => {
+                if let Some(id) = self.hit(x, y) {
+                    return self.press(id, button);
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    fn open_settings(&self, page: &str) {
+        apps::launch(self.controller, page, "", false);
+    }
+
+    fn press(&mut self, id: Id, button: Button) -> Result<Option<Request>> {
+        if id.has_menu() {
+            if button == Button::Left {
+                return self.menu_for(id);
+            }
+            return Ok(None);
+        }
+        if let Id::Tray(key) = id {
+            self.tray_click(key, button);
+            return Ok(None);
+        }
+        match (id, button) {
+            (Id::Volume, Button::Right | Button::Middle) => {
+                if let Some(speaker) = &self.speaker {
+                    speaker.toggle_mute();
+                }
+            }
+            // Until the control center exists, these open Windows' own panels.
+            (Id::Clock, Button::Left) => keys::send("win+n"),
+            (Id::Controls, Button::Left) => keys::send("win+a"),
+            (Id::Search, Button::Left) => keys::send("win+s"),
+            (Id::Language, Button::Left) => keys::send("win+space"),
+            (Id::Network, Button::Left) => self.open_settings("ms-settings:network"),
+            (Id::Volume, Button::Left) => self.open_settings("ms-settings:sound"),
+            (Id::Battery, Button::Left) => self.open_settings("ms-settings:powersleep"),
+            (Id::Bluetooth, Button::Left) => self.open_settings("ms-settings:bluetooth"),
+            _ => {}
+        }
+        Ok(None)
+    }
+
+    fn tray_click(&mut self, key: IconKey, button: Button) {
+        let Some(icon) = self.tray_icons.iter().find(|i| i.key == key) else {
+            return;
+        };
+        let mut button = button;
+        if button == Button::Left {
+            // Detected here: a second click in time is the program's double click.
+            let limit = Duration::from_millis(u64::from(unsafe { GetDoubleClickTime() }));
+            let double = self
+                .last_tray_click
+                .is_some_and(|(last, at)| last == key && at.elapsed() <= limit);
+            if double {
+                button = Button::Double;
+                self.last_tray_click = None;
+            } else {
+                self.last_tray_click = Some((key, Instant::now()));
+            }
+        }
+        let mut at = POINT::default();
+        unsafe {
+            if GetCursorPos(&mut at).is_err() {
+                return;
+            }
+        }
+        tray::click(icon, button, at.x, at.y);
+    }
+
+    // ----- menus -----
+
+    fn system_menu() -> Menu<Action> {
+        use session::Action as Session;
+        let mut menu = Menu::new();
+        menu.item("Tentang PC Ini", Action::Open("ms-settings:about"));
+        menu.separator();
+        menu.item("Pengaturan Sistem…", Action::Open("ms-settings:"));
+        menu.item("Microsoft Store…", Action::Open("ms-windows-store:"));
+        menu.item("Task Manager", Action::Open("taskmgr.exe"));
+        menu.separator();
+        menu.item("Tidur", Action::Session(Session::Sleep));
+        menu.item("Mulai ulang…", Action::Session(Session::Restart));
+        menu.item("Matikan…", Action::Session(Session::ShutDown));
+        menu.separator();
+        menu.item_with(
+            "Kunci layar",
+            "Win+L",
+            true,
+            Some(Action::Session(Session::Lock)),
+        );
+        menu.item("Keluar akun…", Action::Session(Session::SignOut));
+        menu.separator();
+        menu.item("Pengaturan im-dock", Action::EditConfig);
+        menu.item_with(
+            "Keluar im-dock",
+            "Ctrl+Alt+Shift+Q",
+            true,
+            Some(Action::Quit),
+        );
+        menu
+    }
+
+    fn app_menu(&self) -> Menu<Action> {
+        let mut menu = Menu::new();
+        let known = self.active.window != 0;
+        menu.header(self.active.name.clone());
+        menu.item_with(
+            "Jendela baru",
+            "",
+            !self.active.exe.is_empty(),
+            Some(Action::NewInstance),
+        );
+        menu.separator();
+        menu.item_with("Minimalkan", "", known, Some(Action::Minimize));
+        menu.item_with("Tutup jendela", "Alt+F4", known, Some(Action::Close));
+        menu.item_with(
+            format!("Keluar dari {}", self.active.name),
+            "",
+            known,
+            Some(Action::CloseAll),
+        );
+        menu
+    }
+
+    fn title_menu(&mut self, index: usize) -> Option<Menu<Action>> {
+        let definition = self
+            .profiles
+            .for_program(&self.active.exe)
+            .get(index)?
+            .clone();
+        let mut menu = Menu::new();
+        self.shortcuts.clear();
+        let known = self.active.window != 0;
+        for item in &definition.items {
+            if item.label == "-" {
+                menu.separator();
+                continue;
+            }
+            let action = match item.action.as_str() {
+                "minimize" => Action::Minimize,
+                "maximize" => Action::Maximize,
+                "close" => Action::Close,
+                _ => {
+                    self.shortcuts.push(item.keys.clone());
+                    Action::Keys(self.shortcuts.len() - 1)
+                }
+            };
+            menu.item_with(
+                item.label.clone(),
+                shortcut_label(&item.keys),
+                known,
+                Some(action),
+            );
+        }
+        Some(menu)
+    }
+
+    fn menu_for(&mut self, id: Id) -> Result<Option<Request>> {
+        let menu = match &id {
+            Id::Logo => Some(Self::system_menu()),
+            Id::App => Some(self.app_menu()),
+            Id::Title(index) => self.title_menu(*index),
+            _ => None,
+        };
+        let Some((menu, x)) = menu.zip(self.segment(&id).and_then(|s| s.x)) else {
+            return Ok(None);
+        };
+        self.hide_tooltip()?;
+        self.open = Some(id);
+        self.update_highlight()?;
+        Ok(Some(Request {
+            menu,
+            anchor: Anchor {
+                x: self.screen.left + x as i32,
+                y: self.screen.top + (self.height + self.px(4.0)) as i32,
+                above: false,
+            },
+        }))
+    }
+
+    pub fn is_menu_open(&self) -> bool {
+        self.open.is_some()
+    }
+
+    /// Clicking the title of the open menu closes it instead of opening it again.
+    pub fn is_open_title(&self, event: &BarEvent) -> bool {
+        matches!(event, BarEvent::Press(x, y, _) if self.open.is_some() && self.hit(*x, *y) == self.open)
+    }
+
+    pub fn menu_closed(&mut self) -> Result<()> {
+        self.open = None;
+        self.update_highlight()?;
+        self.update_presence();
+        Ok(())
+    }
+
+    /// Runs what was chosen. The popup has already given the focus back.
+    pub fn perform(&mut self, action: Action) {
+        let window = self.active.window;
+        match action {
+            Action::Session(what) => confirm_and_perform(what),
+            Action::Open(target) => apps::launch(self.controller, target, "", false),
+            Action::EditConfig => apps::launch(
+                self.controller,
+                "notepad.exe",
+                &format!("\"{}\"", common::config_file().display()),
+                false,
+            ),
+            Action::Quit => push(Command::Quit),
+            Action::NewInstance => {
+                let target = match &self.active.aumid {
+                    Some(id) if apps::is_installed_app(id) => format!("{APPS_FOLDER}{id}"),
+                    _ => self.active.exe.clone(),
+                };
+                apps::launch(self.controller, &target, "", false);
+            }
+            Action::Minimize => tasks::minimize(window),
+            Action::Maximize => tasks::toggle_maximize(window),
+            Action::Close => tasks::close(window),
+            Action::CloseAll => {
+                for other in tasks::Scanner::default().scan() {
+                    if other.exe == self.active.exe && other.aumid == self.active.aumid {
+                        tasks::close(other.hwnd);
+                    }
+                }
+            }
+            Action::Keys(index) => {
+                if let Some(shortcut) = self.shortcuts.get(index) {
+                    tasks::activate(window);
+                    // Typing before the focus has arrived would go astray.
+                    std::thread::sleep(Duration::from_millis(40));
+                    if tasks::foreground() == window {
+                        keys::send(shortcut);
+                    } else {
+                        log::warn!("the program did not take the focus; shortcut not typed");
+                    }
+                }
+            }
+        }
+    }
+
+    /// One line for the log: what is shown, without any private text.
+    pub fn describe(&self) -> String {
+        let count = |tray| {
+            self.segments
+                .iter()
+                .filter(|s| s.x.is_some() && matches!(s.id, Id::Tray(_)) == tray)
+                .count()
+        };
+        format!(
+            "app={} segments={} tray_icons={}",
+            self.active.name,
+            count(false),
+            count(true),
+        )
+    }
+}
+
+fn program_name(icon: &TrayIcon) -> String {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(HWND(icon.owner as i32 as isize as *mut _), Some(&mut pid)) };
+    let exe = tasks::executable_of(pid);
+    exe.rsplit('\\').next().unwrap_or_default().to_string()
+}
+
+/// "ctrl+shift+t" as people write it: "Ctrl+Shift+T".
+fn shortcut_label(keys: &str) -> String {
+    keys.split('+')
+        .filter(|part| !part.is_empty())
+        .map(|part| match part {
+            "plus" => "+".to_string(),
+            "minus" => "-".to_string(),
+            _ => {
+                let mut chars = part.chars();
+                match chars.next() {
+                    Some(first) => first.to_uppercase().chain(chars).collect(),
+                    None => String::new(),
+                }
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("+")
+}
+
+fn confirm_and_perform(action: session::Action) {
+    use session::Action as Session;
+    let question = match action {
+        Session::Restart => Some(w!("Mulai ulang komputer sekarang?")),
+        Session::ShutDown => Some(w!("Matikan komputer sekarang?")),
+        Session::SignOut => Some(w!("Keluar dari akun sekarang?")),
+        Session::Lock | Session::Sleep => None,
+    };
+    if let Some(question) = question {
+        let style = MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_TOPMOST | MB_SETFOREGROUND;
+        if unsafe { MessageBoxW(None, question, w!("im-dock"), style) } != IDYES {
+            return;
+        }
+    }
+    session::perform(action);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shortcuts_read_naturally() {
+        assert_eq!(shortcut_label("ctrl+shift+t"), "Ctrl+Shift+T");
+        assert_eq!(shortcut_label("ctrl+plus"), "Ctrl++");
+        assert_eq!(shortcut_label("f11"), "F11");
+        assert_eq!(shortcut_label(""), "");
+    }
+
+    #[test]
+    fn battery_glyphs_cover_the_whole_range() {
+        assert_eq!(glyph::battery(0, false), '\u{E850}');
+        assert_eq!(glyph::battery(44, false), '\u{E854}');
+        assert_eq!(glyph::battery(100, false), '\u{E83F}');
+        assert_eq!(glyph::battery(100, true), '\u{EA93}');
+        assert_eq!(glyph::battery(30, true), '\u{E85D}');
+    }
+}

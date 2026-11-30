@@ -1,0 +1,149 @@
+# Built-in menus. Override them in %APPDATA%\im-dock\menus.toml using the same format.
+
+# ----- browsers -----
+[[profile]]
+apps = ["brave.exe", "chrome.exe", "msedge.exe", "firefox.exe"]
+
+[[profile.menu]]
+title = "Berkas"
+items = [
+    { label = "Jendela baru", keys = "ctrl+n" },
+    { label = "Jendela penyamaran baru", keys = "ctrl+shift+n" },
+    { label = "Buka file…", keys = "ctrl+o" },
+    { label = "-" },
+    { label = "Simpan halaman…", keys = "ctrl+s" },
+    { label = "Cetak…", keys = "ctrl+p" },
+]
+
+[[profile.menu]]
+title = "Edit"
+items = [
+    { label = "Urungkan", keys = "ctrl+z" },
+    { label = "Ulangi", keys = "ctrl+y" },
+    { label = "-" },
+    { label = "Potong", keys = "ctrl+x" },
+    { label = "Salin", keys = "ctrl+c" },
+    { label = "Tempel", keys = "ctrl+v" },
+    { label = "Pilih semua", keys = "ctrl+a" },
+    { label = "-" },
+    { label = "Cari di halaman…", keys = "ctrl+f" },
+]
+
+[[profile.menu]]
+title = "Tampilan"
+items = [
+    { label = "Muat ulang", keys = "ctrl+r" },
+    { label = "-" },
+    { label = "Perbesar", keys = "ctrl+plus" },
+    { label = "Perkecil", keys = "ctrl+minus" },
+    { label = "Ukuran asli", keys = "ctrl+0" },
+    { label = "Layar penuh", keys = "f11" },
+]
+
+[[profile.menu]]
+title = "Tab"
+items = [
+    { label = "Tab baru", keys = "ctrl+t" },
+    { label = "Buka lagi tab tertutup", keys = "ctrl+shift+t" },
+    { label = "Tab berikutnya", keys = "ctrl+tab" },
+    { label = "Tab sebelumnya", keys = "ctrl+shift+tab" },
+    { label = "Tutup tab", keys = "ctrl+w" },
+    { label = "-" },
+    { label = "Riwayat", keys = "ctrl+h" },
+    { label = "Unduhan", keys = "ctrl+j" },
+]
+
+[[profile.menu]]
+title = "Jendela"
+items = [
+    { label = "Minimalkan", action = "minimize" },
+    { label = "Maksimalkan / pulihkan", action = "maximize" },
+    { label = "-" },
+    { label = "Tutup jendela", action = "close" },
+]
+
+# ----- File Explorer -----
+[[profile]]
+apps = ["explorer.exe"]
+
+[[profile.menu]]
+title = "Berkas"
+items = [
+    { label = "Jendela baru", keys = "ctrl+n" },
+    { label = "Folder baru", keys = "ctrl+shift+n" },
+    { label = "Ubah nama", keys = "f2" },
+    { label = "Properti", keys = "alt+enter" },
+]
+
+[[profile.menu]]
+title = "Edit"
+items = [
+    { label = "Urungkan", keys = "ctrl+z" },
+    { label = "-" },
+    { label = "Potong", keys = "ctrl+x" },
+    { label = "Salin", keys = "ctrl+c" },
+    { label = "Tempel", keys = "ctrl+v" },
+    { label = "Pilih semua", keys = "ctrl+a" },
+]
+
+[[profile.menu]]
+title = "Buka"
+items = [
+    { label = "Kembali", keys = "alt+left" },
+    { label = "Maju", keys = "alt+right" },
+    { label = "Folder di atas", keys = "alt+up" },
+    { label = "-" },
+    { label = "Cari…", keys = "ctrl+f" },
+]
+
+[[profile.menu]]
+title = "Jendela"
+items = [
+    { label = "Minimalkan", action = "minimize" },
+    { label = "Maksimalkan / pulihkan", action = "maximize" },
+    { label = "-" },
+    { label = "Tutup jendela", action = "close" },
+]
+
+# ----- everything else -----
+[[profile]]
+
+[[profile.menu]]
+title = "Berkas"
+items = [
+    { label = "Baru", keys = "ctrl+n" },
+    { label = "Buka…", keys = "ctrl+o" },
+    { label = "Simpan", keys = "ctrl+s" },
+    { label = "Cetak…", keys = "ctrl+p" },
+]
+
+[[profile.menu]]
+title = "Edit"
+items = [
+    { label = "Urungkan", keys = "ctrl+z" },
+    { label = "Ulangi", keys = "ctrl+y" },
+    { label = "-" },
+    { label = "Potong", keys = "ctrl+x" },
+    { label = "Salin", keys = "ctrl+c" },
+    { label = "Tempel", keys = "ctrl+v" },
+    { label = "Pilih semua", keys = "ctrl+a" },
+    { label = "-" },
+    { label = "Cari…", keys = "ctrl+f" },
+]
+
+[[profile.menu]]
+title = "Tampilan"
+items = [
+    { label = "Perbesar", keys = "ctrl+plus" },
+    { label = "Perkecil", keys = "ctrl+minus" },
+    { label = "Layar penuh", keys = "f11" },
+]
+
+[[profile.menu]]
+title = "Jendela"
+items = [
+    { label = "Minimalkan", action = "minimize" },
+    { label = "Maksimalkan / pulihkan", action = "maximize" },
+    { label = "-" },
+    { label = "Tutup jendela", action = "close" },
+]

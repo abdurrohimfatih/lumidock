@@ -12,6 +12,8 @@
 mod app;
 mod crash;
 mod dock;
+mod menubar;
+mod popup;
 mod watchdog;
 
 fn main() {

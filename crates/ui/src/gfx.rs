@@ -28,6 +28,28 @@ const CORNER: f32 = 0.235;
 /// Part of the tile a glyph occupies.
 const GLYPH: f32 = 0.72;
 
+#[derive(Debug, Clone, Copy)]
+pub enum Face {
+    Text,
+    /// Windows' own icon font: glyphs are private-use code points.
+    Icons,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Font {
+    pub face: Face,
+    /// Physical pixels.
+    pub px: f32,
+    pub bold: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Align {
+    Left,
+    Center,
+    Right,
+}
+
 pub struct Gfx {
     pub compositor: Compositor,
     factory: ID2D1Factory1,
@@ -140,16 +162,25 @@ impl Gfx {
         self.compositor.CreateSurfaceBrushWithSurface(&surface)
     }
 
-    fn layout(&self, text: &str, font_px: f32) -> Result<IDWriteTextLayout> {
+    fn layout(&self, text: &str, font: Font) -> Result<IDWriteTextLayout> {
         let wide: Vec<u16> = text.encode_utf16().collect();
+        let family = match font.face {
+            Face::Text => w!("Segoe UI Variable Text"),
+            Face::Icons => w!("Segoe Fluent Icons"),
+        };
+        let weight = if font.bold {
+            DWRITE_FONT_WEIGHT_BOLD
+        } else {
+            DWRITE_FONT_WEIGHT_MEDIUM
+        };
         unsafe {
             let format = self.dwrite.CreateTextFormat(
-                w!("Segoe UI Variable Text"),
+                family,
                 None,
-                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                weight,
                 DWRITE_FONT_STYLE_NORMAL,
                 DWRITE_FONT_STRETCH_NORMAL,
-                font_px,
+                font.px,
                 w!("en-us"),
             )?;
             format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
@@ -158,23 +189,120 @@ impl Gfx {
     }
 
     /// Width of a single line of text, in pixels.
-    pub fn text_width(&self, text: &str, font_px: f32) -> Result<f32> {
-        let layout = self.layout(text, font_px)?;
+    pub fn text_width(&self, text: &str, font: Font) -> Result<f32> {
+        let layout = self.layout(text, font)?;
         let mut metrics = DWRITE_TEXT_METRICS::default();
         unsafe { layout.GetMetrics(&mut metrics)? };
         Ok(metrics.widthIncludingTrailingWhitespace)
+    }
+
+    /// A single line of text, vertically centred in a `width` x `height` surface.
+    pub fn text(
+        &self,
+        text: &str,
+        font: Font,
+        color: Color,
+        width: f32,
+        height: f32,
+        align: Align,
+    ) -> Result<CompositionSurfaceBrush> {
+        let layout = self.layout(text, font)?;
+        unsafe {
+            layout.SetMaxWidth(width)?;
+            layout.SetMaxHeight(height)?;
+            layout.SetTextAlignment(match align {
+                Align::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
+                Align::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
+                Align::Right => DWRITE_TEXT_ALIGNMENT_TRAILING,
+            })?;
+            layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+        }
+        self.surface(width, height, |dc| unsafe {
+            // ClearType needs an opaque background; ours is transparent.
+            dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            let ink = dc.CreateSolidColorBrush(&color_f(color), None)?;
+            dc.DrawTextLayout(
+                windows_numerics::Vector2::default(),
+                &layout,
+                &ink,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+            );
+            Ok(())
+        })
+    }
+
+    /// Text followed by an icon-font glyph, as the battery shows its percentage.
+    #[allow(clippy::too_many_arguments)]
+    pub fn labelled_icon(
+        &self,
+        text: &str,
+        font: Font,
+        glyph: &str,
+        icon_font: Font,
+        color: Color,
+        width: f32,
+        height: f32,
+    ) -> Result<CompositionSurfaceBrush> {
+        let words = self.layout(text, font)?;
+        let icon = self.layout(glyph, icon_font)?;
+        unsafe {
+            for layout in [&words, &icon] {
+                layout.SetMaxWidth(width)?;
+                layout.SetMaxHeight(height)?;
+                layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+            }
+            icon.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING)?;
+        }
+        self.surface(width, height, |dc| unsafe {
+            dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            let ink = dc.CreateSolidColorBrush(&color_f(color), None)?;
+            for layout in [&words, &icon] {
+                dc.DrawTextLayout(
+                    windows_numerics::Vector2::default(),
+                    layout,
+                    &ink,
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                );
+            }
+            Ok(())
+        })
+    }
+
+    /// A filled rounded rectangle, for highlights and separator lines.
+    pub fn round_rect(
+        &self,
+        width: f32,
+        height: f32,
+        radius: f32,
+        color: Color,
+    ) -> Result<CompositionSurfaceBrush> {
+        self.surface(width, height, |dc| unsafe {
+            let brush = dc.CreateSolidColorBrush(&color_f(color), None)?;
+            let shape = D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F {
+                    left: 0.0,
+                    top: 0.0,
+                    right: width,
+                    bottom: height,
+                },
+                radiusX: radius,
+                radiusY: radius,
+            };
+            dc.FillRoundedRectangle(&shape, &brush);
+            Ok(())
+        })
     }
 
     /// A name tag: `text` centred on a rounded, nearly opaque pill filling the surface.
     pub fn pill(
         &self,
         text: &str,
-        font_px: f32,
+        font: Font,
         theme: &Theme,
         width: f32,
         height: f32,
     ) -> Result<CompositionSurfaceBrush> {
-        let layout = self.layout(text, font_px)?;
+        let layout = self.layout(text, font)?;
         unsafe {
             layout.SetMaxWidth(width)?;
             layout.SetMaxHeight(height)?;
@@ -242,22 +370,46 @@ impl Gfx {
         })
     }
 
-    /// An icon rendered into a `side` x `side` surface. With `uniform`, it gets the
-    /// rounded-square shape: full-bleed art is rounded, glyphs are put on a light tile.
-    pub fn icon(&self, image: Pixels, side: f32, uniform: bool) -> Result<CompositionSurfaceBrush> {
+    /// A whole picture scaled to fill a square, keeping its own margins (tray icons).
+    pub fn image(&self, image: Pixels, side: f32) -> Result<CompositionSurfaceBrush> {
         if image.bgra.len() != (image.width * image.height * 4) as usize {
             return Err(Error::empty());
         }
-        let whole = Bounds {
-            left: 0,
-            top: 0,
-            right: image.width,
-            bottom: image.height,
-        };
-        let area = mask::bounds(image.bgra, image.width, image.height).unwrap_or(whole);
-        let shape = uniform.then(|| mask::classify(image.bgra, image.width, area));
         self.surface(side, side, |dc| unsafe {
-            let bitmap = dc.CreateBitmap(
+            let bitmap = self.bitmap(dc, image)?;
+            dc.DrawBitmap(
+                &bitmap,
+                Some(&rect(0.0, 0.0, side)),
+                1.0,
+                D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
+                None,
+                None,
+            );
+            Ok(())
+        })
+    }
+
+    /// im-dock's own mark for the system menu: four rounded squares.
+    pub fn logo(&self, side: f32, color: Color) -> Result<CompositionSurfaceBrush> {
+        self.surface(side, side, |dc| unsafe {
+            let brush = dc.CreateSolidColorBrush(&color_f(color), None)?;
+            let gap = side * 0.12;
+            let cell = (side - gap) / 2.0;
+            for (column, row) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+                let shape = D2D1_ROUNDED_RECT {
+                    rect: rect(column * (cell + gap), row * (cell + gap), cell),
+                    radiusX: cell * 0.3,
+                    radiusY: cell * 0.3,
+                };
+                dc.FillRoundedRectangle(&shape, &brush);
+            }
+            Ok(())
+        })
+    }
+
+    fn bitmap(&self, dc: &ID2D1DeviceContext, image: Pixels) -> Result<ID2D1Bitmap1> {
+        unsafe {
+            dc.CreateBitmap(
                 D2D_SIZE_U {
                     width: image.width,
                     height: image.height,
@@ -273,7 +425,26 @@ impl Gfx {
                     dpiY: 96.0,
                     ..Default::default()
                 },
-            )?;
+            )
+        }
+    }
+
+    /// An icon rendered into a `side` x `side` surface. With `uniform`, it gets the
+    /// rounded-square shape: full-bleed art is rounded, glyphs are put on a light tile.
+    pub fn icon(&self, image: Pixels, side: f32, uniform: bool) -> Result<CompositionSurfaceBrush> {
+        if image.bgra.len() != (image.width * image.height * 4) as usize {
+            return Err(Error::empty());
+        }
+        let whole = Bounds {
+            left: 0,
+            top: 0,
+            right: image.width,
+            bottom: image.height,
+        };
+        let area = mask::bounds(image.bgra, image.width, image.height).unwrap_or(whole);
+        let shape = uniform.then(|| mask::classify(image.bgra, image.width, area));
+        self.surface(side, side, |dc| unsafe {
+            let bitmap = self.bitmap(dc, image)?;
             let source = D2D_RECT_F {
                 left: area.left as f32,
                 top: area.top as f32,

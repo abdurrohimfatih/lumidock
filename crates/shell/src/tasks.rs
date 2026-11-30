@@ -150,6 +150,19 @@ struct Identity {
     aumid: Option<String>,
 }
 
+/// Full path of a process's executable; empty if it cannot be read.
+pub fn executable_of(pid: u32) -> String {
+    let Ok(process) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) })
+    else {
+        return String::new();
+    };
+    let path = process_path(process);
+    unsafe {
+        let _ = CloseHandle(process);
+    }
+    path
+}
+
 fn identify(hwnd: HWND, pid: u32) -> Identity {
     let mut exe = String::new();
     let mut packaged = None;
@@ -229,6 +242,34 @@ impl Scanner {
         self.known = seen;
         windows
     }
+}
+
+/// Executable and Application User Model ID of any window; `None` for our own windows
+/// and for shell surfaces such as the desktop.
+pub fn program_of(hwnd: isize) -> Option<WindowInfo> {
+    let window = handle(hwnd);
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
+    if pid == 0
+        || pid == std::process::id()
+        || SHELL_CLASSES[..4].contains(&class_of(window).as_str())
+    {
+        return None;
+    }
+    let identity = identify(window, pid);
+    Some(WindowInfo {
+        hwnd,
+        title: title_of(window),
+        aumid: identity.aumid,
+        exe: identity.exe,
+        minimized: unsafe { IsIconic(window).as_bool() },
+    })
+}
+
+/// The size of a window is toggled the way its title bar button would.
+pub fn toggle_maximize(hwnd: isize) {
+    let zoomed = unsafe { IsZoomed(handle(hwnd)).as_bool() };
+    system_command(hwnd, if zoomed { SC_RESTORE } else { SC_MAXIMIZE });
 }
 
 pub fn foreground() -> isize {

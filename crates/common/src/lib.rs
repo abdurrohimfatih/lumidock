@@ -41,3 +41,8 @@ pub fn dock_file() -> PathBuf {
 pub fn icon_dir() -> PathBuf {
     config_dir().join("icons")
 }
+
+/// The user's own application menus; see the built-in `menus.toml` for the format.
+pub fn menus_file() -> PathBuf {
+    config_dir().join("menus.toml")
+}

@@ -25,6 +25,11 @@ public static class Win {
         GetClassName(WindowFromPoint(p), s, 128); return s.ToString();
     }
     public static int WorkBottom() { var r = new Rect(); SystemParametersInfo(0x30, 0, ref r, 0); return r.B; }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Rect r);
+    public static int HeightOf(IntPtr h) { Rect r; GetWindowRect(h, out r); return r.B - r.T; }
 }
 "@
 [void][Win]::SetProcessDPIAware()
@@ -87,7 +92,19 @@ try {
     Assert-That 'screen corner is not the dock' ([Win]::ClassAt(10, $screen.Height - 40) -ne 'ImDock.Dock')
     Assert-That 'area high above the dock is not the dock' ([Win]::ClassAt($middle, $screen.Height - 200) -ne 'ImDock.Dock')
 
-    '4. auto_hide = smart under a maximized window'
+    '4. right click opens the dock menu'
+    # Sent to the dock's own window; nothing in the menu is ever chosen.
+    $dockWindow = [Win]::FindWindow('ImDock.Dock', [NullString]::Value)
+    $at = [IntPtr]((([Win]::HeightOf($dockWindow) - 40) -shl 16) -bor $middle)
+    [void][Win]::PostMessage($dockWindow, 0x205, [IntPtr]::Zero, $at)
+    Wait-Pumping 1200
+    $popup = [Win]::FindWindow('ImDock.Popup', [NullString]::Value)
+    Assert-That 'menu is open' ([Win]::IsWindowVisible($popup))
+    [void][Win]::PostMessage($popup, 0x100, [IntPtr]0x1B, [IntPtr]::Zero)
+    Wait-Pumping 800
+    Assert-That 'Escape closes it' (-not [Win]::IsWindowVisible($popup))
+
+    '5. auto_hide = smart under a maximized window'
     Set-Dock 'smart'
     Assert-That 'reservation released' ([Win]::WorkBottom() -ge $screen.Height - 2)
     $form = New-Object System.Windows.Forms.Form
@@ -103,7 +120,7 @@ try {
     $form.Close()
     Wait-Pumping 1000
 
-    '5. dock.toml hot reload'
+    '6. dock.toml hot reload'
     [IO.File]::WriteAllText($dockFile, $savedDock + "`n[[item]]`nkind = `"separator`"`n")
     Wait-Pumping 2000
     Assert-That 'edit picked up' ([bool](Get-NewLog | Where-Object { $_ -match 'dock\.toml reloaded' }))
@@ -113,7 +130,7 @@ try {
     [IO.File]::WriteAllText($dockFile, $savedDock)
     Wait-Pumping 1500
 
-    '6. quit'
+    '7. quit'
     Start-Process $exe -ArgumentList '--quit' -Wait
     Wait-Pumping 2000
     Assert-That 'processes exited' (-not (Get-Process im-dock -ErrorAction SilentlyContinue))

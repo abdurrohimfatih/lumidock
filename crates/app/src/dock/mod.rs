@@ -2,7 +2,6 @@
 //! it currently occupies takes the mouse (see [`GlassWindow::set_clickable`]).
 
 mod layout;
-mod menu;
 mod model;
 mod view;
 mod visibility;
@@ -12,11 +11,11 @@ use std::time::{Duration, Instant};
 
 use common::config::{self, AutoHide};
 use common::dock_file::{self, AppPin, DockFile, Pin};
-use shell::appbar::BottomStrip;
+use shell::appbar::{Edge, Strip};
 use shell::apps::{self, APPS_FOLDER, RECYCLE_BIN};
 use shell::recycle;
 use shell::tasks::{self, Scanner, WindowInfo};
-use ui::gfx::{Gfx, Pixels};
+use ui::gfx::{Face, Font, Gfx, Pixels};
 use ui::glass::{Area, GlassWindow};
 use ui::mask;
 use ui::theme::Theme;
@@ -33,8 +32,8 @@ use windows::core::{Result, w};
 use windows_numerics::{Vector2, Vector3};
 
 use crate::app::{Command, push};
+use crate::popup::{Anchor, Menu};
 use layout::{Layout, Metrics};
-use menu::{Entry, item};
 use model::{Item, Key, Kind};
 use view::{GLIDE, Glides, View};
 use visibility::Presence;
@@ -208,6 +207,20 @@ enum Action {
     Quit,
 }
 
+/// A menu the dock wants shown.
+pub struct Request {
+    pub menu: Menu<()>,
+    pub anchor: Anchor,
+}
+
+/// What the open menu's choices mean.
+struct Pending {
+    actions: Menu<Action>,
+    /// The item it was opened on.
+    key: Option<Key>,
+    x: f32,
+}
+
 struct Press {
     key: Key,
     from: (f32, f32),
@@ -220,7 +233,7 @@ struct Press {
 pub struct Dock {
     owner: HWND,
     // Declared before the window: the reservation must be released first.
-    strip: Option<BottomStrip>,
+    strip: Option<Strip>,
     window: GlassWindow,
     /// Holds the item visuals, below the name tag.
     row: ContainerVisual,
@@ -249,7 +262,7 @@ pub struct Dock {
     /// Pointer x relative to the dock centre while hovering.
     pointer: Option<f32>,
     hovering: bool,
-    menu_open: bool,
+    menu: Option<Pending>,
     press: Option<Press>,
     presence: Presence,
     launching: HashMap<Key, Instant>,
@@ -375,7 +388,7 @@ impl Dock {
             order: Vec::new(),
             pointer: None,
             hovering: false,
-            menu_open: false,
+            menu: None,
             press: None,
             presence: Presence::Shown,
             launching: HashMap::new(),
@@ -501,9 +514,10 @@ impl Dock {
         self.strip = None;
         if self.settings.auto_hide == AutoHide::Never {
             let height = (self.glass_height() + self.margin()) as i32;
-            self.strip = Some(BottomStrip::reserve(
+            self.strip = Some(Strip::reserve(
                 self.window.hwnd(),
                 self.screen,
+                Edge::Bottom,
                 height,
             ));
         }
@@ -793,7 +807,7 @@ impl Dock {
     // ----- auto-hide and input region -----
 
     fn in_use(&self) -> bool {
-        self.hovering || self.menu_open || self.press.is_some()
+        self.hovering || self.menu.is_some() || self.press.is_some()
     }
 
     pub fn update_presence(&mut self) -> Result<()> {
@@ -858,7 +872,7 @@ impl Dock {
         } else if self.presence == Presence::Tucked {
             // A sliver on the screen edge that brings the dock back.
             rows(resting.left, resting.right, height - 2.0)
-        } else if self.hovering || self.menu_open {
+        } else if self.hovering || self.menu.is_some() {
             let extent = layout::max_extent(&self.separators(), &self.metrics);
             rows(
                 -extent,
@@ -923,7 +937,11 @@ impl Dock {
         if name.is_empty() {
             return Ok(None);
         }
-        let font = 13.0 * self.scale;
+        let font = Font {
+            face: Face::Text,
+            px: 13.0 * self.scale,
+            bold: true,
+        };
         let width = (gfx.text_width(&name, font)? + 24.0 * self.scale).ceil();
         let brush = gfx.pill(&name, font, &self.theme, width, self.label_height())?;
         let tag = (brush, width);
@@ -1025,14 +1043,22 @@ impl Dock {
         (y >= self.baseline() - reach - 2.0).then_some(index)
     }
 
-    pub fn handle(&mut self, gfx: &Gfx, event: DockEvent) -> Result<()> {
+    /// Returns a menu to show, if the event asks for one.
+    pub fn handle(&mut self, gfx: &Gfx, event: DockEvent) -> Result<Option<Request>> {
+        if let DockEvent::Menu(x, y) = event {
+            return Ok(self.menu(x, y));
+        }
+        // The icons hold still while their menu is open.
+        if self.menu.is_some() {
+            return Ok(None);
+        }
         match event {
             DockEvent::Move(x, y) => self.moved(gfx, x, y),
             DockEvent::Leave => self.left(),
             DockEvent::Down(x, y) => self.down(x, y),
             DockEvent::Up(x, y) => self.up(gfx, x, y),
             DockEvent::CaptureLost => self.cancel(),
-            DockEvent::Menu(x, y) => self.menu(gfx, x, y),
+            DockEvent::Menu(..) => Ok(()),
             DockEvent::NewInstance(x, y) => {
                 if let Some(index) = self.hit(x, y)
                     && self.items[index].kind == Kind::App
@@ -1042,7 +1068,8 @@ impl Dock {
                 Ok(())
             }
             DockEvent::Drop(paths, x, y) => self.dropped(gfx, &paths, x, y),
-        }
+        }?;
+        Ok(None)
     }
 
     fn moved(&mut self, gfx: &Gfx, x: f32, y: f32) -> Result<()> {
@@ -1063,7 +1090,7 @@ impl Dock {
     }
 
     fn left(&mut self) -> Result<()> {
-        if self.press.is_some() || self.menu_open {
+        if self.press.is_some() || self.menu.is_some() {
             return Ok(());
         }
         self.hovering = false;
@@ -1342,87 +1369,117 @@ impl Dock {
         Ok(())
     }
 
-    fn menu_entries(&self, index: Option<usize>) -> Vec<Entry<Action>> {
-        let mut entries = Vec::new();
+    fn menu_entries(&self, index: Option<usize>) -> Menu<Action> {
+        let mut menu = Menu::new();
         let Some(entry) = index.map(|i| &self.items[i]) else {
-            entries.extend([
-                item("Tambah separator", Action::AddSeparator),
-                Entry::Separator,
-                item("Pengaturan (config.toml)", Action::EditConfig),
-                item("Daftar pin (dock.toml)", Action::EditPins),
-                Entry::Separator,
-                item("Keluar im-dock\tCtrl+Alt+Shift+Q", Action::Quit),
-            ]);
-            return entries;
+            menu.item("Tambah separator", Action::AddSeparator);
+            menu.separator();
+            menu.item("Pengaturan (config.toml)", Action::EditConfig);
+            menu.item("Daftar pin (dock.toml)", Action::EditPins);
+            menu.separator();
+            menu.item_with(
+                "Keluar im-dock",
+                "Ctrl+Alt+Shift+Q",
+                true,
+                Some(Action::Quit),
+            );
+            return menu;
         };
         match entry.kind {
             Kind::Trash => {
-                entries.push(item("Buka", Action::Open));
-                if !self.trash_empty {
-                    entries.push(item("Kosongkan Recycle Bin…", Action::EmptyTrash));
-                }
+                menu.item("Buka", Action::Open);
+                let full = !self.trash_empty;
+                menu.item_with("Kosongkan Recycle Bin…", "", full, Some(Action::EmptyTrash));
             }
             Kind::Separator => {
                 if entry.pin.is_some() {
-                    entries.push(item("Hapus separator", Action::Remove));
+                    menu.item("Hapus separator", Action::Remove);
                 } else {
                     return self.menu_entries(None);
                 }
             }
-            Kind::Folder => entries.extend([
-                item("Buka", Action::Open),
-                item("Hapus dari Dock", Action::Remove),
-            ]),
+            Kind::Folder => {
+                menu.item("Buka", Action::Open);
+                menu.item("Hapus dari Dock", Action::Remove);
+            }
             Kind::App => {
                 for window in entry.windows.iter().take(12) {
-                    entries.push(item(shorten(&window.title), Action::Activate(window.hwnd)));
+                    menu.item(shorten(&window.title), Action::Activate(window.hwnd));
                 }
-                if !entry.windows.is_empty() {
-                    entries.push(Entry::Separator);
-                }
+                menu.separator();
                 let open = if entry.windows.is_empty() {
                     "Buka"
                 } else {
                     "Buka jendela baru"
                 };
-                entries.push(item(open, Action::NewInstance));
+                menu.item(open, Action::NewInstance);
                 let store_app = self
                     .app_pin(index.unwrap_or_default())
                     .is_some_and(|app| app.target.starts_with(APPS_FOLDER));
                 if !store_app {
-                    entries.push(item("Jalankan sebagai administrator", Action::Elevated));
+                    menu.item("Jalankan sebagai administrator", Action::Elevated);
                 }
-                entries.push(item("Buka lokasi file", Action::Reveal));
-                entries.push(Entry::Separator);
-                entries.push(if entry.pin.is_some() {
-                    item("Hapus dari Dock", Action::Remove)
+                menu.item("Buka lokasi file", Action::Reveal);
+                menu.separator();
+                if entry.pin.is_some() {
+                    menu.item("Hapus dari Dock", Action::Remove);
                 } else {
-                    item("Pertahankan di Dock", Action::Keep)
-                });
+                    menu.item("Pertahankan di Dock", Action::Keep);
+                }
                 if !entry.windows.is_empty() {
-                    entries.push(item("Tutup semua jendela", Action::CloseAll));
+                    menu.item("Tutup semua jendela", Action::CloseAll);
                 }
             }
         }
-        entries
+        menu
     }
 
-    fn menu(&mut self, gfx: &Gfx, x: f32, y: f32) -> Result<()> {
+    fn menu(&mut self, x: f32, y: f32) -> Option<Request> {
         if self.press.is_some() {
-            return Ok(());
+            return None;
         }
         let hit = self.hit(x, y);
-        let key = hit.map(|i| self.items[i].key.clone());
-        let entries = self.menu_entries(hit);
+        let actions = self.menu_entries(hit);
+        let mut shown = Menu::new();
+        shown.entries = actions.entries.clone();
+        // Above the icon under the pointer, or above the glass.
+        let top = hit
+            .and_then(|index| self.display_order().iter().position(|&i| i == index))
+            .map(|position| self.baseline() - self.current.slots[position].width)
+            .unwrap_or_else(|| self.glass_top());
+        let anchor = Anchor {
+            x: self.screen.left + x as i32 - self.px(20.0) as i32,
+            y: self.screen.bottom - (self.height - top + self.px(8.0)) as i32,
+            above: true,
+        };
         self.hide_label();
-        self.menu_open = true;
+        self.menu = Some(Pending {
+            actions,
+            key: hit.map(|i| self.items[i].key.clone()),
+            x,
+        });
         self.update_region();
-        let choice = menu::show(self.owner, &entries);
-        self.menu_open = false;
-        if let Some(action) = choice? {
+        Some(Request {
+            menu: shown,
+            anchor,
+        })
+    }
+
+    pub fn is_menu_open(&self) -> bool {
+        self.menu.is_some()
+    }
+
+    /// `choice` is the index of the chosen entry, if any.
+    pub fn menu_closed(&mut self, gfx: &Gfx, choice: Option<usize>) -> Result<()> {
+        let Some(pending) = self.menu.take() else {
+            return Ok(());
+        };
+        if let Some(action) = choice.and_then(|i| pending.actions.action(i)) {
             self.refresh(gfx)?;
-            let index = key.and_then(|key| self.items.iter().position(|i| i.key == key));
-            self.perform(gfx, action, index, x)?;
+            let index = pending
+                .key
+                .and_then(|key| self.items.iter().position(|i| i.key == key));
+            self.perform(gfx, action, index, pending.x)?;
         }
         self.check_pointer()
     }

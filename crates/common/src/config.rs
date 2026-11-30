@@ -27,6 +27,17 @@ auto_hide = "smart"
 # Seragamkan bentuk ikon seperti macOS
 icon_mask = true
 show_trash = true
+
+[menubar]
+enabled = true
+height = 28
+# Format tanggal dan jam Windows; kosongkan untuk menyembunyikan
+date_format = "ddd d MMM"
+time_format = "HH:mm"
+battery_percent = true
+show_search = true
+# Nama .exe yang ikon tray-nya tidak ditampilkan, mis. ["nusa.exe"]
+hidden_tray = []
 "#;
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -35,6 +46,7 @@ pub struct Config {
     pub general: General,
     pub appearance: Appearance,
     pub dock: Dock,
+    pub menubar: MenuBar,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -111,6 +123,35 @@ impl Default for Dock {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MenuBar {
+    pub enabled: bool,
+    /// Logical pixels.
+    pub height: f32,
+    /// Windows date and time pictures; empty hides that part.
+    pub date_format: String,
+    pub time_format: String,
+    pub battery_percent: bool,
+    pub show_search: bool,
+    /// Executable names whose tray icons are not shown.
+    pub hidden_tray: Vec<String>,
+}
+
+impl Default for MenuBar {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            height: 28.0,
+            date_format: "ddd d MMM".into(),
+            time_format: "HH:mm".into(),
+            battery_percent: true,
+            show_search: true,
+            hidden_tray: Vec::new(),
+        }
+    }
+}
+
 /// Parses and normalizes. A typo is an error, not silently ignored.
 pub fn parse(text: &str) -> Result<Config, String> {
     // Notepad may prepend a byte order mark.
@@ -132,6 +173,7 @@ pub fn parse(text: &str) -> Result<Config, String> {
     };
     dock.icon_size = fix(dock.icon_size, 32.0, 96.0, Dock::default().icon_size);
     dock.magnified_size = fix(dock.magnified_size, dock.icon_size, 128.0, dock.icon_size);
+    config.menubar.height = fix(config.menubar.height, 22.0, 44.0, MenuBar::default().height);
     Ok(config)
 }
 

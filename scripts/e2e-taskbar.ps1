@@ -12,9 +12,19 @@ using System.Runtime.InteropServices;
 public static class Bar {
     [StructLayout(LayoutKind.Sequential)] struct Data { public int size; public IntPtr hwnd; public uint msg; public uint edge; public int l, t, r, b; public IntPtr lparam; }
     [DllImport("shell32.dll")] static extern IntPtr SHAppBarMessage(uint message, ref Data data);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string cls, string title);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
-    public static bool Visible() { return IsWindowVisible(FindWindow("Shell_TrayWnd", null)); }
+    [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    // im-dock hosts tray icons in a window of the same class: only Explorer's counts.
+    public static bool Visible() {
+        uint explorer, pid; GetWindowThreadProcessId(GetShellWindow(), out explorer);
+        for (var h = FindWindowEx(IntPtr.Zero, IntPtr.Zero, "Shell_TrayWnd", null); h != IntPtr.Zero; h = FindWindowEx(IntPtr.Zero, h, "Shell_TrayWnd", null)) {
+            GetWindowThreadProcessId(h, out pid);
+            if (pid == explorer) return IsWindowVisible(h);
+        }
+        throw new InvalidOperationException("Explorer taskbar not found");
+    }
     public static int State() { var d = new Data(); d.size = Marshal.SizeOf(typeof(Data)); return (int)SHAppBarMessage(4, ref d); }
 }
 "@

@@ -7,7 +7,11 @@ param(
     # Magnify as if the pointer were this many logical pixels from the centre.
     [Nullable[int]]$Pointer,
     [int]$Height = 220,
-    [switch]$Light
+    [switch]$Light,
+    # Capture the top of the screen (menu bar) instead of the bottom (dock).
+    [switch]$Top,
+    # Open the menu of the bar segment at this screen x (physical pixels).
+    [Nullable[int]]$MenuAt
 )
 $ErrorActionPreference = 'Stop'
 $exe = Join-Path $PSScriptRoot '..\target\release\im-dock.exe'
@@ -22,6 +26,8 @@ public static class Win {
     [StructLayout(LayoutKind.Sequential)] public struct Point { public int X, Y; }
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point p);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
     public static string ClassAt(int x, int y) {
         var p = new Point(); p.X = x; p.Y = y; var s = new StringBuilder(128);
@@ -37,12 +43,13 @@ $backdrop.FormBorderStyle = 'None'
 $backdrop.StartPosition = 'Manual'
 $backdrop.ShowInTaskbar = $false
 $backdrop.TopMost = $true
-$backdrop.SetBounds(0, $screen.Height - $Height, $screen.Width, $Height)
+$from = if ($Top) { 0 } else { $screen.Height - $Height }
+$backdrop.SetBounds(0, $from, $screen.Width, $Height)
 $backdrop.add_Paint({
     param($form, $e)
     $area = $form.ClientRectangle
-    $from, $to = if ($Light) { 'LightSkyBlue', 'PeachPuff' } else { 'MidnightBlue', 'DarkMagenta' }
-    $brush = New-Object System.Drawing.Drawing2D.LinearGradientBrush($area, [System.Drawing.Color]::$from, [System.Drawing.Color]::$to, 0.0)
+    $first, $second = if ($Light) { 'LightSkyBlue', 'PeachPuff' } else { 'MidnightBlue', 'DarkMagenta' }
+    $brush = New-Object System.Drawing.Drawing2D.LinearGradientBrush($area, [System.Drawing.Color]::$first, [System.Drawing.Color]::$second, 0.0)
     $e.Graphics.FillRectangle($brush, $area)
     for ($x = 0; $x -lt $area.Width; $x += 90) { $e.Graphics.FillRectangle([System.Drawing.Brushes]::Goldenrod, $x, 0, 24, $area.Height) }
     $brush.Dispose()
@@ -59,10 +66,15 @@ try {
     if ($null -ne $Pointer) { $env:IMDOCK_PREVIEW_POINTER = "$Pointer" }
     Start-Process $exe
     Wait-Pumping 4000
+    if ($null -ne $MenuAt) {
+        $bar = [Win]::FindWindow('ImDock.MenuBar', [NullString]::Value)
+        [void][Win]::PostMessage($bar, 0x202, [IntPtr]::Zero, [IntPtr]((17 -shl 16) -bor $MenuAt))
+        Wait-Pumping 1200
+    }
 
     $bitmap = New-Object System.Drawing.Bitmap $screen.Width, $Height
     $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
-    $graphics.CopyFromScreen(0, $screen.Height - $Height, 0, 0, $bitmap.Size)
+    $graphics.CopyFromScreen(0, $from, 0, 0, $bitmap.Size)
     $bitmap.Save($Out)
     $graphics.Dispose(); $bitmap.Dispose()
 
