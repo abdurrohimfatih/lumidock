@@ -38,6 +38,8 @@ const PARK_PATIENCE: Duration = Duration::from_millis(700);
 /// Long enough after Win+D for Windows to have moved or brought back everything.
 const AFTER_DESKTOP_MS: u32 = 1500;
 const TIMER_AFTER_DESKTOP: usize = 1;
+/// Sent to the animation window: forget the pictures of minimized windows.
+const FORGET_PICTURES: u32 = WM_APP + 0x23;
 
 /// What the dock publishes for the thread to use.
 pub struct Shared {
@@ -129,6 +131,12 @@ pub fn start(shared: Arc<Mutex<Shared>>, notify: Notify) -> Option<(u32, isize)>
 pub fn stop(thread: u32) {
     unsafe {
         let _ = PostThreadMessageW(thread, WM_QUIT, WPARAM(0), LPARAM(0));
+    }
+}
+
+pub fn forget_pictures(window: isize) {
+    unsafe {
+        let _ = PostMessageW(Some(handle(window)), FORGET_PICTURES, WPARAM(0), LPARAM(0));
     }
 }
 
@@ -226,6 +234,10 @@ extern "system" fn server_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
         }
         keys::SHOW_DESKTOP => server.show_desktop(),
+        FORGET_PICTURES => {
+            *server.store.borrow_mut() = Store::default();
+            Ok(())
+        }
         WM_TIMER if wp.0 == TIMER_AFTER_DESKTOP => {
             server.after_desktop();
             Ok(())

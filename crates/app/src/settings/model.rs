@@ -1,0 +1,415 @@
+//! What the settings window offers, and how a choice is written into `config.toml`
+//! without disturbing the user's comments. Pure.
+
+use common::config::{self, AutoHide, Config, MinimizeEffect, ThemeMode};
+use toml_edit::{DocumentMut, Item, Table, value};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    General,
+    Dock,
+    MenuBar,
+    Windows,
+}
+
+pub const PAGES: [(Page, &str); 4] = [
+    (Page::General, "Umum"),
+    (Page::Dock, "Dock"),
+    (Page::MenuBar, "Menu Bar"),
+    (Page::Windows, "Jendela"),
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Setting {
+    /// Not in `config.toml`: a scheduled task.
+    Autostart,
+    HideTaskbar,
+    Theme,
+    Transparency,
+    IconSize,
+    Magnification,
+    MagnifiedSize,
+    AutoHide,
+    IconMask,
+    ShowTrash,
+    Previews,
+    Peek,
+    LaunchpadInDock,
+    MenuBarEnabled,
+    BatteryPercent,
+    ShowSearch,
+    MinimizeEffect,
+    MinimizeMs,
+    ShowDesktopGenie,
+}
+
+impl Setting {
+    /// Table and key in `config.toml`.
+    fn place(self) -> Option<(&'static str, &'static str)> {
+        Some(match self {
+            Setting::Autostart => return None,
+            Setting::HideTaskbar => ("general", "hide_taskbar"),
+            Setting::Theme => ("appearance", "theme"),
+            Setting::Transparency => ("appearance", "transparency"),
+            Setting::IconSize => ("dock", "icon_size"),
+            Setting::Magnification => ("dock", "magnification"),
+            Setting::MagnifiedSize => ("dock", "magnified_size"),
+            Setting::AutoHide => ("dock", "auto_hide"),
+            Setting::IconMask => ("dock", "icon_mask"),
+            Setting::ShowTrash => ("dock", "show_trash"),
+            Setting::Previews => ("dock", "previews"),
+            Setting::Peek => ("dock", "peek"),
+            Setting::LaunchpadInDock => ("launchpad", "show_in_dock"),
+            Setting::MenuBarEnabled => ("menubar", "enabled"),
+            Setting::BatteryPercent => ("menubar", "battery_percent"),
+            Setting::ShowSearch => ("menubar", "show_search"),
+            Setting::MinimizeEffect => ("windows", "minimize_effect"),
+            Setting::MinimizeMs => ("windows", "minimize_ms"),
+            Setting::ShowDesktopGenie => ("windows", "animate_show_desktop"),
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Value {
+    Bool(bool),
+    Text(&'static str),
+    Number(f32),
+}
+
+/// Label and the text written to the file.
+pub type Options = &'static [(&'static str, &'static str)];
+
+const THEMES: Options = &[("Otomatis", "auto"), ("Terang", "light"), ("Gelap", "dark")];
+const HIDE: Options = &[
+    ("Tidak", "never"),
+    ("Pintar", "smart"),
+    ("Selalu", "always"),
+];
+const EFFECTS: Options = &[
+    ("Genie", "genie"),
+    ("Skala", "scale"),
+    ("Windows", "system"),
+];
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Range {
+    pub min: f32,
+    pub max: f32,
+    pub step: f32,
+}
+
+impl Range {
+    /// The value at `at` (0 to 1) along the track, on a step.
+    pub fn value(self, at: f32) -> f32 {
+        let raw = self.min + at.clamp(0.0, 1.0) * (self.max - self.min);
+        let stepped = self.min + ((raw - self.min) / self.step).round() * self.step;
+        // Steps such as 0.05 are not exact in binary.
+        ((stepped * 1000.0).round() / 1000.0).clamp(self.min, self.max)
+    }
+
+    pub fn fraction(self, value: f32) -> f32 {
+        ((value - self.min) / (self.max - self.min)).clamp(0.0, 1.0)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Control {
+    Toggle(bool),
+    Segments {
+        options: Options,
+        chosen: usize,
+    },
+    Slider {
+        value: f32,
+        range: Range,
+        unit: &'static str,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Row {
+    pub setting: Setting,
+    pub label: &'static str,
+    pub note: &'static str,
+    pub control: Control,
+}
+
+fn row(setting: Setting, label: &'static str, note: &'static str, control: Control) -> Row {
+    Row {
+        setting,
+        label,
+        note,
+        control,
+    }
+}
+
+fn slider(value: f32, min: f32, max: f32, step: f32, unit: &'static str) -> Control {
+    Control::Slider {
+        value,
+        range: Range { min, max, step },
+        unit,
+    }
+}
+
+fn segments(options: Options, current: &str) -> Control {
+    Control::Segments {
+        options,
+        chosen: options.iter().position(|o| o.1 == current).unwrap_or(0),
+    }
+}
+
+pub fn rows(page: Page, config: &Config, autostart: bool) -> Vec<Row> {
+    use Control::Toggle;
+    match page {
+        Page::General => vec![
+            row(
+                Setting::Autostart,
+                "Mulai bersama Windows",
+                "Lewat Task Scheduler",
+                Toggle(autostart),
+            ),
+            row(
+                Setting::HideTaskbar,
+                "Sembunyikan taskbar Windows",
+                "Selama im-dock berjalan",
+                Toggle(config.general.hide_taskbar),
+            ),
+            row(
+                Setting::Theme,
+                "Tema",
+                "",
+                segments(
+                    THEMES,
+                    match config.appearance.theme {
+                        ThemeMode::Auto => "auto",
+                        ThemeMode::Light => "light",
+                        ThemeMode::Dark => "dark",
+                    },
+                ),
+            ),
+            row(
+                Setting::Transparency,
+                "Transparansi kaca",
+                "",
+                slider(config.appearance.transparency, 0.0, 1.0, 0.05, ""),
+            ),
+        ],
+        Page::Dock => vec![
+            row(
+                Setting::IconSize,
+                "Ukuran ikon",
+                "",
+                slider(config.dock.icon_size, 32.0, 96.0, 4.0, " px"),
+            ),
+            row(
+                Setting::Magnification,
+                "Pembesaran",
+                "Ikon membesar di bawah kursor",
+                Toggle(config.dock.magnification),
+            ),
+            row(
+                Setting::MagnifiedSize,
+                "Ukuran pembesaran",
+                "",
+                slider(config.dock.magnified_size, 32.0, 128.0, 4.0, " px"),
+            ),
+            row(
+                Setting::AutoHide,
+                "Sembunyi otomatis",
+                "Pintar: saat tertutup jendela",
+                segments(
+                    HIDE,
+                    match config.dock.auto_hide {
+                        AutoHide::Never => "never",
+                        AutoHide::Smart => "smart",
+                        AutoHide::Always => "always",
+                    },
+                ),
+            ),
+            row(
+                Setting::IconMask,
+                "Seragamkan bentuk ikon",
+                "",
+                Toggle(config.dock.icon_mask),
+            ),
+            row(
+                Setting::ShowTrash,
+                "Tampilkan Recycle Bin",
+                "",
+                Toggle(config.dock.show_trash),
+            ),
+            row(
+                Setting::LaunchpadInDock,
+                "Tampilkan Launchpad",
+                "",
+                Toggle(config.launchpad.show_in_dock),
+            ),
+            row(
+                Setting::Previews,
+                "Preview jendela",
+                "Saat kursor diam di ikon",
+                Toggle(config.dock.previews),
+            ),
+            row(
+                Setting::Peek,
+                "Peek",
+                "Sorot preview untuk melihat",
+                Toggle(config.dock.peek),
+            ),
+        ],
+        Page::MenuBar => vec![
+            row(
+                Setting::MenuBarEnabled,
+                "Tampilkan menu bar",
+                "",
+                Toggle(config.menubar.enabled),
+            ),
+            row(
+                Setting::BatteryPercent,
+                "Persentase baterai",
+                "",
+                Toggle(config.menubar.battery_percent),
+            ),
+            row(
+                Setting::ShowSearch,
+                "Tombol pencarian",
+                "",
+                Toggle(config.menubar.show_search),
+            ),
+        ],
+        Page::Windows => vec![
+            row(
+                Setting::MinimizeEffect,
+                "Animasi minimize",
+                "Windows: tanpa DLL",
+                segments(
+                    EFFECTS,
+                    match config.windows.minimize_effect {
+                        MinimizeEffect::Genie => "genie",
+                        MinimizeEffect::Scale => "scale",
+                        MinimizeEffect::System => "system",
+                    },
+                ),
+            ),
+            row(
+                Setting::MinimizeMs,
+                "Lama animasi",
+                "",
+                slider(
+                    config.windows.minimize_ms as f32,
+                    150.0,
+                    1000.0,
+                    10.0,
+                    " ms",
+                ),
+            ),
+            row(
+                Setting::ShowDesktopGenie,
+                "Animasikan Win+D",
+                "Memasang pemantau keyboard",
+                Toggle(config.windows.animate_show_desktop),
+            ),
+        ],
+    }
+}
+
+/// `text` with `setting` set to `new`, comments and layout kept. The result is checked,
+/// so that a file this program cannot read is never written.
+pub fn write(text: &str, setting: Setting, new: Value) -> Result<String, String> {
+    let (section, key) = setting.place().ok_or("not a file setting")?;
+    // Notepad may prepend a byte order mark.
+    let mut document: DocumentMut = text
+        .trim_start_matches('\u{feff}')
+        .parse()
+        .map_err(|e: toml_edit::TomlError| e.to_string())?;
+    let table = document
+        .entry(section)
+        .or_insert_with(|| Item::Table(Table::new()))
+        .as_table_mut()
+        .ok_or_else(|| format!("[{section}] bukan sebuah bagian"))?;
+    let mut item = match new {
+        Value::Bool(b) => value(b),
+        Value::Text(t) => value(t),
+        // Whole numbers stay whole: some keys accept nothing else.
+        Value::Number(n) if n.fract() == 0.0 && setting != Setting::Transparency => value(n as i64),
+        Value::Number(n) => value((f64::from(n) * 1000.0).round() / 1000.0),
+    };
+    // A comment after the old value stays after the new one.
+    if let (Some(old), Some(new)) = (table.get(key).and_then(Item::as_value), item.as_value_mut()) {
+        *new.decor_mut() = old.decor().clone();
+    }
+    table[key] = item;
+    let result = document.to_string();
+    config::parse(&result)?;
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn writing_keeps_comments_and_creates_missing_sections() {
+        let text = "# catatan saya\n[general]\nhide_taskbar = true # penting\n";
+        let out = write(text, Setting::HideTaskbar, Value::Bool(false)).unwrap();
+        assert!(out.contains("# catatan saya"));
+        assert!(out.contains("hide_taskbar = false # penting"));
+        let out = write(&out, Setting::IconSize, Value::Number(64.0)).unwrap();
+        assert!(out.contains("[dock]") && out.contains("icon_size = 64"));
+        let out = write(&out, Setting::Transparency, Value::Number(1.0)).unwrap();
+        assert!(out.contains("transparency = 1.0"));
+        let out = write(&out, Setting::AutoHide, Value::Text("always")).unwrap();
+        assert_eq!(
+            config::parse(&out).unwrap().dock.auto_hide,
+            AutoHide::Always
+        );
+    }
+
+    #[test]
+    fn every_row_can_be_written_into_the_template() {
+        let config = config::parse(config::TEMPLATE).unwrap();
+        for (page, _) in PAGES {
+            for row in rows(page, &config, false) {
+                if row.setting == Setting::Autostart {
+                    continue;
+                }
+                let new = match row.control {
+                    Control::Toggle(on) => Value::Bool(!on),
+                    Control::Segments { options, chosen } => {
+                        Value::Text(options[(chosen + 1) % options.len()].1)
+                    }
+                    Control::Slider { range, .. } => Value::Number(range.value(1.0)),
+                };
+                let out = write(config::TEMPLATE, row.setting, new)
+                    .unwrap_or_else(|e| panic!("{:?}: {e}", row.setting));
+                assert_ne!(config::parse(&out).unwrap(), config, "{:?}", row.setting);
+            }
+        }
+    }
+
+    #[test]
+    fn a_broken_file_is_left_alone() {
+        assert!(write("not toml [", Setting::Peek, Value::Bool(true)).is_err());
+        // A typo elsewhere in the file would be refused by the program too.
+        assert!(write("[dock]\nicon = 1\n", Setting::Peek, Value::Bool(true)).is_err());
+    }
+
+    #[test]
+    fn sliders_step_between_their_ends() {
+        let range = Range {
+            min: 32.0,
+            max: 96.0,
+            step: 4.0,
+        };
+        assert_eq!((range.value(-1.0), range.value(2.0)), (32.0, 96.0));
+        assert_eq!(range.value(0.5), 64.0);
+        assert_eq!(range.fraction(64.0), 0.5);
+        let fine = Range {
+            min: 0.0,
+            max: 1.0,
+            step: 0.05,
+        };
+        assert_eq!(fine.value(0.52), 0.5);
+    }
+}

@@ -4,6 +4,9 @@
 #   cargo build --release; .\scripts\e2e-launchpad.ps1
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/keep-settings.ps1"
+# Not whatever the user has switched off: the test starts from the defaults (the real
+# settings come back at the end).
+[IO.File]::WriteAllText((Join-Path $env:APPDATA 'im-dock/config.toml'), "# Sembunyikan taskbar Windows selama im-dock berjalan.`n[general]`nhide_taskbar = true`n")
 # Tests never load the hook DLL into the programs of whoever runs them.
 $env:IMDOCK_HOOK_ONLY = '0'
 $exe = Join-Path $PSScriptRoot '..\target\release\im-dock.exe'
@@ -174,6 +177,7 @@ try {
         # The close button of the only card, as in dock\preview.rs.
         $closeX = (Px 8) + (Px 220) - (Px 8) - [int]((Px 20) / 2)
         $closeY = (Px 8) + [int]((Px 8) / 2) + [int]((Px 24) / 2)
+        Assert-That 'the preview is still open for the click' (Test-Visible 'ImDock.Preview')
         Send-To 'ImDock.Preview' 0x202 0 $closeX $closeY
         Wait-Pumping 2000
         Assert-That 'its close button closes the window' $script:closed

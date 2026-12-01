@@ -1,4 +1,4 @@
-//! `im-dock-hook32.exe`: a 32-bit application can only be hooked with a 32-bit DLL,
+//! `im-dock-hook32.exe` (built as `im-dock-hookhost` for 32-bit): a 32-bit application can only be hooked with a 32-bit DLL,
 //! installed by a 32-bit process. im-dock starts this one and tells it which threads.
 //!
 //! Usage: `im-dock-hook32 <dll>`, then lines on standard input: `+<thread>` hooks and

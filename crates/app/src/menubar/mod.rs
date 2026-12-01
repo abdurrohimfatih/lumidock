@@ -1044,7 +1044,7 @@ impl MenuBar {
         );
         menu.item("Keluar akun…", Action::Session(Session::SignOut));
         menu.separator();
-        menu.item("Pengaturan im-dock", Action::EditConfig);
+        menu.item("Pengaturan im-dock…", Action::EditConfig);
         menu.item_with(
             "Keluar im-dock",
             "Ctrl+Alt+Shift+Q",
@@ -1174,12 +1174,7 @@ impl MenuBar {
         match action {
             Action::Session(what) => confirm_and_perform(what),
             Action::Open(target) => apps::launch(self.controller, target, "", false),
-            Action::EditConfig => apps::launch(
-                self.controller,
-                "notepad.exe",
-                &format!("\"{}\"", common::config_file().display()),
-                false,
-            ),
+            Action::EditConfig => push(Command::OpenSettings),
             Action::Quit => push(Command::Quit),
             Action::Launchpad => push(Command::ToggleLaunchpad),
             Action::NewInstance => {

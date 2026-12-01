@@ -17,6 +17,7 @@ use shell::apps::{self, APPS_FOLDER, RECYCLE_BIN};
 use shell::peek::Peek;
 use shell::recycle;
 use shell::tasks::{self, Scanner, WindowInfo};
+use shell::zorder::Raiser;
 use ui::gfx::{Face, Font, Gfx, Pixels};
 use ui::glass::{Area, GlassWindow};
 use ui::mask;
@@ -280,6 +281,10 @@ pub struct Dock {
     /// Pointer x relative to the dock centre while hovering.
     pointer: Option<f32>,
     hovering: bool,
+    /// Strength of the magnification now, 0 to 1.
+    amount: f32,
+    /// Swelling or subsiding: from, to, since.
+    ramp: Option<(f32, f32, Instant)>,
     menu: Option<Pending>,
     press: Option<Press>,
     presence: Presence,
@@ -300,6 +305,8 @@ pub struct Dock {
     held: bool,
     /// The icon just clicked: no preview of it until the pointer has been elsewhere.
     quiet: Option<Key>,
+    /// Brings the dock back when another window is "always on top" of it.
+    raiser: Raiser,
 }
 
 /// Reads `dock.toml`, creating it on first run from MyDockFinder's list if present.
@@ -394,6 +401,7 @@ impl Dock {
             peek_requested: false,
             held: false,
             quiet: None,
+            raiser: Raiser::default(),
             owner,
             strip: None,
             window,
@@ -434,6 +442,8 @@ impl Dock {
             order: Vec::new(),
             pointer: None,
             hovering: false,
+            amount: 0.0,
+            ramp: None,
             menu: None,
             press: None,
             presence: Presence::Shown,
@@ -872,7 +882,8 @@ impl Dock {
             .filter(|p| p.dragging)
             .map(|p| (p.key.clone(), p.at));
         let pointer = self.pointer.filter(|_| dragged.is_none());
-        let placed = layout::layout(&separators, &self.metrics, pointer);
+        let metrics = layout::scaled(&self.metrics, self.amount);
+        let placed = layout::layout(&separators, &metrics, pointer);
 
         let (center, baseline, pad) = (self.center(), self.baseline(), self.pad());
         let dot = (4.0 * self.scale).round().max(3.0);
@@ -1232,6 +1243,21 @@ impl Dock {
         }
     }
 
+    /// Another program's large "always on top" window would leave no way to the dock, not
+    /// even at the screen edge.
+    fn keep_reachable(&mut self, area: RECT) {
+        // Our preview and the minimize animation are meant to stay above the dock.
+        if self.held || self.menu.is_some() || self.preview.is_open() {
+            return;
+        }
+        let own = self.window.hwnd().0 as isize;
+        if let Some(other) = self.raiser.keep_reachable(own, area) {
+            let exe = tasks::program_of(other).map_or_else(String::new, |w| w.exe);
+            let name = exe.rsplit('\\').next().unwrap_or_default();
+            log::info!("dock: was covered by a window of {name} that is always on top; raised");
+        }
+    }
+
     pub fn update_presence(&mut self) -> Result<()> {
         let resting = self.resting();
         let dock = RECT {
@@ -1250,6 +1276,9 @@ impl Dock {
                 dock,
             )
         };
+        if next != Presence::Gone {
+            self.keep_reachable(dock);
+        }
         if next == self.presence {
             return Ok(());
         }
@@ -1427,8 +1456,58 @@ impl Dock {
 
     // ----- tracking -----
 
-    /// Gliding smooths entering, leaving and reordering. While icons follow the
-    /// pointer it must be off, or they lag behind and stutter.
+    // ----- magnification coming and going -----
+    //
+    // Not left to implicit animations: Windows would move every icon, size and the
+    // glass each on its own, restarted by every pointer move, and they arrive out of
+    // step. Instead only the strength changes over time, and each frame places the whole
+    // row from it.
+
+    fn magnify_to(&mut self, target: f32) -> Result<()> {
+        let heading = self.ramp.map_or(self.amount, |(_, to, _)| to);
+        if heading != target {
+            self.set_gliding(false)?;
+            // Turned back before the first frame: nothing to animate.
+            self.ramp = (self.amount != target).then(|| (self.amount, target, Instant::now()));
+            if self.ramp.is_none() && target == 0.0 && !self.hovering {
+                self.pointer = None;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the main loop should call [`Self::frame`] once per screen frame.
+    pub fn animating(&self) -> bool {
+        self.ramp.is_some()
+    }
+
+    pub fn frame(&mut self, gfx: &Gfx) -> Result<()> {
+        let Some((from, to, since)) = self.ramp else {
+            return Ok(());
+        };
+        let elapsed = since.elapsed();
+        self.amount = layout::ramp(from, to, elapsed);
+        if elapsed >= layout::RAMP {
+            self.ramp = None;
+            if to == 0.0 && !self.hovering {
+                self.pointer = None;
+            }
+        }
+        self.relayout()?;
+        // The name tag rides on the icon as it grows.
+        let labelled = self
+            .labelled
+            .as_ref()
+            .and_then(|key| self.items.iter().position(|i| i.key == *key));
+        if labelled.is_some() {
+            self.show_label(gfx, labelled)?;
+        }
+        Ok(())
+    }
+
+    /// Gliding smooths reordering. While icons follow the pointer it must be off, or
+    /// they lag behind and stutter. (Entering and leaving are drawn frame by frame, see
+    /// [`Self::frame`].)
     fn set_gliding(&mut self, on: bool) -> Result<()> {
         if on == self.gliding {
             return Ok(());
@@ -1507,10 +1586,9 @@ impl Dock {
             self.hovering = true;
             self.update_presence()?;
             self.update_region();
-            self.set_gliding(true)?;
-            self.track_later();
         }
         self.pointer = Some(x - self.center());
+        self.magnify_to(1.0)?;
         self.relayout()?;
         let hit = self.hit(x, y);
         self.aim_preview(x, y);
@@ -1527,10 +1605,10 @@ impl Dock {
             return Ok(());
         }
         self.hovering = false;
-        self.pointer = None;
         self.hide_label();
         self.quiet = None;
-        self.set_gliding(true)?;
+        // The pointer's last place stays while the magnification subsides there.
+        self.magnify_to(0.0)?;
         self.relayout()?;
         if self.preview.is_open() {
             self.cancel_pending_preview();
@@ -1621,6 +1699,8 @@ impl Dock {
         if started {
             let dragged = press.key.clone();
             self.pointer = None;
+            self.amount = 0.0;
+            self.ramp = None;
             self.hide_label();
             self.update_region();
             self.set_gliding(true)?;
@@ -1829,7 +1909,7 @@ impl Dock {
         let Some(entry) = index.map(|i| &self.items[i]) else {
             menu.item("Tambah separator", Action::AddSeparator);
             menu.separator();
-            menu.item("Pengaturan (config.toml)", Action::EditConfig);
+            menu.item("Pengaturan…", Action::EditConfig);
             menu.item("Daftar pin (dock.toml)", Action::EditPins);
             menu.separator();
             menu.item_with(
@@ -1843,7 +1923,7 @@ impl Dock {
         match entry.kind {
             Kind::Launchpad => {
                 menu.item("Buka Launchpad", Action::Open);
-                menu.item("Pengaturan (config.toml)", Action::EditConfig);
+                menu.item("Pengaturan…", Action::EditConfig);
             }
             Kind::Trash => {
                 menu.item("Buka", Action::Open);
@@ -1948,7 +2028,7 @@ impl Dock {
         match action {
             Action::Activate(window) => tasks::activate(window),
             Action::Quit => push(Command::Quit),
-            Action::EditConfig => self.edit(&common::config_file()),
+            Action::EditConfig => push(Command::OpenSettings),
             Action::EditPins => self.edit(&common::dock_file()),
             Action::EmptyTrash => {
                 recycle::empty(self.owner);

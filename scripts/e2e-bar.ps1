@@ -3,6 +3,9 @@
 #   cargo build --release; .\scripts\e2e-bar.ps1
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/keep-settings.ps1"
+# Not whatever the user has switched off: the test starts from the defaults (the real
+# settings come back at the end).
+[IO.File]::WriteAllText((Join-Path $env:APPDATA 'im-dock/config.toml'), "# Sembunyikan taskbar Windows selama im-dock berjalan.`n[general]`nhide_taskbar = true`n")
 # Tests never load the hook DLL into the programs of whoever runs them.
 $env:IMDOCK_HOOK_ONLY = '0'
 $exe = Join-Path $PSScriptRoot '..\target\release\im-dock.exe'

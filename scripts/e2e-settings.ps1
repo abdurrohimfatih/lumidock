@@ -1,0 +1,138 @@
+# End-to-end test of the settings window, of what happens while a program is full screen,
+# and of a display change. A test window covers the whole screen for a few seconds.
+# Only that window's process may be hooked, and the settings are restored afterwards.
+#   .\scripts\build.ps1; .\scripts\e2e-settings.ps1
+$ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/keep-settings.ps1"
+# Not whatever the user has switched off: the test starts from the defaults (the real
+# settings come back at the end).
+[IO.File]::WriteAllText((Join-Path $env:APPDATA 'im-dock/config.toml'), "# Sembunyikan taskbar Windows selama im-dock berjalan.`n[general]`nhide_taskbar = true`n")
+# Never load the hook DLL into the programs of whoever runs this.
+$env:IMDOCK_HOOK_ONLY = '0'
+$exe = Join-Path $PSScriptRoot '..\target\release\im-dock.exe'
+$configFile = Join-Path $env:APPDATA 'im-dock\config.toml'
+$logFile = Join-Path $env:LOCALAPPDATA 'im-dock\im-dock.log'
+
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class Win {
+    [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int command);
+    [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, IntPtr extra);
+}
+'@
+[void][Win]::SetProcessDPIAware()
+
+$script:failures = 0
+function Assert-That([string]$what, [bool]$ok) {
+    if ($ok) { "  ok    $what" } else { "  FAIL  $what"; $script:failures++ }
+}
+function Get-NewLog { Get-Content $logFile | Select-Object -Skip $script:logStart }
+function Measure-Log([string]$pattern) { @(Get-NewLog | Where-Object { $_ -match $pattern }).Count }
+function Get-Window([string]$class) { [Win]::FindWindow($class, [NullString]::Value) }
+function Test-Visible([string]$class) { $h = Get-Window $class; $h -ne [IntPtr]::Zero -and [Win]::IsWindowVisible($h) }
+# Logical coordinates inside the settings window (480 wide).
+function Click-Settings([double]$x, [double]$y) {
+    $h = Get-Window 'ImDock.Settings'
+    $scale = [Win]::GetDpiForWindow($h) / 96
+    $at = [IntPtr](([int]($y * $scale) -shl 16) -bor [int]($x * $scale))
+    [void][Win]::PostMessage($h, 0x201, [IntPtr]1, $at)
+    [void][Win]::PostMessage($h, 0x202, [IntPtr]0, $at)
+}
+function Start-TestWindow([string]$title, [string]$extra) {
+    $code = "Add-Type -AssemblyName System.Windows.Forms, System.Drawing; Add-Type 'using System.Runtime.InteropServices; public static class P { [DllImport(`"user32.dll`")] public static extern bool SetProcessDPIAware(); }'; [void][P]::SetProcessDPIAware(); `$f = New-Object Windows.Forms.Form; `$f.Text = '$title'; $extra [Windows.Forms.Application]::Run(`$f)"
+    $process = Start-Process powershell -ArgumentList '-NoProfile', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))) -WindowStyle Hidden -PassThru
+    $window = [IntPtr]::Zero
+    for ($i = 0; $i -lt 100 -and $window -eq [IntPtr]::Zero; $i++) {
+        Start-Sleep -Milliseconds 100
+        $window = [Win]::FindWindow([NullString]::Value, $title)
+    }
+    # The hidden console passes its "hidden" on to the first window; show it properly.
+    [void][Win]::ShowWindowAsync($window, 5)
+    Start-Sleep -Milliseconds 400
+    @{ Process = $process; Window = $window }
+}
+# A background process may take the foreground right after a key press.
+function Set-Front([IntPtr]$window) {
+    [Win]::keybd_event(0x11, 0, 0, [IntPtr]::Zero); [void][Win]::SetForegroundWindow($window); [Win]::keybd_event(0x11, 0, 2, [IntPtr]::Zero)
+}
+
+if (Get-Process im-dock -ErrorAction SilentlyContinue) { throw 'im-dock is already running; quit it first' }
+if (Get-Process dock_64 -ErrorAction SilentlyContinue) { throw 'MyDockFinder is running; quit it first' }
+$script:logStart = if (Test-Path $logFile) { @(Get-Content $logFile).Count } else { 0 }
+$full = $null
+try {
+    Start-Process $exe
+    Start-Sleep -Seconds 4
+
+    'settings window'
+    [Win]::keybd_event(0x11, 0, 0, [IntPtr]::Zero); [Win]::keybd_event(0x11, 0, 2, [IntPtr]::Zero)
+    Start-Process $exe -ArgumentList '--settings' -Wait
+    Start-Sleep -Milliseconds 1500
+    Assert-That 'opens from the command line' (Test-Visible 'ImDock.Settings')
+    # The "Dock" tab, then the "Tampilkan Recycle Bin" switch (sixth row).
+    Click-Settings 184 59
+    Start-Sleep -Milliseconds 500
+    $reloads = Measure-Log 'config reloaded'
+    Click-Settings 432 340
+    Start-Sleep -Milliseconds 1500
+    $text = [IO.File]::ReadAllText($configFile)
+    Assert-That 'a switch is written to config.toml' ($text -match '(?m)^show_trash = false')
+    Assert-That 'the comments are still there' ($text -match 'Sembunyikan taskbar Windows selama')
+    Assert-That 'and the running program applies it' ((Measure-Log 'config reloaded') -eq $reloads + 1)
+    Click-Settings 432 340
+    Start-Sleep -Milliseconds 1500
+    Assert-That 'switching back writes it back' ([IO.File]::ReadAllText($configFile) -match '(?m)^show_trash = true')
+    [void][Win]::PostMessage((Get-Window 'ImDock.Settings'), 0x100, [IntPtr]0x1B, [IntPtr]::Zero)
+    Start-Sleep -Milliseconds 500
+    Assert-That 'Escape closes it' (-not (Test-Visible 'ImDock.Settings'))
+    Start-Process $exe -ArgumentList '--quit' -Wait
+    Start-Sleep -Seconds 2
+
+    'a program in full screen'
+    $full = Start-TestWindow 'im-dock full screen' '$f.FormBorderStyle = "None"; $f.StartPosition = "Manual"; $f.Bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $f.BackColor = [Drawing.Color]::Black;'
+    $plain = Start-TestWindow 'im-dock plain window' '$f.StartPosition = "Manual"; $f.SetBounds(100, 100, 400, 300);'
+    $env:IMDOCK_HOOK_ONLY = "$($full.Process.Id),$($plain.Process.Id)"
+    Set-Front $plain.Window
+    $script:logStart = @(Get-Content $logFile).Count
+    Start-Process $exe
+    Start-Sleep -Seconds 4
+    Assert-That 'dock and menu bar are there' ((Test-Visible 'ImDock.Dock') -and (Test-Visible 'ImDock.MenuBar'))
+    Set-Front $full.Window
+    Start-Sleep -Seconds 2
+    Assert-That 'the test window is in front' ([Win]::GetForegroundWindow() -eq $full.Window)
+    Assert-That 'dock and menu bar are gone' (-not (Test-Visible 'ImDock.Dock') -and -not (Test-Visible 'ImDock.MenuBar'))
+    Assert-That 'the keyboard watch is off' ((Measure-Log 'full screen: keyboard watch off') -ge 1)
+    Assert-That 'the full screen program got no DLL' ((Measure-Log "hooked a window thread of (32-bit )?process $($full.Process.Id)\b") -eq 0)
+    Assert-That 'the ordinary one did' ((Measure-Log "hooked a window thread of (32-bit )?process $($plain.Process.Id)\b") -eq 1)
+    Stop-Process -Id $full.Process.Id -Force
+    Set-Front $plain.Window
+    Start-Sleep -Seconds 2
+    Assert-That 'dock and menu bar are back' ((Test-Visible 'ImDock.Dock') -and (Test-Visible 'ImDock.MenuBar'))
+    Assert-That 'the keyboard watch is on again' ((Measure-Log 'full screen over: keyboard watch on') -ge 1)
+
+    'the display changes'
+    [void][Win]::PostMessage((Get-Window 'ImDock.Controller'), 0x7E, [IntPtr]32, [IntPtr]((1080 -shl 16) -bor 1920))
+    Start-Sleep -Seconds 2
+    Assert-That 'handled' ((Measure-Log 'display changed') -ge 1)
+    Assert-That 'still running, dock in place' ((Test-Visible 'ImDock.Dock') -and @(Get-Process im-dock).Count -eq 2)
+}
+finally {
+    Remove-Item Env:\IMDOCK_HOOK_ONLY -ErrorAction SilentlyContinue
+    if (Get-Process im-dock -ErrorAction SilentlyContinue) { Start-Process $exe -ArgumentList '--quit' -Wait; Start-Sleep -Seconds 2 }
+    if ($full) { Stop-Process -Id $full.Process.Id -Force -ErrorAction SilentlyContinue }
+    if ($plain) { Stop-Process -Id $plain.Process.Id -Force -ErrorAction SilentlyContinue }
+    Restore-Settings
+}
+
+'--- warnings and errors logged during the run'
+Get-NewLog | Where-Object { $_ -match ' (ERROR|WARN) ' }
+if ($script:failures) { "$($script:failures) check(s) FAILED"; exit 1 }
+'all checks passed'

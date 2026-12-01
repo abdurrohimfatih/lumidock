@@ -2,7 +2,7 @@
 
 Pengganti taskbar Windows bergaya macOS. Rencana lengkap: [docs/PLAN.md](docs/PLAN.md).
 
-**Status:** Tahap 6 (animasi genie). Yang sudah, belum, dan catatan: [docs/STAGE6.md](docs/STAGE6.md), [STAGE5](docs/STAGE5.md), [STAGE4](docs/STAGE4.md), [STAGE3](docs/STAGE3.md), [STAGE2](docs/STAGE2.md).
+**Status:** Tahap 7 (Settings, autostart, penyempurnaan). Yang sudah, belum, dan catatan: [docs/STAGE7.md](docs/STAGE7.md), [STAGE6](docs/STAGE6.md), [STAGE5](docs/STAGE5.md), [STAGE4](docs/STAGE4.md), [STAGE3](docs/STAGE3.md), [STAGE2](docs/STAGE2.md).
 
 ## Menjalankan
 
@@ -14,6 +14,10 @@ Tutup MyDockFinder dulu.
 ```
 
 Pertama kali: `rustup target add i686-pc-windows-msvc` (untuk aplikasi 32-bit).
+
+Pengaturan: menu logo > Pengaturan im-dock, atau `im-dock.exe --settings`. Mulai bersama
+Windows dinyalakan di sana (atau `im-dock.exe --autostart on`); matikan autostart
+MyDockFinder.
 
 Animasi minimize memuat DLL kecil ke aplikasi yang ada di Dock. Untuk mematikannya, isi
 `config.toml`:
@@ -55,6 +59,8 @@ cargo clippy --workspace --all-targets
 .\scripts\e2e-genie.ps1     # animasi minimize dan DLL hook, hanya pada jendela uji
 .\scripts\e2e-flicker.ps1   # tidak ada kedipan saat minimize/restore
 .\scripts\e2e-dockclick.ps1 # klik ikon Dock: preview tertutup, Dock tampil saat animasi
+.\scripts\e2e-settings.ps1  # jendela Settings, layar penuh, perubahan layar
+.\scripts\soak.ps1 -Minutes 120 # uji ketahanan; jalankan saat komputer ditinggal
 cargo test -p system --test hardware -- --ignored --nocapture --test-threads=1
 .\scripts\measure.ps1       # RAM, handle, thread, CPU idle
 ```

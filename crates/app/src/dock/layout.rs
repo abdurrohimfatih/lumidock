@@ -2,6 +2,7 @@
 //! with x measured from the centre of the dock.
 
 use std::f32::consts::PI;
+use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Metrics {
@@ -102,6 +103,26 @@ pub fn layout(separators: &[bool], metrics: &Metrics, pointer: Option<f32>) -> L
     }
 }
 
+/// How long the magnification takes to swell when the pointer arrives, and to subside
+/// when it leaves.
+pub const RAMP: Duration = Duration::from_millis(150);
+
+/// The strength of the magnification, `elapsed` into going `from` one `to` another:
+/// quick at first, so the dock answers at once, then settling.
+pub fn ramp(from: f32, to: f32, elapsed: Duration) -> f32 {
+    let t = (elapsed.as_secs_f32() / RAMP.as_secs_f32()).min(1.0);
+    from + (to - from) * (1.0 - (1.0 - t) * (1.0 - t))
+}
+
+/// The metrics of a magnification at `amount` (0 to 1) of its full strength. Every edge
+/// in [`layout`] moves in proportion to it, so icons, gaps and glass stay in step.
+pub fn scaled(metrics: &Metrics, amount: f32) -> Metrics {
+    Metrics {
+        magnified: metrics.icon + (metrics.magnified - metrics.icon) * amount.clamp(0.0, 1.0),
+        ..*metrics
+    }
+}
+
 /// The furthest from the centre any icon can reach while magnified.
 pub fn max_extent(separators: &[bool], metrics: &Metrics) -> f32 {
     let base = layout(separators, metrics, None);
@@ -141,6 +162,42 @@ mod tests {
 
     fn row() -> Vec<bool> {
         vec![false, false, false, true, false, false, false, false]
+    }
+
+    #[test]
+    fn everything_grows_in_step() {
+        let at = |amount, x| layout(&row(), &scaled(&M, amount), Some(x));
+        // Entering from the side as well as in the middle.
+        for x in [-260.0, -10.0, 255.0] {
+            let (none, half, full) = (at(0.0, x), at(0.5, x), at(1.0, x));
+            assert_eq!(none, layout(&row(), &M, None));
+            assert_eq!(full, layout(&row(), &M, Some(x)));
+            let middle = |a: f32, b: f32| (a + b) / 2.0;
+            for (i, slot) in half.slots.iter().enumerate() {
+                let (a, b) = (none.slots[i], full.slots[i]);
+                assert!((slot.left - middle(a.left, b.left)).abs() < 1e-2, "{x} {i}");
+                assert!(
+                    (slot.width - middle(a.width, b.width)).abs() < 1e-2,
+                    "{x} {i}"
+                );
+            }
+            assert!((half.left - middle(none.left, full.left)).abs() < 1e-2);
+            assert!((half.right - middle(none.right, full.right)).abs() < 1e-2);
+        }
+    }
+
+    #[test]
+    fn the_ramp_starts_and_ends_where_asked() {
+        let ms = Duration::from_millis;
+        assert_eq!(ramp(0.0, 1.0, ms(0)), 0.0);
+        assert_eq!(ramp(0.0, 1.0, RAMP), 1.0);
+        assert_eq!(ramp(0.4, 0.0, ms(10_000)), 0.0);
+        let mut previous = 0.0;
+        for step in 1..=15 {
+            let now = ramp(0.0, 1.0, ms(step * 10));
+            assert!(now > previous && now <= 1.0);
+            previous = now;
+        }
     }
 
     #[test]

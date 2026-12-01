@@ -306,8 +306,14 @@ pub fn minimize(hwnd: isize) {
     system_command(hwnd, SC_MINIMIZE);
 }
 
+/// `WM_CLOSE`, not `SC_CLOSE`: Windows (seen on build 26300) silently drops the latter
+/// when a background program posts it, while still reporting success.
 pub fn close(hwnd: isize) {
-    system_command(hwnd, SC_CLOSE);
+    unsafe {
+        if let Err(e) = PostMessageW(Some(handle(hwnd)), WM_CLOSE, WPARAM(0), LPARAM(0)) {
+            log::warn!("window did not accept the close request: {e}");
+        }
+    }
 }
 
 /// How the active window relates to the screen, for auto-hiding.
@@ -325,6 +331,30 @@ pub fn covers_as_fullscreen(window: RECT, monitor: RECT, style: u32) -> bool {
         && window.right >= monitor.right
         && window.bottom >= monitor.bottom
         && style & WS_THICKFRAME.0 == 0
+}
+
+/// Whether `window` covers its whole monitor the way games and videos do.
+pub fn is_fullscreen(window: isize) -> bool {
+    let hwnd = handle(window);
+    unsafe {
+        let mut rect = RECT::default();
+        let mut monitor = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        !IsIconic(hwnd).as_bool()
+            && GetWindowRect(hwnd, &mut rect).is_ok()
+            && GetMonitorInfoW(
+                MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST),
+                &mut monitor,
+            )
+            .as_bool()
+            && covers_as_fullscreen(
+                rect,
+                monitor.rcMonitor,
+                GetWindowLongW(hwnd, GWL_STYLE) as u32,
+            )
+    }
 }
 
 pub fn foreground_state() -> Foreground {
@@ -405,7 +435,8 @@ impl EventHooks {
             0,
             callback,
         );
-        hooks.add(EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, 0, callback);
+        // Through reordering, which is how a window made "always on top" is noticed.
+        hooks.add(EVENT_OBJECT_DESTROY, EVENT_OBJECT_REORDER, 0, callback);
         hooks.add(
             EVENT_OBJECT_NAMECHANGE,
             EVENT_OBJECT_NAMECHANGE,

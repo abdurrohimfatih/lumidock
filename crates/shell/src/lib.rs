@@ -2,6 +2,7 @@
 
 pub mod appbar;
 pub mod apps;
+pub mod autostart;
 pub mod catalog;
 pub mod conflicts;
 pub mod import;
@@ -13,3 +14,4 @@ pub mod taskbar;
 pub mod tasks;
 pub mod transitions;
 pub mod tray;
+pub mod zorder;

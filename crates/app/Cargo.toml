@@ -17,6 +17,7 @@ toml.workspace = true
 ui.workspace = true
 log.workspace = true
 windows-numerics.workspace = true
+toml_edit = "0.25.21"
 
 [dependencies.windows]
 workspace = true

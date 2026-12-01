@@ -14,6 +14,7 @@ use shell::tasks::{self, EventHooks};
 use ui::gfx::Gfx;
 use ui::theme::{self, Theme};
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::*;
@@ -29,6 +30,7 @@ use crate::launchpad::{self, Launchpad, LaunchpadEvent};
 use crate::menubar::{self, BarEvent, MenuBar};
 use crate::panel::{Panel, PanelEvent};
 use crate::popup::{Anchor, Entry, Menu, Outcome, Popup, PopupEvent};
+use crate::settings::{Settings, SettingsEvent};
 
 const CONTROLLER_CLASS: PCWSTR = w!("ImDock.Controller");
 const INSTANCE_MUTEX: PCWSTR = w!(r"Local\ImDock.Instance");
@@ -44,6 +46,7 @@ const WM_APP_LAUNCHPAD: u32 = WM_APP + 7;
 const WM_APP_APPS: u32 = WM_APP + 8;
 /// Something started or stopped moving into or out of the dock.
 const WM_APP_ANIMATING: u32 = WM_APP + 9;
+const WM_APP_SETTINGS: u32 = WM_APP + 10;
 
 const TIMER_HIDE: usize = 1;
 /// Window events come in bursts: act once, shortly after the first.
@@ -68,6 +71,8 @@ pub enum Command {
     /// The app loader has results.
     AppsLoaded,
     Animating(bool),
+    Settings(SettingsEvent),
+    OpenSettings,
     /// The system worker has answers.
     SystemReplies,
     WindowsChanged,
@@ -143,6 +148,7 @@ extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         WM_APP_LAUNCHPAD => push(Command::ToggleLaunchpad),
         WM_APP_APPS => push(Command::AppsLoaded),
         WM_APP_ANIMATING => push(Command::Animating(wp.0 != 0)),
+        WM_APP_SETTINGS => push(Command::OpenSettings),
         WM_TIMER => {
             // The launch timer repeats until the dock stops it; the rest fire once.
             if wp.0 != dock::TIMER_LAUNCH {
@@ -201,6 +207,13 @@ unsafe extern "system" fn on_window_event(
     _thread: u32,
     _time: u32,
 ) {
+    // The desktop reorders its children when any top-level window changes place.
+    if event == EVENT_OBJECT_REORDER {
+        if hwnd == unsafe { GetDesktopWindow() } {
+            push(Command::ForegroundMoved);
+        }
+        return;
+    }
     // Events about carets, cursors, list items and so on are of no interest.
     if object != OBJID_WINDOW.0 || child != 0 {
         return;
@@ -262,6 +275,7 @@ struct App {
     menu_owner: Option<MenuOwner>,
     popup: Popup,
     panel: Panel,
+    settings: Settings,
     launchpad: Launchpad,
     bar: Option<MenuBar>,
     /// Minimize and restore animations; `None` when switched off.
@@ -414,6 +428,8 @@ impl App {
             self.genie = None;
             self.genie = Genie::start(&self.config.windows, animating_notice(self.controller));
         }
+        self.settings
+            .config_changed(&self.gfx, self.theme, self.config.clone())?;
         Ok(())
     }
 
@@ -549,6 +565,19 @@ impl App {
         }
     }
 
+    fn open_settings(&mut self) -> Result<()> {
+        self.close_menu()?;
+        self.launchpad.close(false);
+        let scale = unsafe { GetDpiForWindow(self.controller) }.max(96) as f32 / 96.0;
+        self.settings.open(
+            &self.gfx,
+            self.theme,
+            self.config.clone(),
+            scale,
+            primary_screen(),
+        )
+    }
+
     // ----- launchpad -----
 
     fn toggle_launchpad(&mut self) -> Result<()> {
@@ -609,6 +638,9 @@ impl App {
         // While our menu has the focus, the "active window" tells nothing.
         if self.popup.is_open() || self.panel.is_open() || self.launchpad.is_open() {
             return Ok(());
+        }
+        if let Some(genie) = &mut self.genie {
+            genie.set_fullscreen(tasks::foreground_state().fullscreen);
         }
         if let Some(bar) = &mut self.bar {
             bar.update_presence();
@@ -679,7 +711,14 @@ impl App {
             }
             Command::DisplayChanged => self
                 .close_menu()
-                .map(|()| self.launchpad.close(false))
+                .map(|()| {
+                    self.launchpad.close(false);
+                    self.settings.close();
+                    if let Some(genie) = &mut self.genie {
+                        genie.display_changed();
+                    }
+                    log::info!("display changed");
+                })
                 .and_then(|()| self.dock.display_changed(&self.gfx))
                 .and_then(|()| self.with_bar(MenuBar::display_changed)),
             Command::Retheme => self.retheme(),
@@ -692,6 +731,8 @@ impl App {
             Command::ToggleLaunchpad => self.toggle_launchpad(),
             Command::AppsLoaded => self.launchpad.loaded(&self.gfx),
             Command::Animating(animating) => self.dock.hold_visible(animating),
+            Command::Settings(event) => self.settings.handle(&self.gfx, event),
+            Command::OpenSettings => self.open_settings(),
             Command::SystemReplies => self.panel.collect(&self.gfx),
             Command::WindowsChanged => {
                 self.soon(TIMER_REFRESH, 120);
@@ -756,6 +797,19 @@ impl App {
             if !self.drain() {
                 return Ok(());
             }
+            if self.dock.animating() {
+                if let Err(e) = self.dock.frame(&self.gfx) {
+                    log::error!("dock frame failed: {e}");
+                }
+                // Handling messages hands the new frame to the compositor.
+                if !pump(&mut message) {
+                    return Ok(());
+                }
+                unsafe {
+                    let _ = DwmFlush();
+                }
+                continue;
+            }
             let woke = unsafe {
                 MsgWaitForMultipleObjectsEx(
                     Some(&[watch.0]),
@@ -773,17 +827,25 @@ impl App {
                     log::error!("applying the changed files failed: {e}");
                 }
             }
-            unsafe {
-                while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
-                    if message.message == WM_QUIT {
-                        return Ok(());
-                    }
-                    let _ = TranslateMessage(&message);
-                    DispatchMessageW(&message);
-                }
+            if !pump(&mut message) {
+                return Ok(());
             }
         }
     }
+}
+
+/// Dispatches what is waiting; false once the application was told to quit.
+fn pump(message: &mut MSG) -> bool {
+    unsafe {
+        while PeekMessageW(message, None, 0, 0, PM_REMOVE).as_bool() {
+            if message.message == WM_QUIT {
+                return false;
+            }
+            let _ = TranslateMessage(message);
+            DispatchMessageW(message);
+        }
+    }
+    true
 }
 
 impl Drop for App {
@@ -840,6 +902,34 @@ pub fn toggle_launchpad_of_running_instance() {
             log::error!("could not reach the running instance: {e}");
         }
     }
+}
+
+pub fn open_settings_of_running_instance() {
+    unsafe {
+        let Ok(hwnd) = FindWindowW(CONTROLLER_CLASS, None) else {
+            log::info!("no running instance");
+            return;
+        };
+        let mut pid = 0;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        let _ = AllowSetForegroundWindow(pid);
+        if let Err(e) = PostMessageW(Some(hwnd), WM_APP_SETTINGS, WPARAM(0), LPARAM(0)) {
+            log::error!("could not reach the running instance: {e}");
+        }
+    }
+}
+
+/// Waits (not for ever) until Explorer has its taskbar, which logon may take a while
+/// to bring.
+pub fn wait_for_taskbar() {
+    let begin = std::time::Instant::now();
+    while taskbar::explorer_pid().is_none() && begin.elapsed().as_secs() < 90 {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    log::info!(
+        "started at logon; taskbar after {} s",
+        begin.elapsed().as_secs()
+    );
 }
 
 fn create_controller() -> Result<HWND> {
@@ -942,6 +1032,7 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
     register_launchpad_hotkey(controller, &config.launchpad.hotkey);
     let notify = system::Notify::new(controller, WM_APP_WORKER);
     let panel = Panel::new(&gfx, controller, theme, notify)?;
+    let settings = Settings::new(&gfx, controller, theme)?;
     let genie = Genie::start(&config.windows, animating_notice(controller));
     let mut app = App {
         controller,
@@ -956,6 +1047,7 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
         popup,
         launchpad,
         panel,
+        settings,
         bar,
         genie,
         dock,

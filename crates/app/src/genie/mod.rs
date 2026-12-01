@@ -40,6 +40,9 @@ pub struct Genie {
     exclude: Vec<String>,
     /// The keyboard watch for Win+D, if wanted.
     keys: Option<u32>,
+    /// Whether Win+D is to be animated, and the animation window the watch tells.
+    watch_wanted: bool,
+    server: isize,
     /// The windows the hooks were last matched to.
     windows: Vec<isize>,
 }
@@ -78,8 +81,29 @@ impl Genie {
             thread,
             exclude: settings.exclude.clone(),
             keys,
+            watch_wanted: settings.animate_show_desktop,
+            server: window,
             windows: Vec::new(),
         })
+    }
+
+    /// A full screen program (a game, a video) is not to be disturbed: no keyboard watch
+    /// while one is in front.
+    pub fn set_fullscreen(&mut self, fullscreen: bool) {
+        if fullscreen {
+            if let Some(keys) = self.keys.take() {
+                keys::stop(keys);
+                log::info!("full screen: keyboard watch off");
+            }
+        } else if self.watch_wanted && self.keys.is_none() {
+            self.keys = keys::start(self.server);
+            log::info!("full screen over: keyboard watch on");
+        }
+    }
+
+    /// Resolution or scale changed: where windows were is no longer where they return to.
+    pub fn display_changed(&mut self) {
+        server::forget_pictures(self.server);
     }
 
     /// Takes in what the dock shows now.

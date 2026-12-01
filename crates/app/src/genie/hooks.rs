@@ -163,7 +163,11 @@ impl Hooks {
                 .only
                 .as_ref()
                 .is_none_or(|only| only.contains(&process));
-            if thread != 0 && process != own && allowed && !excluded(exe, names) {
+            // A window that is full screen already is likely a game: left alone.
+            let new_fullscreen =
+                !self.installed.contains_key(&thread) && shell::tasks::is_fullscreen(window);
+            if thread != 0 && process != own && allowed && !new_fullscreen && !excluded(exe, names)
+            {
                 wanted.insert(thread, process);
             }
         }
@@ -247,6 +251,16 @@ impl Hooks {
         if self.helper.is_none() && !self.helper_missing && action == '+' {
             self.helper = self.start_helper();
             self.helper_missing = self.helper.is_none();
+        }
+        // A helper that ended (a wrong or broken build) must not go unnoticed.
+        if let Some(status) = self
+            .helper
+            .as_mut()
+            .and_then(|child| child.try_wait().ok().flatten())
+        {
+            log::warn!("the 32-bit hook helper ended ({status}); 32-bit programs are not animated");
+            self.helper = None;
+            self.helper_missing = true;
         }
         self.helper
             .as_mut()
