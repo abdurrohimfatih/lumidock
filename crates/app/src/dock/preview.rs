@@ -442,9 +442,33 @@ impl Drop for Preview {
     }
 }
 
+/// After a click on an icon (`quiet`), its preview stays away while the pointer rests
+/// there; being on another icon ends that, as does leaving the dock.
+pub fn silenced<K: PartialEq>(quiet: &mut Option<K>, over: Option<&K>) -> bool {
+    match (quiet.as_ref(), over) {
+        (Some(clicked), Some(over)) if clicked == over => true,
+        (Some(_), Some(_)) => {
+            *quiet = None;
+            false
+        }
+        // Between icons: still the same visit.
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_clicked_icon_stays_quiet_until_the_pointer_has_been_elsewhere() {
+        let mut quiet = Some(1);
+        assert!(silenced(&mut quiet, Some(&1)));
+        assert!(!silenced(&mut quiet, None));
+        assert!(silenced(&mut quiet, Some(&1)));
+        assert!(!silenced(&mut quiet, Some(&2)));
+        assert!(!silenced(&mut quiet, Some(&1)));
+    }
 
     #[test]
     fn cards_sit_side_by_side_and_shrink_to_fit() {

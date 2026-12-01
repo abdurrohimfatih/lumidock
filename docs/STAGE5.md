@@ -17,6 +17,7 @@
   (`shell\peek.rs`). Peek tetap aktif walau proses pembuatnya mati, jadi dimatikan juga oleh
   watchdog, `--restore-taskbar`, dan saat app dijalankan lagi. Dijaga `scripts\e2e-peek.ps1`
 - Semua jendela im-dock dikecualikan dari peek
+- Setelah ikon diklik, preview-nya diam sampai kursor pindah ke ikon lain atau keluar Dock
 - Pengaturan: `[dock] previews`, `preview_delay_ms`
 
 ## Launchpad

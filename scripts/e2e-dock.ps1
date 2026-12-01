@@ -2,6 +2,9 @@
 # test window of its own, edits config.toml and dock.toml (restored afterwards).
 #   cargo build --release; .\scripts\e2e-dock.ps1
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/keep-settings.ps1"
+# Tests never load the hook DLL into the programs of whoever runs them.
+$env:IMDOCK_HOOK_ONLY = '0'
 $exe = Join-Path $PSScriptRoot '..\target\release\im-dock.exe'
 $configFile = Join-Path $env:APPDATA 'im-dock\config.toml'
 $dockFile = Join-Path $env:APPDATA 'im-dock\dock.toml'
@@ -137,11 +140,13 @@ try {
     Assert-That 'work area restored' ([Win]::WorkBottom() -eq $workBefore)
 }
 finally {
+    Remove-Item Env:IMDOCK_HOOK_ONLY -ErrorAction SilentlyContinue
     if ($form) { $form.Close() }
     if (Get-Process im-dock -ErrorAction SilentlyContinue) { Stop-Process -Name im-dock -Force; Start-Sleep -Seconds 2 }
     Start-Process $exe -ArgumentList '--restore-taskbar' -Wait
     if ($null -ne $savedConfig) { [IO.File]::WriteAllText($configFile, $savedConfig) }
     if ($null -ne $savedDock) { [IO.File]::WriteAllText($dockFile, $savedDock) }
+    Restore-Settings
 }
 
 '--- warnings and errors logged during the run'

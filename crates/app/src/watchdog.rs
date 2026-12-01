@@ -31,6 +31,7 @@ pub fn run(pid: u32) {
     }
     // A window peek survives the process that asked for it.
     shell::peek::cancel();
+    shell::transitions::restore_all();
     let state = common::taskbar_state_file();
     if state.exists() {
         log::warn!("process {pid} ended without restoring the taskbar");

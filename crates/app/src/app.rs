@@ -24,6 +24,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
 use crate::dock::{self, Dock, DockEvent, PreviewEvent};
+use crate::genie::Genie;
 use crate::launchpad::{self, Launchpad, LaunchpadEvent};
 use crate::menubar::{self, BarEvent, MenuBar};
 use crate::panel::{Panel, PanelEvent};
@@ -41,6 +42,8 @@ const WM_APP_BLUETOOTH: u32 = WM_APP + 5;
 const WM_APP_WORKER: u32 = WM_APP + 6;
 const WM_APP_LAUNCHPAD: u32 = WM_APP + 7;
 const WM_APP_APPS: u32 = WM_APP + 8;
+/// Something started or stopped moving into or out of the dock.
+const WM_APP_ANIMATING: u32 = WM_APP + 9;
 
 const TIMER_HIDE: usize = 1;
 /// Window events come in bursts: act once, shortly after the first.
@@ -64,6 +67,7 @@ pub enum Command {
     ToggleLaunchpad,
     /// The app loader has results.
     AppsLoaded,
+    Animating(bool),
     /// The system worker has answers.
     SystemReplies,
     WindowsChanged,
@@ -138,6 +142,7 @@ extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         WM_HOTKEY if wp.0 == HOTKEY_LAUNCHPAD as usize => push(Command::ToggleLaunchpad),
         WM_APP_LAUNCHPAD => push(Command::ToggleLaunchpad),
         WM_APP_APPS => push(Command::AppsLoaded),
+        WM_APP_ANIMATING => push(Command::Animating(wp.0 != 0)),
         WM_TIMER => {
             // The launch timer repeats until the dock stops it; the rest fire once.
             if wp.0 != dock::TIMER_LAUNCH {
@@ -237,6 +242,11 @@ impl Drop for DirectoryWatch {
     }
 }
 
+/// How the animation thread reaches the main loop.
+fn animating_notice(controller: HWND) -> crate::genie::Notify {
+    (controller.0 as isize, WM_APP_ANIMATING)
+}
+
 struct App {
     controller: HWND,
     config: Config,
@@ -254,6 +264,8 @@ struct App {
     panel: Panel,
     launchpad: Launchpad,
     bar: Option<MenuBar>,
+    /// Minimize and restore animations; `None` when switched off.
+    genie: Option<Genie>,
     dock: Dock,
     gfx: Gfx,
 }
@@ -378,6 +390,7 @@ impl App {
             || new.launchpad.show_in_dock != self.config.launchpad.show_in_dock;
         let hotkey_changed = new.launchpad.hotkey != self.config.launchpad.hotkey;
         let bar_changed = new.menubar != self.config.menubar;
+        let windows_changed = new.windows != self.config.windows;
         self.config = new;
         if hide_changed {
             if self.config.general.hide_taskbar {
@@ -395,6 +408,11 @@ impl App {
         self.retheme()?;
         if bar_changed {
             self.configure_bar()?;
+        }
+        if windows_changed {
+            // The old one releases its hooks and thread first.
+            self.genie = None;
+            self.genie = Genie::start(&self.config.windows, animating_notice(self.controller));
         }
         Ok(())
     }
@@ -673,6 +691,7 @@ impl App {
             Command::Launchpad(event) => self.launchpad_event(event),
             Command::ToggleLaunchpad => self.toggle_launchpad(),
             Command::AppsLoaded => self.launchpad.loaded(&self.gfx),
+            Command::Animating(animating) => self.dock.hold_visible(animating),
             Command::SystemReplies => self.panel.collect(&self.gfx),
             Command::WindowsChanged => {
                 self.soon(TIMER_REFRESH, 120);
@@ -718,6 +737,9 @@ impl App {
         loop {
             let pending = COMMANDS.with_borrow_mut(std::mem::take);
             if pending.is_empty() {
+                if let Some(genie) = &mut self.genie {
+                    genie.update(&self.dock.targets());
+                }
                 return true;
             }
             for command in pending {
@@ -868,6 +890,7 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
 
     // Undo whatever an interrupted earlier run left behind.
     shell::peek::cancel();
+    shell::transitions::restore_all();
     taskbar::restore(&common::taskbar_state_file());
 
     config::ensure_exists(&common::config_file())?;
@@ -919,6 +942,7 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
     register_launchpad_hotkey(controller, &config.launchpad.hotkey);
     let notify = system::Notify::new(controller, WM_APP_WORKER);
     let panel = Panel::new(&gfx, controller, theme, notify)?;
+    let genie = Genie::start(&config.windows, animating_notice(controller));
     let mut app = App {
         controller,
         config,
@@ -933,6 +957,7 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
         launchpad,
         panel,
         bar,
+        genie,
         dock,
         gfx,
     };

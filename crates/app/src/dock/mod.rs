@@ -21,6 +21,7 @@ use ui::gfx::{Face, Font, Gfx, Pixels};
 use ui::glass::{Area, GlassWindow};
 use ui::mask;
 use ui::theme::Theme;
+use ui::warp::Frame;
 use windows::UI::Composition::{CompositionSurfaceBrush, ContainerVisual, SpriteVisual};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -38,6 +39,8 @@ use crate::popup::{Anchor, Menu};
 use layout::{Layout, Metrics};
 use model::{Item, Key, Kind};
 pub use preview::PreviewEvent;
+
+use crate::genie;
 use preview::{Aim, Choice, Preview, Under};
 use view::{GLIDE, Glides, View};
 use visibility::Presence;
@@ -271,6 +274,8 @@ pub struct Dock {
     icons: HashMap<(String, u32), CompositionSurfaceBrush>,
     current: Layout,
     scanner: Scanner,
+    /// Open windows as of the last refresh.
+    listed: Vec<WindowInfo>,
     order: Vec<String>,
     /// Pointer x relative to the dock centre while hovering.
     pointer: Option<f32>,
@@ -291,6 +296,10 @@ pub struct Dock {
     /// The window to peek at once the pointer has rested on its card.
     peek_next: Option<isize>,
     peek_requested: bool,
+    /// Something is on its way into or out of the dock, which therefore shows.
+    held: bool,
+    /// The icon just clicked: no preview of it until the pointer has been elsewhere.
+    quiet: Option<Key>,
 }
 
 /// Reads `dock.toml`, creating it on first run from MyDockFinder's list if present.
@@ -383,6 +392,8 @@ impl Dock {
             peek: None,
             peek_next: None,
             peek_requested: false,
+            held: false,
+            quiet: None,
             owner,
             strip: None,
             window,
@@ -419,6 +430,7 @@ impl Dock {
                 None,
             ),
             scanner: Scanner::default(),
+            listed: Vec::new(),
             order: Vec::new(),
             pointer: None,
             hovering: false,
@@ -589,6 +601,7 @@ impl Dock {
         if self.show_launchpad {
             items.insert(0, model::launchpad());
         }
+        self.listed = windows;
         let same_row = items.len() == self.items.len()
             && items.iter().zip(&self.items).all(|(a, b)| a.key == b.key);
         self.items = items;
@@ -610,6 +623,32 @@ impl Dock {
         }
         self.update_indicators(gfx)?;
         self.update_preview(gfx)
+    }
+
+    /// Every window with a dock icon, and where that icon is when the dock shows.
+    pub fn targets(&self) -> Vec<genie::Target> {
+        let order = self.display_order();
+        let bottom = self.screen.bottom as f32 - (self.height - self.baseline());
+        let side = self.metrics.icon;
+        let mut targets = Vec::with_capacity(self.listed.len());
+        for (slot, &index) in self.current.slots.iter().zip(&order) {
+            let left = self.screen.left as f32 + self.center() + slot.center() - side / 2.0;
+            for window in &self.items[index].windows {
+                if let Some(listed) = self.listed.iter().find(|w| w.hwnd == window.hwnd) {
+                    targets.push(genie::Target {
+                        window: window.hwnd,
+                        exe: listed.exe.clone(),
+                        icon: Frame {
+                            left,
+                            top: bottom - side,
+                            right: left + side,
+                            bottom,
+                        },
+                    });
+                }
+            }
+        }
+        targets
     }
 
     /// Adds and removes visuals to match `items`, then places everything.
@@ -1021,6 +1060,11 @@ impl Dock {
         if !self.settings.previews {
             return;
         }
+        let over = self.hit(x, y).map(|index| &self.items[index].key);
+        if preview::silenced(&mut self.quiet, over) {
+            self.cancel_pending_preview();
+            return;
+        }
         let shown = self
             .preview
             .is_open()
@@ -1177,6 +1221,17 @@ impl Dock {
         self.pins_changed(gfx)
     }
 
+    /// Shows the dock, whatever the auto-hide setting says, while windows animate.
+    pub fn hold_visible(&mut self, held: bool) -> Result<()> {
+        self.held = held;
+        if held {
+            self.update_presence()
+        } else {
+            self.settle_later();
+            Ok(())
+        }
+    }
+
     pub fn update_presence(&mut self) -> Result<()> {
         let resting = self.resting();
         let dock = RECT {
@@ -1185,12 +1240,16 @@ impl Dock {
             top: self.screen.bottom - (self.glass_height() + self.margin()) as i32,
             bottom: self.screen.bottom,
         };
-        let next = visibility::presence(
-            self.settings.auto_hide,
-            self.in_use(),
-            tasks::foreground_state(),
-            dock,
-        );
+        let next = if self.held {
+            Presence::Shown
+        } else {
+            visibility::presence(
+                self.settings.auto_hide,
+                self.in_use(),
+                tasks::foreground_state(),
+                dock,
+            )
+        };
         if next == self.presence {
             return Ok(());
         }
@@ -1470,6 +1529,7 @@ impl Dock {
         self.hovering = false;
         self.pointer = None;
         self.hide_label();
+        self.quiet = None;
         self.set_gliding(true)?;
         self.relayout()?;
         if self.preview.is_open() {
@@ -1507,6 +1567,8 @@ impl Dock {
         if let Some(view) = self.views.get(&key) {
             view.set_pressed(true)?;
         }
+        // The click minimizes or brings back: a preview popping up now is in the way.
+        self.quiet = Some(key.clone());
         self.press = Some(Press {
             key,
             from: (x, y),

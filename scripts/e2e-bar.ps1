@@ -2,6 +2,9 @@
 # a tray icon of our own, passing clicks on, opening and closing a menu.
 #   cargo build --release; .\scripts\e2e-bar.ps1
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/keep-settings.ps1"
+# Tests never load the hook DLL into the programs of whoever runs them.
+$env:IMDOCK_HOOK_ONLY = '0'
 $exe = Join-Path $PSScriptRoot '..\target\release\im-dock.exe'
 $configFile = Join-Path $env:APPDATA 'im-dock\config.toml'
 $logFile = Join-Path $env:LOCALAPPDATA 'im-dock\im-dock.log'
@@ -149,10 +152,12 @@ try {
     Assert-That 'tray handed back to Explorer' ([Win]::OwnerOf('Shell_TrayWnd') -eq $explorer)
 }
 finally {
+    Remove-Item Env:IMDOCK_HOOK_ONLY -ErrorAction SilentlyContinue
     if ($icon) { $icon.Visible = $false; $icon.Dispose() }
     if (Get-Process im-dock -ErrorAction SilentlyContinue) { Stop-Process -Name im-dock -Force; Start-Sleep -Seconds 2 }
     Start-Process $exe -ArgumentList '--restore-taskbar' -Wait
     if ($null -ne $savedConfig) { [IO.File]::WriteAllText($configFile, $savedConfig) }
+    Restore-Settings
 }
 
 '--- warnings and errors logged during the run'

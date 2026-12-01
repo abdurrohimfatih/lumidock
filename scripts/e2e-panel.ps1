@@ -3,6 +3,8 @@
 # Radios, the Windows theme, volume and media are never touched.
 #   cargo build --release; .\scripts\e2e-panel.ps1
 $ErrorActionPreference = 'Stop'
+# Tests never load the hook DLL into the programs of whoever runs them.
+$env:IMDOCK_HOOK_ONLY = '0'
 $exe = Join-Path $PSScriptRoot '..\target\release\im-dock.exe'
 $logFile = Join-Path $env:LOCALAPPDATA 'im-dock\im-dock.log'
 
@@ -108,6 +110,7 @@ try {
     Assert-That 'processes exited' (-not (Get-Process im-dock -ErrorAction SilentlyContinue))
 }
 finally {
+    Remove-Item Env:IMDOCK_HOOK_ONLY -ErrorAction SilentlyContinue
     if (Get-Process im-dock -ErrorAction SilentlyContinue) { Stop-Process -Name im-dock -Force; Start-Sleep -Seconds 2 }
     Start-Process $exe -ArgumentList '--restore-taskbar' -Wait
     if ($null -ne $brightness -and (Get-Brightness) -ne $brightness) { Set-Brightness $brightness }

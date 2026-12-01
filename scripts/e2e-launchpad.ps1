@@ -3,6 +3,9 @@
 # closes a test window of its own through the preview.
 #   cargo build --release; .\scripts\e2e-launchpad.ps1
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/keep-settings.ps1"
+# Tests never load the hook DLL into the programs of whoever runs them.
+$env:IMDOCK_HOOK_ONLY = '0'
 $exe = Join-Path $PSScriptRoot '..\target\release\im-dock.exe'
 $dockFile = Join-Path $env:APPDATA 'im-dock\dock.toml'
 $logFile = Join-Path $env:LOCALAPPDATA 'im-dock\im-dock.log'
@@ -180,12 +183,14 @@ try {
     }
 }
 finally {
+    Remove-Item Env:IMDOCK_HOOK_ONLY -ErrorAction SilentlyContinue
     Remove-Item Env:\IMDOCK_PREVIEW_ITEM -ErrorAction SilentlyContinue
     if ($form) { $form.Close() }
     if (Get-Process im-dock -ErrorAction SilentlyContinue) { Start-Process $exe -ArgumentList '--quit' -Wait; Start-Sleep -Seconds 2 }
     if (Get-Process im-dock -ErrorAction SilentlyContinue) { Stop-Process -Name im-dock -Force; Start-Sleep -Seconds 2 }
     Start-Process $exe -ArgumentList '--restore-taskbar' -Wait
     [IO.File]::WriteAllText($dockFile, $savedDock)
+    Restore-Settings
 }
 
 '--- warnings and errors logged during the run'

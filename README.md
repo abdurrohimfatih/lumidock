@@ -2,16 +2,30 @@
 
 Pengganti taskbar Windows bergaya macOS. Rencana lengkap: [docs/PLAN.md](docs/PLAN.md).
 
-**Status:** Tahap 5 (preview jendela dan Launchpad). Yang sudah, belum, dan catatan: [docs/STAGE5.md](docs/STAGE5.md), [STAGE4](docs/STAGE4.md), [STAGE3](docs/STAGE3.md), [STAGE2](docs/STAGE2.md).
+**Status:** Tahap 6 (animasi genie). Yang sudah, belum, dan catatan: [docs/STAGE6.md](docs/STAGE6.md), [STAGE5](docs/STAGE5.md), [STAGE4](docs/STAGE4.md), [STAGE3](docs/STAGE3.md), [STAGE2](docs/STAGE2.md).
 
 ## Menjalankan
 
 Tutup MyDockFinder dulu.
 
 ```
-cargo build --release
+.\scripts\build.ps1
 .\target\release\im-dock.exe
 ```
+
+Pertama kali: `rustup target add i686-pc-windows-msvc` (untuk aplikasi 32-bit).
+
+Animasi minimize memuat DLL kecil ke aplikasi yang ada di Dock. Untuk mematikannya, isi
+`config.toml`:
+
+```
+[windows]
+minimize_effect = "system"
+```
+
+Agar `Win+D` dan `Win+M` juga beranimasi, im-dock memantau keyboard: semua ketikan dilewatkan
+pemantaunya, yang hanya memeriksa dua pintasan itu dan tidak menyimpan apa pun. Matikan
+dengan `animate_show_desktop = false` di bagian `[windows]`.
 
 Keluar: menu logo > Keluar im-dock, atau `Ctrl+Alt+Shift+Q`, atau `im-dock.exe --quit`.
 
@@ -38,13 +52,16 @@ cargo clippy --workspace --all-targets
 .\scripts\e2e-panel.ps1     # control center (mengubah kecerahan lalu mengembalikannya)
 .\scripts\e2e-launchpad.ps1 # Launchpad dan preview jendela
 .\scripts\e2e-peek.ps1      # peek dari preview, dan desktop selalu kembali
+.\scripts\e2e-genie.ps1     # animasi minimize dan DLL hook, hanya pada jendela uji
+.\scripts\e2e-flicker.ps1   # tidak ada kedipan saat minimize/restore
+.\scripts\e2e-dockclick.ps1 # klik ikon Dock: preview tertutup, Dock tampil saat animasi
 cargo test -p system --test hardware -- --ignored --nocapture --test-threads=1
 .\scripts\measure.ps1       # RAM, handle, thread, CPU idle
 ```
 
 `crates/common` (config, log), `crates/shell` (taskbar, jendela, tray), `crates/system`
 (baterai, volume, jaringan, Bluetooth, jam), `crates/ui` (render kaca),
-`crates/app` (`im-dock.exe` dan watchdog), `spikes` (prototipe Tahap 0,
+`crates/app` (`im-dock.exe` dan watchdog), `crates/hook` dan `crates/hook-host32` (DLL animasi), `spikes` (prototipe Tahap 0,
 lihat [docs/STAGE0.md](docs/STAGE0.md)).
 
 Toolchain MSVC dipilih dengan `rustup override`. Jangan menambah `rust-toolchain.toml`.

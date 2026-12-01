@@ -13,6 +13,7 @@
 mod app;
 mod crash;
 mod dock;
+mod genie;
 mod launchpad;
 mod menubar;
 mod panel;
@@ -39,6 +40,7 @@ fn main() {
         Some("--launchpad") => app::toggle_launchpad_of_running_instance(),
         Some("--restore-taskbar") => {
             shell::peek::cancel();
+            shell::transitions::restore_all();
             shell::taskbar::restore(&common::taskbar_state_file());
         }
         Some("--watchdog") => match args.next().and_then(|pid| pid.parse().ok()) {

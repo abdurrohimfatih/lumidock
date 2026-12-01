@@ -23,6 +23,8 @@ param(
     [switch]$Minimized
 )
 $ErrorActionPreference = 'Stop'
+# Tests never load the hook DLL into the programs of whoever runs them.
+$env:IMDOCK_HOOK_ONLY = '0'
 $exe = Join-Path $PSScriptRoot '..\target\release\im-dock.exe'
 if (Get-Process im-dock -ErrorAction SilentlyContinue) { throw 'im-dock is already running' }
 
@@ -132,6 +134,7 @@ try {
     "window at bottom corner:  $([Win]::ClassAt(20, $screen.Height - 20))"
 }
 finally {
+    Remove-Item Env:IMDOCK_HOOK_ONLY -ErrorAction SilentlyContinue
     Remove-Item Env:\IMDOCK_PREVIEW_POINTER, Env:\IMDOCK_PREVIEW_ITEM -ErrorAction SilentlyContinue
     Start-Process $exe -ArgumentList '--quit' -Wait
     Wait-Pumping 1500

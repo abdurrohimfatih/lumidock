@@ -2,6 +2,9 @@
 # Hides and restores your real taskbar several times (about 40 seconds).
 #   cargo build --release; .\scripts\e2e-taskbar.ps1
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/keep-settings.ps1"
+# Tests never load the hook DLL into the programs of whoever runs them.
+$env:IMDOCK_HOOK_ONLY = '0'
 $exe = Join-Path $PSScriptRoot '..\target\release\im-dock.exe'
 $stateFile = Join-Path $env:LOCALAPPDATA 'im-dock\taskbar-state'
 $configFile = Join-Path $env:APPDATA 'im-dock\config.toml'
@@ -106,10 +109,12 @@ try {
     Test-Restored 'original setting not lost' $original
 }
 finally {
+    Remove-Item Env:IMDOCK_HOOK_ONLY -ErrorAction SilentlyContinue
     if (Get-Process im-dock -ErrorAction SilentlyContinue) { Stop-Process -Name im-dock -Force; Start-Sleep -Seconds 1 }
     Start-Process $exe -ArgumentList '--restore-taskbar' -Wait
     if ($null -ne $savedConfig) { [IO.File]::WriteAllText($configFile, $savedConfig) }
     elseif (Test-Path $configFile) { Remove-Item $configFile }
+    Restore-Settings
 }
 
 if ($script:failures) { "$($script:failures) check(s) FAILED"; exit 1 }

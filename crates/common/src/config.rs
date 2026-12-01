@@ -51,6 +51,17 @@ show_in_dock = true
 hotkey = "ctrl+alt+space"
 # Nama aplikasi yang tidak ditampilkan
 hidden = []
+
+[windows]
+# Animasi minimize/restore: "genie", "scale", atau "system" (bawaan Windows, tanpa DLL)
+minimize_effect = "genie"
+minimize_ms = 420
+# Genie juga untuk Win+D dan Win+M (jendela paling depan). Untuk itu im-dock memantau
+# keyboard: semua ketikan dilewatkan pemantaunya, yang hanya memeriksa Win+D dan Win+M
+# dan tidak menyimpan apa pun. false = tanpa pemantau, Win+D memakai animasi Windows
+animate_show_desktop = true
+# Program (nama .exe) yang tidak disentuh sama sekali; game Steam/Epic/Riot sudah dikecualikan
+exclude = []
 "#;
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -61,6 +72,39 @@ pub struct Config {
     pub dock: Dock,
     pub menubar: MenuBar,
     pub launchpad: Launchpad,
+    pub windows: Windows,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MinimizeEffect {
+    #[default]
+    Genie,
+    Scale,
+    /// Windows' own animation; no DLL is loaded into applications.
+    System,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Windows {
+    pub minimize_effect: MinimizeEffect,
+    pub minimize_ms: u32,
+    /// Animate Win+D and Win+M too, which takes a keyboard watch (a low-level hook).
+    pub animate_show_desktop: bool,
+    /// Executable names never hooked.
+    pub exclude: Vec<String>,
+}
+
+impl Default for Windows {
+    fn default() -> Self {
+        Self {
+            minimize_effect: MinimizeEffect::Genie,
+            minimize_ms: 420,
+            animate_show_desktop: true,
+            exclude: Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -220,6 +264,7 @@ pub fn parse(text: &str) -> Result<Config, String> {
     config.menubar.height = fix(config.menubar.height, 22.0, 44.0, MenuBar::default().height);
     config.dock.preview_delay_ms = config.dock.preview_delay_ms.clamp(100, 3000);
     config.dock.peek_delay_ms = config.dock.peek_delay_ms.clamp(0, 3000);
+    config.windows.minimize_ms = config.windows.minimize_ms.clamp(150, 1500);
     Ok(config)
 }
 

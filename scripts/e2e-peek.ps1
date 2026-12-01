@@ -3,6 +3,9 @@
 # peek mode twice, for a few seconds.
 #   cargo build --release; .\scripts\e2e-peek.ps1
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/keep-settings.ps1"
+# Tests never load the hook DLL into the programs of whoever runs them.
+$env:IMDOCK_HOOK_ONLY = '0'
 $exe = Join-Path $PSScriptRoot '..\target\release\im-dock.exe'
 $configFile = Join-Path $env:APPDATA 'im-dock\config.toml'
 $logFile = Join-Path $env:LOCALAPPDATA 'im-dock\im-dock.log'
@@ -82,12 +85,14 @@ try {
     Assert-That "watchdog brought the desktop back (sees: $(Get-Seen))" ((Get-Seen) -eq 'cover')
 }
 finally {
+    Remove-Item Env:IMDOCK_HOOK_ONLY -ErrorAction SilentlyContinue
     Remove-Item Env:\IMDOCK_PREVIEW_ITEM, Env:\IMDOCK_PREVIEW_PEEK -ErrorAction SilentlyContinue
     if (Get-Process im-dock -ErrorAction SilentlyContinue) { Start-Process $exe -ArgumentList '--quit' -Wait; Start-Sleep -Seconds 2 }
     if (Get-Process im-dock -ErrorAction SilentlyContinue) { Stop-Process -Name im-dock -Force; Start-Sleep -Seconds 2 }
     # Whatever happened: no peek left behind, taskbar back.
     Start-Process $exe -ArgumentList '--restore-taskbar' -Wait
     [IO.File]::WriteAllBytes($configFile, $savedConfig)
+    Restore-Settings
     if ($cover) { $cover.Close() }
     if ($target) { $target.Close() }
 }

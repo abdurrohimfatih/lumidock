@@ -11,4 +11,5 @@ pub mod recycle;
 pub mod session;
 pub mod taskbar;
 pub mod tasks;
+pub mod transitions;
 pub mod tray;
