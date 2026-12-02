@@ -69,6 +69,7 @@ cargo clippy --workspace --all-targets
 .\scripts\e2e-taskbar.ps1   # menyembunyikan/memulihkan taskbar sungguhan
 .\scripts\e2e-dock.ps1      # perilaku Dock tanpa mouse
 .\scripts\e2e-bar.ps1       # menu bar, tray, ruang layar
+.\scripts\e2e-bardesktop.ps1 # menu bar saat desktop aktif ("Desktop", tanpa menu)
 .\scripts\e2e-panel.ps1     # control center (mengubah kecerahan lalu mengembalikannya)
 .\scripts\e2e-launchpad.ps1 # Launchpad dan preview jendela
 .\scripts\e2e-peek.ps1      # peek dari preview, dan desktop selalu kembali
@@ -98,3 +99,8 @@ Menu bar yang mengikuti jendela: Settings > Glass > Menu bar color > Window, ata
 aktif; warnanya berubah halus dan teks otomatis gelap atau terang. Di mode ini kaca menu bar
 pekat penuh (tanpa wallpaper yang tembus), jadi persis sama dengan jendelanya; Color transparency
 dan Blur tidak berlaku untuknya.
+
+Saat desktop yang aktif (tidak ada jendela terbuka), menu bar hanya menampilkan "Desktop" tanpa
+menu aplikasi dan tidak bisa diklik, seperti macOS. Di sampingnya ada menu File (folder atau dokumen baru,
+Empty Recycle Bin), View (sembunyikan ikon desktop, wallpaper, pengaturan layar) dan Go (This PC,
+Documents, Downloads, ...).

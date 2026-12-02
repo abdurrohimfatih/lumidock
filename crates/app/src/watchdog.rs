@@ -37,4 +37,7 @@ pub fn run(pid: u32) {
         log::warn!("process {pid} ended without restoring the taskbar");
         shell::taskbar::restore(&state);
     }
+    // Explorer may still be settling as the main process leaves: look again a moment later.
+    std::thread::sleep(std::time::Duration::from_millis(1200));
+    shell::taskbar::verify_after_exit(crate::app::is_running());
 }

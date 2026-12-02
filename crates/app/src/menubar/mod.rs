@@ -12,7 +12,9 @@ use std::time::{Duration, Instant};
 use common::config;
 use shell::appbar::{Edge, Strip};
 use shell::apps::{self, APPS_FOLDER};
+use shell::desktop;
 use shell::keys;
+use shell::recycle;
 use shell::session;
 use shell::tasks::{self, WindowInfo};
 use shell::tray::{self, Button, IconKey, TrayHost, TrayIcon};
@@ -151,6 +153,9 @@ pub enum Action {
     Launchpad,
     Quit,
     NewInstance,
+    NewDesktopItem(desktop::Item),
+    ToggleDesktopIcons,
+    EmptyTrash,
     Minimize,
     Maximize,
     Close,
@@ -171,6 +176,9 @@ pub enum Request {
     /// A page of the control center, with the screen position of its top right corner.
     Panel(Page, (i32, i32)),
 }
+
+/// The menus of the desktop, next to its name.
+const DESKTOP_TITLES: [&str; 3] = ["File", "View", "Go"];
 
 struct ActiveApp {
     window: isize,
@@ -268,6 +276,8 @@ pub struct MenuBar {
     pictures: HashMap<Content, (CompositionSurfaceBrush, f32)>,
     profiles: Profiles,
     active: ActiveApp,
+    /// The desktop is active: no program to name, so no menus either.
+    desktop: bool,
     battery: Option<Battery>,
     network: Network,
     _network_watch: Option<network::Watch>,
@@ -364,6 +374,7 @@ impl MenuBar {
                 aumid: None,
                 name: "Desktop".into(),
             },
+            desktop: false,
             battery: power::battery(),
             network: network::status(),
             _network_watch: network_watch,
@@ -484,12 +495,23 @@ impl MenuBar {
 
     // ----- state -----
 
-    /// Notes which program is active. Our own windows and the shell are ignored, so the
-    /// name stays while a menu is open.
+    /// Notes which program is active, or that the desktop is. Our own windows are ignored, so
+    /// the name stays while a menu is open.
     fn follow(&mut self, window: isize) {
+        if tasks::is_desktop(window) {
+            if !self.desktop {
+                log::info!("menu bar: desktop");
+            }
+            self.desktop = true;
+            return;
+        }
         let Some(program) = tasks::program_of(window) else {
             return;
         };
+        if self.desktop {
+            log::info!("menu bar: left the desktop");
+        }
+        self.desktop = false;
         self.language = language_of(window);
         if program.exe != self.active.exe || program.aumid != self.active.aumid {
             self.active.name = app_name(&program);
@@ -499,8 +521,8 @@ impl MenuBar {
         self.active.window = window;
     }
 
-    pub fn foreground_changed(&mut self, gfx: &Gfx) -> Result<()> {
-        self.follow(tasks::foreground());
+    pub fn foreground_changed(&mut self, gfx: &Gfx, window: isize) -> Result<()> {
+        self.follow(window);
         self.render(gfx)?;
         self.update_presence();
         Ok(())
@@ -587,16 +609,26 @@ impl MenuBar {
         let text = |t: &str, bold| Content::Text(t.to_string(), bold);
         let glyph = |g: &str| Content::Glyph(g.to_string(), String::new());
 
-        let mut left = vec![
-            (Id::Logo, Content::Logo),
-            (Id::App, text(&self.active.name, true)),
-        ];
-        left.extend(
+        let name = if self.desktop {
+            "Desktop"
+        } else {
+            &self.active.name
+        };
+        let mut left = vec![(Id::Logo, Content::Logo), (Id::App, text(name, true))];
+        let titles: Vec<&str> = if self.desktop {
+            DESKTOP_TITLES.to_vec()
+        } else {
             self.profiles
                 .for_program(&self.active.exe)
                 .iter()
+                .map(|menu| menu.title.as_str())
+                .collect()
+        };
+        left.extend(
+            titles
+                .into_iter()
                 .enumerate()
-                .map(|(i, menu)| (Id::Title(i), text(&menu.title, false))),
+                .map(|(i, title)| (Id::Title(i), text(title, false))),
         );
 
         let mut right = Vec::new();
@@ -826,6 +858,8 @@ impl MenuBar {
         self.segments
             .iter()
             .find(|s| s.x.is_some_and(|left| x >= left && x < left + s.width))
+            // "Desktop" is only a label.
+            .filter(|s| !(self.desktop && s.id == Id::App))
             .map(|s| s.id.clone())
     }
 
@@ -1086,7 +1120,60 @@ impl MenuBar {
         menu
     }
 
+    /// The menus of the desktop, which need no program: they act on the desktop folder and
+    /// open the usual places.
+    fn desktop_menu(index: usize) -> Option<Menu<Action>> {
+        let mut menu = Menu::new();
+        match *DESKTOP_TITLES.get(index)? {
+            "File" => {
+                menu.item("New Folder", Action::NewDesktopItem(desktop::Item::Folder));
+                menu.item(
+                    "New Text Document",
+                    Action::NewDesktopItem(desktop::Item::TextDocument),
+                );
+                menu.separator();
+                menu.item("Open Desktop Folder", Action::Open("shell:Desktop"));
+                menu.separator();
+                menu.item_with(
+                    "Empty Recycle Bin…",
+                    "",
+                    !recycle::is_empty(),
+                    Some(Action::EmptyTrash),
+                );
+            }
+            "View" => {
+                let label = if desktop::icons_hidden() {
+                    "Show Desktop Icons"
+                } else {
+                    "Hide Desktop Icons"
+                };
+                menu.item(label, Action::ToggleDesktopIcons);
+                menu.separator();
+                menu.item(
+                    "Change Wallpaper…",
+                    Action::Open("ms-settings:personalization-background"),
+                );
+                menu.item("Display Settings…", Action::Open("ms-settings:display"));
+            }
+            _ => {
+                menu.item("This PC", Action::Open("shell:MyComputerFolder"));
+                menu.separator();
+                menu.item("Documents", Action::Open("shell:Personal"));
+                menu.item("Downloads", Action::Open("shell:Downloads"));
+                menu.item("Pictures", Action::Open("shell:My Pictures"));
+                menu.item("Music", Action::Open("shell:My Music"));
+                menu.item("Videos", Action::Open("shell:My Video"));
+                menu.separator();
+                menu.item("Recycle Bin", Action::Open("shell:RecycleBinFolder"));
+            }
+        }
+        Some(menu)
+    }
+
     fn title_menu(&mut self, index: usize) -> Option<Menu<Action>> {
+        if self.desktop {
+            return Self::desktop_menu(index);
+        }
         let definition = self
             .profiles
             .for_program(&self.active.exe)
@@ -1194,6 +1281,13 @@ impl MenuBar {
                 };
                 apps::launch(self.controller, &target, "", false);
             }
+            Action::NewDesktopItem(item) => {
+                if let Err(e) = desktop::create(item) {
+                    log::warn!("could not create {item:?} on the desktop: {e}");
+                }
+            }
+            Action::ToggleDesktopIcons => desktop::toggle_icons(),
+            Action::EmptyTrash => recycle::empty(self.controller),
             Action::Minimize => tasks::minimize(window),
             Action::Maximize => tasks::toggle_maximize(window),
             Action::Close => tasks::close(window),

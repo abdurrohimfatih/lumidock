@@ -78,7 +78,8 @@ pub enum Command {
     /// The system worker has answers.
     SystemReplies,
     WindowsChanged,
-    ForegroundChanged,
+    /// The window the system says came to the front; asking right then may still name the old one.
+    ForegroundChanged(isize),
     ForegroundMoved,
     ShellChanged,
     TrayChanged,
@@ -127,6 +128,11 @@ pub fn error_box(text: &str) {
             MB_OK | MB_ICONERROR,
         );
     }
+}
+
+/// Whether a copy of the program has its controller window up.
+pub fn is_running() -> bool {
+    unsafe { FindWindowW(CONTROLLER_CLASS, None) }.is_ok()
 }
 
 pub fn quit_running_instance() {
@@ -221,7 +227,7 @@ unsafe extern "system" fn on_window_event(
         return;
     }
     match event {
-        EVENT_SYSTEM_FOREGROUND => push(Command::ForegroundChanged),
+        EVENT_SYSTEM_FOREGROUND => push(Command::ForegroundChanged(hwnd.0 as isize)),
         EVENT_SYSTEM_MOVESIZEEND => push(Command::ForegroundMoved),
         EVENT_OBJECT_LOCATIONCHANGE => {
             if tasks::foreground() == hwnd.0 as isize {
@@ -827,12 +833,12 @@ impl App {
                 self.soon(TIMER_REFRESH, 120);
                 Ok(())
             }
-            Command::ForegroundChanged => {
+            Command::ForegroundChanged(window) => {
                 self.follow_foreground();
                 self.soon(TIMER_REFRESH, 120);
                 self.recolor_again = true;
                 self.soon(TIMER_BAR_COLOR, 150);
-                self.with_bar(MenuBar::foreground_changed)
+                self.with_bar(|bar, gfx| bar.foreground_changed(gfx, window))
                     .and_then(|()| self.update_presence())
             }
             Command::ForegroundMoved => {

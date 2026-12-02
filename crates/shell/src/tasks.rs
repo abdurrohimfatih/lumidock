@@ -248,16 +248,24 @@ impl Scanner {
     }
 }
 
+/// Whether `class` is the desktop, the taskbar or another surface of the shell: not a program.
+fn is_shell_surface(class: &str) -> bool {
+    SHELL_CLASSES[..4].contains(&class)
+}
+
+/// Whether the active window is the desktop: no window at all, or a shell surface that gets
+/// the focus when the last window is minimized or the desktop is shown.
+pub fn is_desktop(hwnd: isize) -> bool {
+    hwnd == 0 || is_shell_surface(&class_of(handle(hwnd)))
+}
+
 /// Executable and Application User Model ID of any window; `None` for our own windows
 /// and for shell surfaces such as the desktop.
 pub fn program_of(hwnd: isize) -> Option<WindowInfo> {
     let window = handle(hwnd);
     let mut pid = 0;
     unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
-    if pid == 0
-        || pid == std::process::id()
-        || SHELL_CLASSES[..4].contains(&class_of(window).as_str())
-    {
+    if pid == 0 || pid == std::process::id() || is_shell_surface(&class_of(window)) {
         return None;
     }
     let identity = identify(window, pid);
@@ -488,6 +496,23 @@ pub fn foreground_is_own() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_desktop_and_taskbar_are_shell_surfaces_not_programs() {
+        for class in [
+            "Progman",
+            "WorkerW",
+            "Shell_TrayWnd",
+            "Shell_SecondaryTrayWnd",
+        ] {
+            assert!(is_shell_surface(class), "{class}");
+        }
+        for class in ["Notepad", "ImDock.Dock", "Windows.UI.Core.CoreWindow", ""] {
+            assert!(!is_shell_surface(class), "{class}");
+        }
+        // No window at all counts as the desktop.
+        assert!(is_desktop(0));
+    }
 
     fn normal() -> WindowFacts {
         WindowFacts {

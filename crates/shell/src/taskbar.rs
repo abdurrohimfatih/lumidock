@@ -6,7 +6,11 @@
 use std::io;
 use std::path::Path;
 
-use windows::Win32::Foundation::{HWND, LPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+};
 use windows::Win32::UI::Accessibility::{
     HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent, WINEVENTPROC,
 };
@@ -146,6 +150,151 @@ pub fn restore(state_file: &Path) {
             state_file.display()
         ),
     }
+}
+
+/// Where a window really is, as far as the system can tell.
+struct Placement {
+    shown: bool,
+    cloaked: bool,
+    rect: RECT,
+    /// How much of it lies inside the monitor it is nearest to.
+    visible: (i32, i32),
+}
+
+impl Placement {
+    fn of(hwnd: HWND) -> Self {
+        let mut rect = RECT::default();
+        let mut cloaked = 0u32;
+        let mut monitor = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        unsafe {
+            let _ = GetWindowRect(hwnd, &mut rect);
+            let _ = DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_CLOAKED,
+                (&mut cloaked as *mut u32).cast(),
+                size_of::<u32>() as u32,
+            );
+            let _ = GetMonitorInfoW(
+                MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST),
+                &mut monitor,
+            );
+            Self {
+                shown: IsWindowVisible(hwnd).as_bool(),
+                cloaked: cloaked != 0,
+                rect,
+                visible: (
+                    (rect.right.min(monitor.rcMonitor.right)
+                        - rect.left.max(monitor.rcMonitor.left))
+                    .max(0),
+                    (rect.bottom.min(monitor.rcMonitor.bottom)
+                        - rect.top.max(monitor.rcMonitor.top))
+                    .max(0),
+                ),
+            }
+        }
+    }
+
+    /// Shown, not cloaked, and with a real part of it on the screen: a taskbar that has slid
+    /// away for auto-hide leaves a sliver at most.
+    fn is_on_screen(&self) -> bool {
+        self.shown && !self.cloaked && self.visible.0 >= 100 && self.visible.1 >= 20
+    }
+
+    fn describe(&self) -> String {
+        format!(
+            "shown={} cloaked={} rect=({},{},{},{}) on screen {}x{}",
+            self.shown,
+            self.cloaked,
+            self.rect.left,
+            self.rect.top,
+            self.rect.right,
+            self.rect.bottom,
+            self.visible.0,
+            self.visible.1
+        )
+    }
+}
+
+/// The window inside the taskbar that draws it (Windows 11).
+fn content_of(taskbar: HWND) -> Option<HWND> {
+    unsafe {
+        FindWindowExW(
+            Some(taskbar),
+            None,
+            w!("Windows.UI.Composition.DesktopWindowContentBridge"),
+            PCWSTR::null(),
+        )
+    }
+    .ok()
+}
+
+/// Whether the taskbar and what draws it are both really there.
+fn is_drawn(taskbar: HWND) -> bool {
+    Placement::of(taskbar).is_on_screen()
+        && content_of(taskbar).is_none_or(|content| Placement::of(content).is_on_screen())
+}
+
+/// For the process that outlives the main one: once we are gone, checks that the taskbar is
+/// really back, writes what it found to the log, and brings it back if it is not. Does
+/// nothing while another copy of the program may be hiding it on purpose.
+pub fn verify_after_exit(another_copy_runs: bool) {
+    if another_copy_runs {
+        return;
+    }
+    let bars = taskbars();
+    for &hwnd in &bars {
+        let content = content_of(hwnd).map(|c| Placement::of(c).describe());
+        log::info!(
+            "taskbar after exit: {}; content: {}; appbar state {}",
+            Placement::of(hwnd).describe(),
+            content.as_deref().unwrap_or("none"),
+            appbar_state()
+        );
+    }
+    let broken: Vec<HWND> = bars.iter().copied().filter(|&h| !is_drawn(h)).collect();
+    if broken.is_empty() {
+        return;
+    }
+    log::warn!(
+        "the taskbar was not back after exit; showing it again ({} of {})",
+        broken.len(),
+        bars.len()
+    );
+    for hwnd in broken {
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
+        }
+    }
+    refresh();
+    for &hwnd in &bars {
+        log::info!(
+            "taskbar after the repair: {}",
+            Placement::of(hwnd).describe()
+        );
+    }
+}
+
+/// Lets Explorer lay the taskbar out and draw it again, the way switching its auto-hide on
+/// and off in Settings does. Only for a taskbar that is not meant to hide.
+fn refresh() {
+    if appbar_state() & ABS_AUTOHIDE != 0 {
+        return;
+    }
+    set_appbar_state(ABS_AUTOHIDE);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    set_appbar_state(0);
 }
 
 /// Calls back (through the message loop) whenever Explorer shows a window.

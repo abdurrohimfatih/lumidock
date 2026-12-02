@@ -108,6 +108,11 @@ try {
     Assert-That 'removed icon disappears' ((Get-TrayLine) -notmatch 'powershell\.exe')
 
     '3. system menu opens and closes'
+    # A program must be active: on the desktop the name is only a label.
+    $front = New-Object System.Windows.Forms.Form
+    $front.Text = 'im-dock bar test'
+    $front.Show(); $front.Activate()
+    Wait-Pumping 1500
     Send-Click 25 0x202
     Wait-Pumping 1200
     $popup = [Win]::FindWindow('ImDock.Popup', [NullString]::Value)
@@ -125,6 +130,7 @@ try {
     [void][Win]::PostMessage($popup, 0x100, [IntPtr]0x1B, [IntPtr]::Zero)
     Wait-Pumping 800
     Assert-That 'Escape closes it' (-not [Win]::IsWindowVisible($popup))
+    $front.Close()
 
     '4. another program can still reserve space'
     $leftBefore = [Win]::WorkLeft()

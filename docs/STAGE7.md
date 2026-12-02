@@ -163,3 +163,27 @@ ulang; video yang dilindungi hak cipta dapat terbaca hitam. Selisih di bawah 5 p
 diabaikan agar tidak berkedip. Bila tidak ada jendela (desktop) atau jendela layar penuh, bar
 kembali ke warna tema; jendela milik im-dock sendiri (menu, Settings) tidak mengubah warna.
 Diuji dengan `scripts\e2e-barcolor.ps1`.
+
+**Desktop di menu bar** (`MenuBar::follow`, `tasks::is_desktop`): saat desktop yang aktif (jendela
+terakhir di-minimize, atau Show desktop), fokus jatuh ke `Progman`/`WorkerW`. Dulu `program_of`
+mengabaikannya sehingga bar terus memakai nama dan menu aplikasi terakhir. Kini bar menandai
+`desktop`: nama berubah menjadi "Desktop", menu aplikasi (File, Edit, ...) dihilangkan, dan
+"Desktop" hanya label (`hit` tidak mengenainya, jadi tidak ada sorotan hover maupun menu). Menu
+logo dan sisi kanan tetap ada, seperti di macOS. Setelah jendela terakhir hilang, bar dibaca
+ulang oleh `TIMER_REFRESH`. Diuji dengan `scripts\e2e-bardesktop.ps1`.
+
+**Menu desktop**: di samping "Desktop" ada tiga menu yang tidak mengetik shortcut ke jendela mana
+pun (`MenuBar::desktop_menu`, `shell\desktop.rs`): **File** (New Folder, New Text Document di folder
+Desktop dengan nama bebas "New folder (2)", Open Desktop Folder, Empty Recycle Bin…), **View**
+(Hide/Show Desktop Icons lewat perintah `0x7402` ke `SHELLDLL_DefView`, status dibaca dari
+keterlihatan `SysListView32`; Change Wallpaper…; Display Settings…) dan **Go** (This PC,
+Documents, Downloads, Pictures, Music, Videos, Recycle Bin lewat URI `shell:`). Item baru
+diumumkan ke shell dengan `SHChangeNotify` agar langsung tampak di desktop.
+
+**Taskbar setelah im-dock keluar** (`taskbar::verify_after_exit`, dipanggil watchdog 1,2 detik
+sesudah proses utama berakhir): mencatat posisi taskbar, status cloak (DWM), dan jendela
+`DesktopWindowContentBridge` yang menggambarnya (Windows 11), dan bila taskbar atau isinya tidak
+benar-benar tampil di monitor, menampilkannya lagi (`ShowWindow`, `HWND_TOPMOST`) lalu
+menyegarkannya dengan menyalakan dan mematikan auto-hide sekejap, seperti mengubah opsinya di
+Settings. Dilewati bila ada salinan im-dock lain yang berjalan. Pemulihan darurat manual:
+`im-dock.exe --restore-taskbar`.
