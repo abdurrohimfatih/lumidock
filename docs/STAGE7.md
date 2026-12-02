@@ -187,3 +187,23 @@ benar-benar tampil di monitor, menampilkannya lagi (`ShowWindow`, `HWND_TOPMOST`
 menyegarkannya dengan menyalakan dan mematikan auto-hide sekejap, seperti mengubah opsinya di
 Settings. Dilewati bila ada salinan im-dock lain yang berjalan. Pemulihan darurat manual:
 `im-dock.exe --restore-taskbar`.
+
+**Dialog konfirmasi bergaya macOS** (`crates\app\src\dialog.rs`): Restart, Shut Down, dan Sign Out
+di menu logo tidak lagi memakai `MessageBox` Windows (yang memblokir loop utama dan tampil dengan
+gaya Windows). Kini muncul kartu kaca di tengah layar (sedikit di atas tengah) dengan ikon, judul
+tebal yang melipat baris (`Gfx::paragraph`), satu kalimat penjelas, dan dua tombol kapsul: Cancel
+dan tombol biru bawaan. Return memilih tombol biru, Escape membatalkan, hover menerangkan tombol.
+Tidak menutup sendiri bila kehilangan fokus (seperti alert macOS). Lock dan Sleep tetap langsung
+tanpa pertanyaan. Untuk screenshot dan uji: `IMDOCK_PREVIEW_DIALOG=restart|shutdown|signout`
+membukanya saat start (`scripts\screenshot.ps1 -Dialog restart`), dan `scripts\e2e-dialog.ps1`
+hanya membatalkan serta memastikan tidak ada `shutdown.exe` yang dijalankan.
+
+**Sleep di komputer Modern Standby** (`shell\session.rs`): `SetSuspendState(false, ...)` meminta S3,
+yang tidak ada di komputer S0 low power idle, sehingga Windows jatuh ke hibernate (bangun harus
+dengan tombol power, muncul logo pabrikan; log Kernel-Power mencatat "Sleep Reason: Application
+API" dan "The driver \Driver\ACPI ... stopped the power transition"). `NtInitiatePowerAction`
+dengan parameter yang kami coba menghasilkan perilaku yang sama atau `0xC000000D`. Yang berhasil:
+mengunci layar (`LockWorkStation`) lalu mengirim `WM_SYSCOMMAND`/`SC_MONITORPOWER` (2 = mati) ke
+`Shell_TrayWnd`; log mencatat "The system is entering Modern Standby, Reason: SC_MONITORPOWER"
+dan bangun cukup dengan keyboard. Dipakai bila `GetPwrCapabilities` melaporkan `AoAc` tanpa S3
+(log start: `sleep: modern standby ...`); selain itu tetap `SetSuspendState`.

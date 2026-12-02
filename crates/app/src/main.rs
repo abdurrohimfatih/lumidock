@@ -15,6 +15,7 @@
 
 mod app;
 mod crash;
+mod dialog;
 mod dock;
 mod genie;
 mod launchpad;

@@ -24,6 +24,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
+use crate::dialog::{self, Dialog, DialogEvent};
 use crate::dock::{self, Dock, DockEvent, PreviewEvent};
 use crate::genie::Genie;
 use crate::launchpad::{self, Launchpad, LaunchpadEvent};
@@ -66,6 +67,9 @@ pub enum Command {
     Dock(DockEvent),
     Bar(BarEvent),
     Popup(PopupEvent),
+    /// Restart, shut down or sign out: asked about first, then done.
+    Session(shell::session::Action),
+    Dialog(DialogEvent),
     Panel(PanelEvent),
     Preview(PreviewEvent),
     Launchpad(LaunchpadEvent),
@@ -287,6 +291,7 @@ struct App {
     explorer: Option<u32>,
     menu_owner: Option<MenuOwner>,
     popup: Popup,
+    dialog: Dialog,
     panel: Panel,
     settings: Settings,
     launchpad: Launchpad,
@@ -579,6 +584,24 @@ impl App {
         }
     }
 
+    /// Asks first when the action would lose work; Lock and Sleep just happen.
+    fn session(&mut self, action: shell::session::Action) -> Result<()> {
+        if !dialog::needs_question(action) {
+            shell::session::perform(action);
+            return Ok(());
+        }
+        let scale = unsafe { GetDpiForWindow(self.controller) }.max(96) as f32 / 96.0;
+        self.dialog
+            .open(&self.gfx, &self.theme, scale, primary_screen(), action)
+    }
+
+    fn dialog_event(&mut self, event: DialogEvent) -> Result<()> {
+        if let Some(dialog::Outcome::Confirmed(action)) = self.dialog.handle(event)? {
+            shell::session::perform(action);
+        }
+        Ok(())
+    }
+
     fn popup_event(&mut self, event: PopupEvent) -> Result<()> {
         match self.popup.handle(event)? {
             Some(Outcome::Chosen(index)) => self.menu_finished(Some(index)),
@@ -717,7 +740,11 @@ impl App {
 
     fn update_presence(&mut self) -> Result<()> {
         // While our menu has the focus, the "active window" tells nothing.
-        if self.popup.is_open() || self.panel.is_open() || self.launchpad.is_open() {
+        if self.popup.is_open()
+            || self.dialog.is_open()
+            || self.panel.is_open()
+            || self.launchpad.is_open()
+        {
             return Ok(());
         }
         if let Some(genie) = &mut self.genie {
@@ -813,6 +840,8 @@ impl App {
             Command::Dock(event) => self.dock_event(event),
             Command::Bar(event) => self.bar_event(event),
             Command::Popup(event) => self.popup_event(event),
+            Command::Session(action) => self.session(action),
+            Command::Dialog(event) => self.dialog_event(event),
             Command::Panel(event) => self.panel_event(event),
             Command::Preview(event) => self.dock.preview_event(&self.gfx, event),
             Command::Launchpad(event) => self.launchpad_event(event),
@@ -1095,6 +1124,14 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
         return Ok(());
     }
     log::info!("starting {}", env!("CARGO_PKG_VERSION"));
+    log::info!(
+        "sleep: {}",
+        if shell::session::has_modern_standby() {
+            "modern standby (lock, then display off)"
+        } else {
+            "classic suspend"
+        }
+    );
 
     // Undo whatever an interrupted earlier run left behind.
     shell::peek::cancel();
@@ -1149,6 +1186,7 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
     )?;
     shell::recycle::watch(controller, WM_APP_SHELL_CHANGE);
     let popup = Popup::new(&gfx)?;
+    let dialog = Dialog::new(&gfx)?;
     let apps_loaded = system::Notify::new(controller, WM_APP_APPS);
     // Created after the dock and bar, so it covers them.
     let launchpad = Launchpad::new(&gfx, controller, theme, apps_loaded)?;
@@ -1170,6 +1208,7 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
         explorer: taskbar::explorer_pid(),
         menu_owner: None,
         popup,
+        dialog,
         launchpad,
         panel,
         settings,
@@ -1194,6 +1233,17 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
     }
     if let Ok(name) = std::env::var("IMDOCK_PREVIEW_ITEM") {
         app.dock.preview_named(&app.gfx, &name)?;
+    }
+    // For screenshots and tests: show the question asked before a restart, shut down or
+    // sign out. Nothing is confirmed by this.
+    if let Ok(name) = std::env::var("IMDOCK_PREVIEW_DIALOG") {
+        use shell::session::Action;
+        let action = match name.as_str() {
+            "shutdown" => Action::ShutDown,
+            "signout" => Action::SignOut,
+            _ => Action::Restart,
+        };
+        app.session(action)?;
     }
     app.run(&watch)?;
     log::info!("exiting");

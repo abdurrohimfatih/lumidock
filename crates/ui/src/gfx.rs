@@ -219,8 +219,39 @@ impl Gfx {
         height: f32,
         align: Align,
     ) -> Result<CompositionSurfaceBrush> {
+        self.draw_text(text, font, color, width, height, align, false)
+    }
+
+    /// Like [`Self::text`], but breaks lines at spaces so that a sentence fits `width`; the
+    /// lines as a block are centred vertically. Whatever still overflows `height` ends in "…".
+    pub fn paragraph(
+        &self,
+        text: &str,
+        font: Font,
+        color: Color,
+        width: f32,
+        height: f32,
+        align: Align,
+    ) -> Result<CompositionSurfaceBrush> {
+        self.draw_text(text, font, color, width, height, align, true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_text(
+        &self,
+        text: &str,
+        font: Font,
+        color: Color,
+        width: f32,
+        height: f32,
+        align: Align,
+        wrap: bool,
+    ) -> Result<CompositionSurfaceBrush> {
         let layout = self.layout(text, font)?;
         unsafe {
+            if wrap {
+                layout.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
+            }
             layout.SetMaxWidth(width)?;
             layout.SetMaxHeight(height)?;
             layout.SetTextAlignment(match align {

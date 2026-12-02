@@ -1269,7 +1269,7 @@ impl MenuBar {
     pub fn perform(&mut self, action: Action) {
         let window = self.active.window;
         match action {
-            Action::Session(what) => confirm_and_perform(what),
+            Action::Session(what) => push(Command::Session(what)),
             Action::Open(target) => apps::launch(self.controller, target, "", false),
             Action::EditConfig => push(Command::OpenSettings),
             Action::Quit => push(Command::Quit),
@@ -1370,23 +1370,6 @@ fn shortcut_label(keys: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join("+")
-}
-
-fn confirm_and_perform(action: session::Action) {
-    use session::Action as Session;
-    let question = match action {
-        Session::Restart => Some(w!("Restart the computer now?")),
-        Session::ShutDown => Some(w!("Shut down the computer now?")),
-        Session::SignOut => Some(w!("Sign out now?")),
-        Session::Lock | Session::Sleep => None,
-    };
-    if let Some(question) = question {
-        let style = MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_TOPMOST | MB_SETFOREGROUND;
-        if unsafe { MessageBoxW(None, question, w!("im-dock"), style) } != IDYES {
-            return;
-        }
-    }
-    session::perform(action);
 }
 
 #[cfg(test)]

@@ -70,6 +70,7 @@ cargo clippy --workspace --all-targets
 .\scripts\e2e-dock.ps1      # perilaku Dock tanpa mouse
 .\scripts\e2e-bar.ps1       # menu bar, tray, ruang layar
 .\scripts\e2e-bardesktop.ps1 # menu bar saat desktop aktif ("Desktop", tanpa menu)
+.\scripts\e2e-dialog.ps1    # dialog Restart/Shut Down/Sign Out (hanya dibatalkan)
 .\scripts\e2e-panel.ps1     # control center (mengubah kecerahan lalu mengembalikannya)
 .\scripts\e2e-launchpad.ps1 # Launchpad dan preview jendela
 .\scripts\e2e-peek.ps1      # peek dari preview, dan desktop selalu kembali

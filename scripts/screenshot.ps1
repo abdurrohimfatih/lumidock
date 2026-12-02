@@ -21,6 +21,10 @@ param(
     [switch]$Preview,
     # Minimize the test window before previewing it.
     [switch]$Minimized
+    ,
+    # Show the restart, shutdown or sign-out question in the middle of the screen
+    # (restart, shutdown, signout). Nothing is ever confirmed.
+    [string]$Dialog
 )
 $ErrorActionPreference = 'Stop'
 # Tests never load the hook DLL into the programs of whoever runs them.
@@ -54,6 +58,8 @@ $backdrop.FormBorderStyle = 'None'
 $backdrop.StartPosition = 'Manual'
 $backdrop.ShowInTaskbar = $false
 $backdrop.TopMost = $true
+$centre = $null
+if ($Dialog) { $Height = $screen.Height; $centre = New-Object System.Drawing.Rectangle ([int]($screen.Width / 2 - 260)), ([int]($screen.Height / 2 - 250)), 520, 440 }
 $from = if ($Top) { 0 } else { $screen.Height - $Height }
 $backdrop.SetBounds(0, $from, $screen.Width, $Height)
 $backdrop.add_Paint({
@@ -76,6 +82,7 @@ try {
     Wait-Pumping 500
     if ($null -ne $Pointer) { $env:IMDOCK_PREVIEW_POINTER = "$Pointer" }
     if ($Status -or $Launchpad) { $env:IMDOCK_REDACT = '1' }
+    if ($Dialog) { $env:IMDOCK_PREVIEW_DIALOG = $Dialog }
     if ($Preview) {
         # Our own window, listed by the taskbar, is what gets previewed: nothing of the user's.
         $sample = New-Object System.Windows.Forms.Form
@@ -124,6 +131,10 @@ try {
     $bitmap = New-Object System.Drawing.Bitmap $screen.Width, $Height
     $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
     $graphics.CopyFromScreen(0, $from, 0, 0, $bitmap.Size)
+    if ($centre) {
+        $cropped = $bitmap.Clone($centre, $bitmap.PixelFormat)
+        $bitmap.Dispose(); $bitmap = $cropped
+    }
     $bitmap.Save($Out)
     $graphics.Dispose(); $bitmap.Dispose()
 
