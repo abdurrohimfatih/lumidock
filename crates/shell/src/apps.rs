@@ -138,7 +138,10 @@ fn image_of(source: &str, size: u32, fit: SIIGBF) -> Option<Image> {
             .GetImage(wanted, flags)
             .inspect_err(|e| log::warn!("no icon for {source}: {e}"))
             .ok()?;
-        let image = read_bitmap(bitmap);
+        let mut image = read_bitmap(bitmap);
+        if let (true, Some(image)) = (is_picture(source), image.as_mut()) {
+            premultiply_if_straight(&mut image.pixels);
+        }
         let _ = DeleteObject(bitmap.into());
         image
     }
@@ -246,5 +249,45 @@ pub fn program_behind(source: &str) -> Option<String> {
         let text = path.to_string().ok();
         CoTaskMemFree(Some(path.0.cast()));
         text.filter(|t| t.to_ascii_lowercase().ends_with(".exe"))
+    }
+}
+
+/// Previews of picture files come with straight alpha, while the renderer expects colours
+/// already multiplied by it: a faint pixel of white would shine instead of fading. Pixels of
+/// a premultiplied picture never exceed their alpha; straight ones often do.
+fn premultiply_if_straight(pixels: &mut [u8]) {
+    let (quads, _) = pixels.as_chunks_mut::<4>();
+    let straight = quads
+        .iter()
+        .any(|p| p[0].max(p[1]).max(p[2]) > p[3].saturating_add(1));
+    if !straight {
+        return;
+    }
+    for p in quads {
+        let alpha = u32::from(p[3]);
+        for channel in &mut p[..3] {
+            *channel = ((u32::from(*channel) * alpha + 127) / 255) as u8;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn straight_pictures_are_premultiplied() {
+        // BGRA: opaque red, half-transparent white, transparent white.
+        let mut pixels = vec![0, 0, 255, 255, 255, 255, 255, 128, 255, 255, 255, 0];
+        premultiply_if_straight(&mut pixels);
+        assert_eq!(pixels, [0, 0, 255, 255, 128, 128, 128, 128, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn premultiplied_pictures_are_left_alone() {
+        let mut pixels = vec![0, 0, 255, 255, 128, 128, 128, 128, 0, 0, 0, 0];
+        let before = pixels.clone();
+        premultiply_if_straight(&mut pixels);
+        assert_eq!(pixels, before);
     }
 }

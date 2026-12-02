@@ -6,8 +6,7 @@ use std::path::PathBuf;
 use common::dock_file::{AppPin, Pin};
 
 pub fn mydockfinder_ico_ini() -> Option<PathBuf> {
-    let program_files = std::env::var_os("ProgramFiles(x86)")?;
-    let path = PathBuf::from(program_files).join(r"Steam\steamapps\common\MyDockFinder\ico.ini");
+    let path = crate::icon_theme::mydockfinder_dir()?.join("ico.ini");
     path.is_file().then_some(path)
 }
 

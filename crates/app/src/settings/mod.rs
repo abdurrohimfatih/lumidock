@@ -47,7 +47,7 @@ mod size {
     pub const VALUE: f32 = 58.0;
     pub const CLOSE: f32 = 28.0;
     /// As many rows as the fullest page has.
-    pub const ROWS: usize = 9;
+    pub const ROWS: usize = 10;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]

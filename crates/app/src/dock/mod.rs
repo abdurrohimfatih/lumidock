@@ -14,6 +14,7 @@ use common::config::{self, AutoHide};
 use common::dock_file::{self, AppPin, DockFile, Pin};
 use shell::appbar::{Edge, Strip};
 use shell::apps::{self, APPS_FOLDER, RECYCLE_BIN};
+use shell::icon_theme::IconTheme;
 use shell::peek::Peek;
 use shell::recycle;
 use shell::tasks::{self, Scanner, WindowInfo};
@@ -273,6 +274,8 @@ pub struct Dock {
     items: Vec<Item>,
     views: HashMap<Key, View>,
     icons: HashMap<(String, u32), CompositionSurfaceBrush>,
+    /// Pictures of a MyDockFinder theme, in place of the programs' own icons.
+    icon_theme: Option<IconTheme>,
     current: Layout,
     scanner: Scanner,
     /// Open windows as of the last refresh.
@@ -391,6 +394,7 @@ impl Dock {
 
         // Created after the dock window, so it is above it.
         let preview = Preview::new(gfx)?;
+        let icon_theme = IconTheme::open(&settings.icon_theme);
         let mut dock = Self {
             show_launchpad,
             preview,
@@ -427,6 +431,7 @@ impl Dock {
             items: Vec::new(),
             views: HashMap::new(),
             icons: HashMap::new(),
+            icon_theme,
             current: layout::layout(
                 &[],
                 &Metrics {
@@ -767,10 +772,56 @@ impl Dock {
             .min(self.pins.len())
     }
 
+    /// The executable an app item stands for, without the extension, in lowercase.
+    fn exe_name(&self, index: usize) -> Option<String> {
+        let pin = self.app_pin(index);
+        let from_pin = pin.map(|p| p.exe.clone()).filter(|e| !e.is_empty());
+        let from_window = self.items[index]
+            .windows
+            .first()
+            .map(|w| w.exe.clone())
+            .filter(|e| !e.is_empty());
+        let from_target = pin.and_then(|p| {
+            let lower = p.target.to_ascii_lowercase();
+            if lower.ends_with(".exe") {
+                Some(p.target.clone())
+            } else if lower.ends_with(".lnk") {
+                apps::shortcut_target(&p.target)
+            } else {
+                None
+            }
+        });
+        let path = from_pin.or(from_window).or(from_target)?;
+        let name = std::path::Path::new(&path).file_stem()?.to_str()?;
+        Some(name.to_lowercase())
+    }
+
+    /// The picture a MyDockFinder theme has for this item, if one is in use and has it.
+    fn themed_source(&self, index: usize) -> Option<String> {
+        let theme = self.icon_theme.as_ref()?;
+        let dark = self.theme.dark;
+        let picture = match self.items[index].kind {
+            Kind::Launchpad => theme.launchpad(dark),
+            Kind::Trash => theme.trash(!self.trash_empty, dark),
+            Kind::Folder => theme.folder(dark),
+            Kind::App => theme.program(&self.exe_name(index)?, dark),
+            Kind::Separator => None,
+        }?;
+        Some(picture.to_string_lossy().into_owned())
+    }
+
     /// Where the item's picture comes from, and whether to give it the uniform shape.
     fn icon_source(&self, index: usize) -> (String, bool) {
         let entry = &self.items[index];
         let uniform = self.settings.icon_mask;
+        // An icon the user chose for this very item comes before the theme.
+        let chosen = self
+            .app_pin(index)
+            .is_some_and(|app| !app.icon.is_empty() && exists(&app.icon));
+        if !chosen && let Some(themed) = self.themed_source(index) {
+            // Theme pictures are made as finished icons: no tile, no extra rounding.
+            return (themed, false);
+        }
         match entry.kind {
             Kind::Trash => (RECYCLE_BIN.into(), false),
             // Drawn by us; see `icon_for`.
@@ -798,10 +849,11 @@ impl Dock {
 
     fn icon_for(&mut self, gfx: &Gfx, index: usize) -> Result<CompositionSurfaceBrush> {
         let side = self.metrics.magnified.max(1.0);
-        if self.items[index].kind == Kind::Launchpad {
+        let (source, uniform) = self.icon_source(index);
+        // Without a theme picture, the Launchpad icon is drawn by us.
+        if self.items[index].kind == Kind::Launchpad && source.is_empty() {
             return gfx.launchpad_icon(side);
         }
-        let (source, uniform) = self.icon_source(index);
         let key = (source, side as u32);
         if let Some(brush) = self.icons.get(&key) {
             return Ok(brush.clone());
@@ -1823,6 +1875,11 @@ impl Dock {
         theme: Theme,
         show_launchpad: bool,
     ) -> Result<()> {
+        if settings.icon_theme != self.settings.icon_theme
+            || (self.icon_theme.is_none() && !settings.icon_theme.is_empty())
+        {
+            self.icon_theme = IconTheme::open(&settings.icon_theme);
+        }
         self.settings = settings;
         self.theme = theme;
         self.show_launchpad = show_launchpad;

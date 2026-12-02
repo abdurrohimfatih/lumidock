@@ -31,6 +31,12 @@ Agar `Win+D` dan `Win+M` juga beranimasi, im-dock memantau keyboard: semua ketik
 pemantaunya, yang hanya memeriksa dua pintasan itu dan tidak menyimpan apa pun. Matikan
 dengan `animate_show_desktop = false` di bagian `[windows]`.
 
+Tema ikon MyDockFinder: Settings > Dock > Icon theme, atau `icon_theme = "auto"` di bagian `[dock]`.
+Im-dock membaca PNG tema langsung dari folder MyDockFinder (tidak disalin). Ikon dicari menurut
+nama program (`explorer.png` untuk `explorer.exe`), dengan varian `_dark` untuk mode gelap;
+program yang tidak ada di tema tetap memakai ikon aslinya, dan ikon yang Anda pilih sendiri di
+`dock.toml` didahulukan. Selain `auto`, isinya bisa nama tema atau path folder berisi PNG.
+
 Keluar: menu logo > Quit im-dock, atau `Ctrl+Alt+Shift+Q`, atau `im-dock.exe --quit`.
 
 Kalau taskbar Windows tidak muncul lagi: `.\target\release\im-dock.exe --restore-taskbar`

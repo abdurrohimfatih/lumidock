@@ -33,6 +33,9 @@ preview_delay_ms = 450
 # Sorot thumbnail untuk melihat jendelanya di layar
 peek = true
 peek_delay_ms = 400
+# Tema ikon dari MyDockFinder: kosong (mati), "auto" (tema yang dipakai MyDockFinder),
+# nama tema, atau path folder berisi PNG bernama sesuai program (explorer.png)
+icon_theme = ""
 
 [menubar]
 enabled = true
@@ -172,6 +175,8 @@ pub struct Dock {
     /// Resting on a thumbnail shows that window itself on screen.
     pub peek: bool,
     pub peek_delay_ms: u32,
+    /// Icons from a MyDockFinder theme: empty for none, `auto`, a theme name, or a folder.
+    pub icon_theme: String,
 }
 
 impl Default for Dock {
@@ -187,6 +192,7 @@ impl Default for Dock {
             preview_delay_ms: 450,
             peek: true,
             peek_delay_ms: 400,
+            icon_theme: String::new(),
         }
     }
 }

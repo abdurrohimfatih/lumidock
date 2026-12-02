@@ -81,3 +81,26 @@ target 50 MB.
 
 **Belum diuji:** uji ketahanan berjam-jam, autostart setelah restart sungguhan, sleep dan
 resume, ganti resolusi atau skala sungguhan, game, dan antivirus.
+
+## Tambahan sesudah Tahap 7
+
+**Ikon bawaan yang lolos dari "Uniform icon shape" (Word, Excel, OneNote, Clock):** ikon
+berbentuk bebas (lembaran dengan lencana, stopwatch) mengisi kotak pembatasnya sampai 90%,
+sehingga dianggap "penuh kotak" dan hanya dipotong sudutnya. Kini ikon dianggap penuh kotak
+hanya kalau keempat sudutnya juga terisi (`ui\mask.rs: corners_solid`); selain itu diberi kotak
+putih seperti ikon lain. Dari 128 aplikasi di menu Start, 25 tetap penuh kotak (Claude, Photos,
+Zed, dan sejenisnya), semuanya memang persegi.
+
+**Tema ikon MyDockFinder** (`shell\icon_theme.rs`, `[dock] icon_theme`): `""` mati, `auto`
+mengikuti `[themes] dockicons` di `config.ini` MyDockFinder, atau nama tema, atau path folder.
+Nama berkas = nama `.exe` tanpa ekstensi; `pad` untuk Launchpad, `Trash_Empty` dan
+`Trash_Full` untuk Recycle Bin, `folder` untuk folder; `_dark` untuk mode gelap. Aset tidak
+disalin ke proyek atau repo. Hanya bagian ikon Dock; skin Dock, logo, jam, dan suara tema tidak
+dipakai, begitu pula ikon di grid Launchpad.
+
+Gambar PNG dari shell datang dengan alpha lurus, bukan terkali: piksel tepi yang hampir
+transparan tampil terang (bintik di Launchpad, sudut putih di Recycle Bin). Kini dikonversi
+(`shell\apps.rs: premultiply_if_straight`).
+
+`cargo check -p shell` sendirian gagal karena fitur `Win32_System_Ole` hanya terpenuhi lewat
+crate lain; sudah dicantumkan di `shell\Cargo.toml`.

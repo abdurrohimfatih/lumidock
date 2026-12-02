@@ -90,6 +90,11 @@ try {
     Click-Settings 432 340
     Start-Sleep -Milliseconds 1500
     Assert-That 'switching back writes it back' ([IO.File]::ReadAllText($configFile) -match '(?m)^show_trash = true')
+    # The tenth row, "Icon theme": its right-hand choice is "MyDockFinder".
+    Click-Settings 440 523
+    Start-Sleep -Milliseconds 1500
+    Assert-That 'the icon theme choice is written' ([IO.File]::ReadAllText($configFile) -match '(?m)^icon_theme = "auto"')
+    Assert-That 'and the program looks for the theme' ([bool](Get-NewLog | Where-Object { $_ -match 'icon theme' }))
     [void][Win]::PostMessage((Get-Window 'ImDock.Settings'), 0x100, [IntPtr]0x1B, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 500
     Assert-That 'Escape closes it' (-not (Test-Visible 'ImDock.Settings'))

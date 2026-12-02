@@ -34,6 +34,7 @@ pub enum Setting {
     ShowTrash,
     Previews,
     Peek,
+    IconTheme,
     LaunchpadInDock,
     MenuBarEnabled,
     BatteryPercent,
@@ -59,6 +60,7 @@ impl Setting {
             Setting::ShowTrash => ("dock", "show_trash"),
             Setting::Previews => ("dock", "previews"),
             Setting::Peek => ("dock", "peek"),
+            Setting::IconTheme => ("dock", "icon_theme"),
             Setting::LaunchpadInDock => ("launchpad", "show_in_dock"),
             Setting::MenuBarEnabled => ("menubar", "enabled"),
             Setting::BatteryPercent => ("menubar", "battery_percent"),
@@ -82,6 +84,8 @@ pub type Options = &'static [(&'static str, &'static str)];
 
 const THEMES: Options = &[("Auto", "auto"), ("Light", "light"), ("Dark", "dark")];
 const HIDE: Options = &[("Never", "never"), ("Smart", "smart"), ("Always", "always")];
+/// "MyDockFinder" stands for any theme name or folder written in `config.toml`.
+const ICON_THEMES: Options = &[("Off", ""), ("MyDockFinder", "auto")];
 const EFFECTS: Options = &[
     ("Genie", "genie"),
     ("Scale", "scale"),
@@ -252,6 +256,19 @@ pub fn rows(page: Page, config: &Config, autostart: bool) -> Vec<Row> {
                 "Peek",
                 "Hover a preview to see it",
                 Toggle(config.dock.peek),
+            ),
+            row(
+                Setting::IconTheme,
+                "Icon theme",
+                "Icons of the theme set in MyDockFinder",
+                segments(
+                    ICON_THEMES,
+                    if config.dock.icon_theme.trim().is_empty() {
+                        ""
+                    } else {
+                        "auto"
+                    },
+                ),
             ),
         ],
         Page::MenuBar => vec![

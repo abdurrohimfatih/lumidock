@@ -23,6 +23,10 @@ pub enum Shape {
 const FULL_BLEED_COVERAGE: f32 = 0.86;
 const VISIBLE_ALPHA: u8 = 32;
 const SOLID_ALPHA: u8 = 200;
+/// How far in from each corner of the artwork the corner probes sit, as a share of its size.
+/// A rounded square is solid there (even with a large corner radius), whereas a sheet with a
+/// badge, a dome or a circle is not: they fill the box but are not full-bleed.
+const CORNER_PROBE: f32 = 0.12;
 
 fn alpha(pixels: &[u8], width: u32, x: u32, y: u32) -> u8 {
     pixels[((y * width + x) * 4 + 3) as usize]
@@ -76,6 +80,23 @@ pub fn is_framed_small_icon(pixels: &[u8], width: u32, height: u32) -> bool {
     right > left && (right - left) * 2 < w && (bottom - top) * 2 < h
 }
 
+/// Whether the artwork is solid near all four corners of its bounds.
+fn corners_solid(pixels: &[u8], width: u32, area: Bounds) -> bool {
+    let (w, h) = (area.right - area.left, area.bottom - area.top);
+    let inset = |size: u32| {
+        ((size as f32 * CORNER_PROBE).round() as u32).clamp(1, size.saturating_sub(1) / 2)
+    };
+    let (dx, dy) = (inset(w), inset(h));
+    [
+        (area.left + dx, area.top + dy),
+        (area.right - 1 - dx, area.top + dy),
+        (area.left + dx, area.bottom - 1 - dy),
+        (area.right - 1 - dx, area.bottom - 1 - dy),
+    ]
+    .into_iter()
+    .all(|(x, y)| alpha(pixels, width, x, y) >= SOLID_ALPHA)
+}
+
 pub fn classify(pixels: &[u8], width: u32, area: Bounds) -> Shape {
     let (w, h) = (area.right - area.left, area.bottom - area.top);
     // Long thin artwork would be distorted by filling a square.
@@ -86,7 +107,7 @@ pub fn classify(pixels: &[u8], width: u32, area: Bounds) -> Shape {
         .flat_map(|y| (area.left..area.right).map(move |x| (x, y)))
         .filter(|&(x, y)| alpha(pixels, width, x, y) >= SOLID_ALPHA)
         .count();
-    if solid as f32 >= FULL_BLEED_COVERAGE * (w * h) as f32 {
+    if solid as f32 >= FULL_BLEED_COVERAGE * (w * h) as f32 && corners_solid(pixels, width, area) {
         Shape::FullBleed
     } else {
         Shape::Glyph
@@ -138,6 +159,37 @@ mod tests {
         assert_eq!(shape_of(&square), Shape::FullBleed);
         let circle = picture(64, |x, y| (x - 32.0).hypot(y - 32.0) <= 30.0);
         assert_eq!(shape_of(&circle), Shape::Glyph);
+    }
+
+    #[test]
+    fn rounded_squares_stay_full_bleed_but_free_standing_shapes_do_not() {
+        let rounded = |radius: f32| {
+            move |x: f32, y: f32| {
+                let (cx, cy) = (
+                    x.clamp(4.0 + radius, 60.0 - radius),
+                    y.clamp(4.0 + radius, 60.0 - radius),
+                );
+                (4.0..60.0).contains(&x)
+                    && (4.0..60.0).contains(&y)
+                    && (x - cx).hypot(y - cy) <= radius
+            }
+        };
+        assert_eq!(shape_of(&picture(64, rounded(12.0))), Shape::FullBleed);
+        assert_eq!(shape_of(&picture(64, rounded(16.0))), Shape::FullBleed);
+        // A sheet with a badge sticking out at the lower left, as in the Office icons: the
+        // box is nearly full but its upper left is empty.
+        let sheet = picture(64, |x, y| {
+            let body = (14.0..60.0).contains(&x) && (4.0..60.0).contains(&y);
+            let badge = (4.0..24.0).contains(&x) && (34.0..58.0).contains(&y);
+            body || badge
+        });
+        assert_eq!(shape_of(&sheet), Shape::Glyph);
+        // A stopwatch: round on top, flat below.
+        let watch = picture(64, |x, y| {
+            (y >= 32.0 && (4.0..60.0).contains(&x) && y < 60.0)
+                || (x - 32.0).hypot(y - 32.0) <= 28.0
+        });
+        assert_eq!(shape_of(&watch), Shape::Glyph);
     }
 
     #[test]

@@ -5,6 +5,7 @@ pub mod apps;
 pub mod autostart;
 pub mod catalog;
 pub mod conflicts;
+pub mod icon_theme;
 pub mod import;
 pub mod keys;
 pub mod peek;
