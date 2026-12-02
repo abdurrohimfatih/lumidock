@@ -1028,6 +1028,17 @@ impl MenuBar {
                 }
             }
             BarEvent::Press(x, y, button) => {
+                // The corner is the screen's last pixels, so it is easy to hit; the bar's
+                // right padding keeps it clear of every segment.
+                if button == Button::Left
+                    && self.settings.close_corner
+                    && y >= 0.0
+                    && y < self.height
+                    && x >= self.width() - self.px(6.0)
+                    && tasks::close_foreground_if_maximized()
+                {
+                    return Ok(None);
+                }
                 if let Some(id) = self.hit(x, y) {
                     return self.press(id, button);
                 }

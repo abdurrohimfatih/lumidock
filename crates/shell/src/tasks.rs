@@ -284,6 +284,20 @@ pub fn toggle_maximize(hwnd: isize) {
     system_command(hwnd, if zoomed { SC_RESTORE } else { SC_MAXIMIZE });
 }
 
+/// Closes the active window when it is a maximized program window (not the desktop, not
+/// one of ours). Returns whether a close request was sent.
+pub fn close_foreground_if_maximized() -> bool {
+    let hwnd = foreground();
+    let window = handle(hwnd);
+    let maximized = hwnd != 0
+        && unsafe { IsZoomed(window).as_bool() && !IsIconic(window).as_bool() }
+        && program_of(hwnd).is_some();
+    if maximized {
+        close(hwnd);
+    }
+    maximized
+}
+
 pub fn foreground() -> isize {
     unsafe { GetForegroundWindow().0 as isize }
 }

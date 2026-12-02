@@ -50,6 +50,7 @@ pub enum Setting {
     BatteryPercent,
     ShowSearch,
     TrayOverflow,
+    CloseCorner,
     MinimizeEffect,
     MinimizeMs,
     ShowDesktopGenie,
@@ -85,6 +86,7 @@ impl Setting {
             Setting::BatteryPercent => ("menubar", "battery_percent"),
             Setting::ShowSearch => ("menubar", "show_search"),
             Setting::TrayOverflow => ("menubar", "tray_overflow"),
+            Setting::CloseCorner => ("menubar", "close_corner"),
             Setting::MinimizeEffect => ("windows", "minimize_effect"),
             Setting::MinimizeMs => ("windows", "minimize_ms"),
             Setting::ShowDesktopGenie => ("windows", "animate_show_desktop"),
@@ -335,6 +337,12 @@ pub fn rows(page: Page, config: &Config, autostart: bool) -> Vec<Row> {
                 "Group tray icons",
                 "Keep them behind the arrow button",
                 Toggle(config.menubar.tray_overflow),
+            ),
+            row(
+                Setting::CloseCorner,
+                "Close from corner",
+                "Click the top right corner to close the maximized window",
+                Toggle(config.menubar.close_corner),
             ),
         ],
         Page::Glass => vec![

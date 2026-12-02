@@ -63,6 +63,8 @@ battery_percent = true
 show_search = true
 # Ikon tray disimpan di balik tombol panah, seperti taskbar Windows
 tray_overflow = true
+# Klik ujung kanan atas layar untuk menutup jendela aktif yang sedang maximize
+close_corner = true
 # Nama .exe yang ikon tray-nya tetap tampil di menu bar, mis. ["nusa.exe"]
 pinned_tray = []
 # Nama .exe yang ikon tray-nya tidak ditampilkan sama sekali, mis. ["nusa.exe"]
@@ -253,6 +255,8 @@ pub struct MenuBar {
     pub color: String,
     /// Tray icons wait behind an arrow button instead of crowding the bar.
     pub tray_overflow: bool,
+    /// Clicking the top right corner of the screen closes the maximized active window.
+    pub close_corner: bool,
     /// Executable names whose tray icons stay on the bar even then.
     pub pinned_tray: Vec<String>,
     /// Executable names whose tray icons are not shown at all.
@@ -270,6 +274,7 @@ impl Default for MenuBar {
             show_search: true,
             color: String::new(),
             tray_overflow: true,
+            close_corner: true,
             pinned_tray: Vec::new(),
             hidden_tray: Vec::new(),
         }
