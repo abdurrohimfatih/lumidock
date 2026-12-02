@@ -20,6 +20,7 @@ mod dock;
 mod genie;
 mod launchpad;
 mod menubar;
+mod overflow;
 mod panel;
 mod popup;
 mod scroll;

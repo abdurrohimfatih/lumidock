@@ -29,6 +29,7 @@ use crate::dock::{self, Dock, DockEvent, PreviewEvent};
 use crate::genie::Genie;
 use crate::launchpad::{self, Launchpad, LaunchpadEvent};
 use crate::menubar::{self, BarEvent, MenuBar};
+use crate::overflow::{self, Overflow, OverflowEvent};
 use crate::panel::{Panel, PanelEvent};
 use crate::popup::{Anchor, Entry, Menu, Outcome, Popup, PopupEvent};
 use crate::settings::{Settings, SettingsEvent};
@@ -71,6 +72,7 @@ pub enum Command {
     Session(shell::session::Action),
     Dialog(DialogEvent),
     Panel(PanelEvent),
+    Overflow(OverflowEvent),
     Preview(PreviewEvent),
     Launchpad(LaunchpadEvent),
     ToggleLaunchpad,
@@ -293,6 +295,8 @@ struct App {
     popup: Popup,
     dialog: Dialog,
     panel: Panel,
+    /// The tray icons kept behind the menu bar's arrow.
+    overflow: Overflow,
     settings: Settings,
     launchpad: Launchpad,
     bar: Option<MenuBar>,
@@ -531,14 +535,29 @@ impl App {
             .open(&self.gfx, &self.theme, scale, screen, entries, anchor)
     }
 
-    /// Closes the drop-down menu and the control center, whichever is open.
+    /// Closes the drop-down menu, the control center and the tray icons, whichever is open.
     fn close_menu(&mut self) -> Result<()> {
         self.popup.close();
-        if self.panel.is_open() {
+        if self.panel.is_open() || self.overflow.is_open() {
             self.panel.close();
+            self.overflow.close();
             self.panel_closed()?;
         }
         self.menu_finished(None)
+    }
+
+    fn overflow_event(&mut self, event: OverflowEvent) -> Result<()> {
+        let Some(outcome) = self.overflow.handle(&self.gfx, event)? else {
+            return Ok(());
+        };
+        let Some(bar) = &mut self.bar else {
+            return Ok(());
+        };
+        bar.menu_closed()?;
+        if let overflow::Outcome::Chosen(key, button) = outcome {
+            bar.tray_click(key, button);
+        }
+        Ok(())
     }
 
     fn panel_closed(&mut self) -> Result<()> {
@@ -610,10 +629,15 @@ impl App {
         }
     }
 
+    /// A menu, the control center or the tray icons are showing.
+    fn floating_open(&self) -> bool {
+        self.menu_owner.is_some() || self.panel.is_open() || self.overflow.is_open()
+    }
+
     fn dock_event(&mut self, event: DockEvent) -> Result<()> {
         // A click on the dock closes whatever menu is open.
         let click = matches!(event, DockEvent::Down(..) | DockEvent::Menu(..));
-        if click && (self.menu_owner.is_some() || self.panel.is_open()) {
+        if click && self.floating_open() {
             self.close_menu()?;
         }
         if let Some(request) = self.dock.handle(&self.gfx, event)? {
@@ -641,12 +665,14 @@ impl App {
         match bar.handle(&self.gfx, event)? {
             Some(menubar::Request::Menu(request)) => {
                 self.panel.close();
+                self.overflow.close();
                 let entries = request.menu.entries.clone();
                 self.open_menu(MenuOwner::Bar(request.menu), entries, request.anchor)
             }
             Some(menubar::Request::Panel(page, corner)) => {
                 let (screen, scale) = bar.screen();
                 self.popup.close();
+                self.overflow.close();
                 self.menu_owner = None;
                 self.panel.open(
                     &self.gfx,
@@ -658,10 +684,16 @@ impl App {
                     bar.speaker(),
                 )
             }
-            // A click on something else on the bar dismisses what is floating.
-            None if press && (self.menu_owner.is_some() || self.panel.is_open()) => {
-                self.close_menu()
+            Some(menubar::Request::Overflow(icons, corner)) => {
+                let (screen, scale) = bar.screen();
+                self.popup.close();
+                self.panel.close();
+                self.menu_owner = None;
+                self.overflow
+                    .open(&self.gfx, &self.theme, scale, screen, icons, corner)
             }
+            // A click on something else on the bar dismisses what is floating.
+            None if press && self.floating_open() => self.close_menu(),
             None => Ok(()),
         }
     }
@@ -743,6 +775,7 @@ impl App {
         if self.popup.is_open()
             || self.dialog.is_open()
             || self.panel.is_open()
+            || self.overflow.is_open()
             || self.launchpad.is_open()
         {
             return Ok(());
@@ -843,6 +876,7 @@ impl App {
             Command::Session(action) => self.session(action),
             Command::Dialog(event) => self.dialog_event(event),
             Command::Panel(event) => self.panel_event(event),
+            Command::Overflow(event) => self.overflow_event(event),
             Command::Preview(event) => self.dock.preview_event(&self.gfx, event),
             Command::Launchpad(event) => self.launchpad_event(event),
             Command::ToggleLaunchpad => self.toggle_launchpad(),
@@ -1193,6 +1227,7 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
     register_launchpad_hotkey(controller, &config.launchpad.hotkey);
     let notify = system::Notify::new(controller, WM_APP_WORKER);
     let panel = Panel::new(&gfx, controller, theme, notify)?;
+    let overflow = Overflow::new(&gfx, theme)?;
     let settings = Settings::new(&gfx, controller, theme)?;
     let genie = Genie::start(&config.windows, animating_notice(controller));
     let mut app = App {
@@ -1211,6 +1246,7 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
         dialog,
         launchpad,
         panel,
+        overflow,
         settings,
         bar,
         genie,

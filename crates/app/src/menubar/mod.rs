@@ -48,6 +48,7 @@ const WHEEL_STEP: f32 = 0.02;
 
 mod glyph {
     pub const SEARCH: &str = "\u{E721}";
+    pub const CHEVRON_DOWN: &str = "\u{E70D}";
     pub const CONTROLS: &str = "\u{E9E9}";
     pub const BLUETOOTH: &str = "\u{E702}";
     pub const WIFI: [&str; 4] = ["\u{E871}", "\u{E872}", "\u{E873}", "\u{E701}"];
@@ -115,6 +116,16 @@ enum Id {
     Bluetooth,
     Language,
     Tray(IconKey),
+    /// The arrow that opens the tray icons kept out of the bar.
+    TrayMore,
+}
+
+/// Where a tray icon goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Placement {
+    Nowhere,
+    Bar,
+    Overflow,
 }
 
 impl Id {
@@ -175,6 +186,8 @@ pub enum Request {
     Menu(MenuRequest),
     /// A page of the control center, with the screen position of its top right corner.
     Panel(Page, (i32, i32)),
+    /// The icons behind the arrow, with the screen position of the arrow's bottom right.
+    Overflow(Vec<TrayIcon>, (i32, i32)),
 }
 
 /// The menus of the desktop, next to its name.
@@ -670,26 +683,44 @@ impl MenuBar {
         right.extend(
             self.tray_icons
                 .iter()
-                .filter(|icon| {
-                    !icon.hidden
-                        && icon.image.is_some()
-                        && !tray::is_system_status(icon.key)
-                        && !self.is_hidden(icon)
-                })
+                .filter(|icon| self.placement(icon) == Placement::Bar)
                 .map(|icon| (Id::Tray(icon.key), Content::Tray(icon.key, icon.revision))),
         );
+        // The arrow sits furthest left of all, in front of what it holds.
+        if !self.overflow_icons().is_empty() {
+            right.push((Id::TrayMore, glyph(glyph::CHEVRON_DOWN)));
+        }
         (left, right)
     }
 
-    fn is_hidden(&self, icon: &TrayIcon) -> bool {
-        if self.settings.hidden_tray.is_empty() {
-            return false;
+    fn placement(&self, icon: &TrayIcon) -> Placement {
+        if icon.hidden || icon.image.is_none() || tray::is_system_status(icon.key) {
+            return Placement::Nowhere;
         }
-        let name = program_name(icon);
-        self.settings
-            .hidden_tray
+        // Asking for the program is not free; most setups never name one.
+        let named = !self.settings.hidden_tray.is_empty() || !self.settings.pinned_tray.is_empty();
+        let name = if named {
+            program_name(icon)
+        } else {
+            String::new()
+        };
+        let listed = |names: &[String]| names.iter().any(|n| n.eq_ignore_ascii_case(&name));
+        if listed(&self.settings.hidden_tray) {
+            Placement::Nowhere
+        } else if !self.settings.tray_overflow || listed(&self.settings.pinned_tray) {
+            Placement::Bar
+        } else {
+            Placement::Overflow
+        }
+    }
+
+    /// The tray icons kept behind the arrow, newest first like on the bar.
+    fn overflow_icons(&self) -> Vec<TrayIcon> {
+        self.tray_icons
             .iter()
-            .any(|hidden| hidden.eq_ignore_ascii_case(&name))
+            .filter(|icon| self.placement(icon) == Placement::Overflow)
+            .cloned()
+            .collect()
     }
 
     /// Which programs' icons are shown and where (screen x of each centre). Program
@@ -1016,6 +1047,13 @@ impl MenuBar {
             self.tray_click(key, button);
             return Ok(None);
         }
+        if id == Id::TrayMore {
+            return if button == Button::Left {
+                self.overflow_for(id)
+            } else {
+                Ok(None)
+            };
+        }
         let page = match (&id, button) {
             (Id::Controls, Button::Left) => Some(Page::Overview),
             (Id::Network, Button::Left) => Some(Page::Wifi),
@@ -1042,7 +1080,8 @@ impl MenuBar {
         Ok(None)
     }
 
-    fn tray_click(&mut self, key: IconKey, button: Button) {
+    /// Passes a click on to the program that owns the icon; also for icons not on the bar.
+    pub fn tray_click(&mut self, key: IconKey, button: Button) {
         let Some(icon) = self.tray_icons.iter().find(|i| i.key == key) else {
             return;
         };
@@ -1243,6 +1282,22 @@ impl MenuBar {
             self.screen.top + (self.height + self.px(6.0)) as i32,
         );
         Ok(Some(Request::Panel(page, corner)))
+    }
+
+    fn overflow_for(&mut self, id: Id) -> Result<Option<Request>> {
+        let Some((x, width)) = self.segment(&id).and_then(|s| s.x.map(|x| (x, s.width))) else {
+            return Ok(None);
+        };
+        let icons = self.overflow_icons();
+        if icons.is_empty() {
+            return Ok(None);
+        }
+        self.mark_open(id)?;
+        let corner = (
+            self.screen.left + (x + width) as i32,
+            self.screen.top + (self.height + self.px(6.0)) as i32,
+        );
+        Ok(Some(Request::Overflow(icons, corner)))
     }
 
     pub fn speaker(&self) -> Option<&Speaker> {

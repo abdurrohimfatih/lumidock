@@ -10,6 +10,9 @@
 - Jam/tanggal, baterai, volume (scroll: atur, klik kanan: mute), jaringan, Bluetooth,
   bahasa input (kalau lebih dari satu), pencarian
 - Ikon tray: klik kiri, kanan, tengah, ganda; tooltip; `hidden_tray` untuk menyembunyikan
+- Ikon tray disimpan di balik tombol panah bawah (`tray_overflow`, default menyala); klik
+  panah membuka jendela kaca berisi grid ikon (`overflow.rs`). `pinned_tray` menyisakan
+  ikon tertentu langsung di menu bar
 - Menu bergaya kaca (juga dipakai Dock), bisa dengan panah/Enter/Esc
 - Bar hilang saat aplikasi fullscreen
 

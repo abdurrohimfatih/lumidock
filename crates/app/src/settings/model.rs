@@ -49,6 +49,7 @@ pub enum Setting {
     MenuBarEnabled,
     BatteryPercent,
     ShowSearch,
+    TrayOverflow,
     MinimizeEffect,
     MinimizeMs,
     ShowDesktopGenie,
@@ -83,6 +84,7 @@ impl Setting {
             Setting::MenuBarEnabled => ("menubar", "enabled"),
             Setting::BatteryPercent => ("menubar", "battery_percent"),
             Setting::ShowSearch => ("menubar", "show_search"),
+            Setting::TrayOverflow => ("menubar", "tray_overflow"),
             Setting::MinimizeEffect => ("windows", "minimize_effect"),
             Setting::MinimizeMs => ("windows", "minimize_ms"),
             Setting::ShowDesktopGenie => ("windows", "animate_show_desktop"),
@@ -327,6 +329,12 @@ pub fn rows(page: Page, config: &Config, autostart: bool) -> Vec<Row> {
                 "Search button",
                 "",
                 Toggle(config.menubar.show_search),
+            ),
+            row(
+                Setting::TrayOverflow,
+                "Group tray icons",
+                "Keep them behind the arrow button",
+                Toggle(config.menubar.tray_overflow),
             ),
         ],
         Page::Glass => vec![

@@ -61,7 +61,11 @@ date_format = "ddd d MMM"
 time_format = "HH:mm"
 battery_percent = true
 show_search = true
-# Nama .exe yang ikon tray-nya tidak ditampilkan, mis. ["nusa.exe"]
+# Ikon tray disimpan di balik tombol panah, seperti taskbar Windows
+tray_overflow = true
+# Nama .exe yang ikon tray-nya tetap tampil di menu bar, mis. ["nusa.exe"]
+pinned_tray = []
+# Nama .exe yang ikon tray-nya tidak ditampilkan sama sekali, mis. ["nusa.exe"]
 hidden_tray = []
 
 [launchpad]
@@ -247,7 +251,11 @@ pub struct MenuBar {
     pub show_search: bool,
     /// Tint of the glass as `#RRGGBB`; empty for the theme's own.
     pub color: String,
-    /// Executable names whose tray icons are not shown.
+    /// Tray icons wait behind an arrow button instead of crowding the bar.
+    pub tray_overflow: bool,
+    /// Executable names whose tray icons stay on the bar even then.
+    pub pinned_tray: Vec<String>,
+    /// Executable names whose tray icons are not shown at all.
     pub hidden_tray: Vec<String>,
 }
 
@@ -261,6 +269,8 @@ impl Default for MenuBar {
             battery_percent: true,
             show_search: true,
             color: String::new(),
+            tray_overflow: true,
+            pinned_tray: Vec::new(),
             hidden_tray: Vec::new(),
         }
     }
