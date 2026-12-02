@@ -107,7 +107,7 @@ mod tests {
         let browser = profiles.for_program(r"C:\Program Files\Brave\BRAVE.exe");
         assert!(titles(browser).contains(&"Tab"));
         let other = profiles.for_program(r"c:\x\unknown.exe");
-        assert_eq!(titles(other), ["Berkas", "Edit", "Tampilan", "Jendela"]);
+        assert_eq!(titles(other), ["File", "Edit", "View", "Window"]);
     }
 
     #[test]

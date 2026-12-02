@@ -56,7 +56,7 @@ fn register(program: &std::path::Path) -> Result<()> {
     unsafe {
         let task = service.NewTask(0)?;
         task.RegistrationInfo()?
-            .SetDescription(&BSTR::from("Menjalankan im-dock saat masuk Windows"))?;
+            .SetDescription(&BSTR::from("Starts im-dock when you sign in to Windows"))?;
 
         let principal = task.Principal()?;
         principal.SetUserId(&user)?;

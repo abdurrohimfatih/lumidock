@@ -5,61 +5,61 @@
 apps = ["brave.exe", "chrome.exe", "msedge.exe", "firefox.exe"]
 
 [[profile.menu]]
-title = "Berkas"
+title = "File"
 items = [
-    { label = "Jendela baru", keys = "ctrl+n" },
-    { label = "Jendela penyamaran baru", keys = "ctrl+shift+n" },
-    { label = "Buka file…", keys = "ctrl+o" },
+    { label = "New Window", keys = "ctrl+n" },
+    { label = "New Private Window", keys = "ctrl+shift+n" },
+    { label = "Open File…", keys = "ctrl+o" },
     { label = "-" },
-    { label = "Simpan halaman…", keys = "ctrl+s" },
-    { label = "Cetak…", keys = "ctrl+p" },
+    { label = "Save Page…", keys = "ctrl+s" },
+    { label = "Print…", keys = "ctrl+p" },
 ]
 
 [[profile.menu]]
 title = "Edit"
 items = [
-    { label = "Urungkan", keys = "ctrl+z" },
-    { label = "Ulangi", keys = "ctrl+y" },
+    { label = "Undo", keys = "ctrl+z" },
+    { label = "Redo", keys = "ctrl+y" },
     { label = "-" },
-    { label = "Potong", keys = "ctrl+x" },
-    { label = "Salin", keys = "ctrl+c" },
-    { label = "Tempel", keys = "ctrl+v" },
-    { label = "Pilih semua", keys = "ctrl+a" },
+    { label = "Cut", keys = "ctrl+x" },
+    { label = "Copy", keys = "ctrl+c" },
+    { label = "Paste", keys = "ctrl+v" },
+    { label = "Select All", keys = "ctrl+a" },
     { label = "-" },
-    { label = "Cari di halaman…", keys = "ctrl+f" },
+    { label = "Find in Page…", keys = "ctrl+f" },
 ]
 
 [[profile.menu]]
-title = "Tampilan"
+title = "View"
 items = [
-    { label = "Muat ulang", keys = "ctrl+r" },
+    { label = "Reload", keys = "ctrl+r" },
     { label = "-" },
-    { label = "Perbesar", keys = "ctrl+plus" },
-    { label = "Perkecil", keys = "ctrl+minus" },
-    { label = "Ukuran asli", keys = "ctrl+0" },
-    { label = "Layar penuh", keys = "f11" },
+    { label = "Zoom In", keys = "ctrl+plus" },
+    { label = "Zoom Out", keys = "ctrl+minus" },
+    { label = "Actual Size", keys = "ctrl+0" },
+    { label = "Full Screen", keys = "f11" },
 ]
 
 [[profile.menu]]
 title = "Tab"
 items = [
-    { label = "Tab baru", keys = "ctrl+t" },
-    { label = "Buka lagi tab tertutup", keys = "ctrl+shift+t" },
-    { label = "Tab berikutnya", keys = "ctrl+tab" },
-    { label = "Tab sebelumnya", keys = "ctrl+shift+tab" },
-    { label = "Tutup tab", keys = "ctrl+w" },
+    { label = "New Tab", keys = "ctrl+t" },
+    { label = "Reopen Closed Tab", keys = "ctrl+shift+t" },
+    { label = "Next Tab", keys = "ctrl+tab" },
+    { label = "Previous Tab", keys = "ctrl+shift+tab" },
+    { label = "Close Tab", keys = "ctrl+w" },
     { label = "-" },
-    { label = "Riwayat", keys = "ctrl+h" },
-    { label = "Unduhan", keys = "ctrl+j" },
+    { label = "History", keys = "ctrl+h" },
+    { label = "Downloads", keys = "ctrl+j" },
 ]
 
 [[profile.menu]]
-title = "Jendela"
+title = "Window"
 items = [
-    { label = "Minimalkan", action = "minimize" },
-    { label = "Maksimalkan / pulihkan", action = "maximize" },
+    { label = "Minimize", action = "minimize" },
+    { label = "Maximize / Restore", action = "maximize" },
     { label = "-" },
-    { label = "Tutup jendela", action = "close" },
+    { label = "Close Window", action = "close" },
 ]
 
 # ----- File Explorer -----
@@ -67,83 +67,83 @@ items = [
 apps = ["explorer.exe"]
 
 [[profile.menu]]
-title = "Berkas"
+title = "File"
 items = [
-    { label = "Jendela baru", keys = "ctrl+n" },
-    { label = "Folder baru", keys = "ctrl+shift+n" },
-    { label = "Ubah nama", keys = "f2" },
-    { label = "Properti", keys = "alt+enter" },
+    { label = "New Window", keys = "ctrl+n" },
+    { label = "New Folder", keys = "ctrl+shift+n" },
+    { label = "Rename", keys = "f2" },
+    { label = "Properties", keys = "alt+enter" },
 ]
 
 [[profile.menu]]
 title = "Edit"
 items = [
-    { label = "Urungkan", keys = "ctrl+z" },
+    { label = "Undo", keys = "ctrl+z" },
     { label = "-" },
-    { label = "Potong", keys = "ctrl+x" },
-    { label = "Salin", keys = "ctrl+c" },
-    { label = "Tempel", keys = "ctrl+v" },
-    { label = "Pilih semua", keys = "ctrl+a" },
+    { label = "Cut", keys = "ctrl+x" },
+    { label = "Copy", keys = "ctrl+c" },
+    { label = "Paste", keys = "ctrl+v" },
+    { label = "Select All", keys = "ctrl+a" },
 ]
 
 [[profile.menu]]
-title = "Buka"
+title = "Go"
 items = [
-    { label = "Kembali", keys = "alt+left" },
-    { label = "Maju", keys = "alt+right" },
-    { label = "Folder di atas", keys = "alt+up" },
+    { label = "Back", keys = "alt+left" },
+    { label = "Forward", keys = "alt+right" },
+    { label = "Enclosing Folder", keys = "alt+up" },
     { label = "-" },
-    { label = "Cari…", keys = "ctrl+f" },
+    { label = "Find…", keys = "ctrl+f" },
 ]
 
 [[profile.menu]]
-title = "Jendela"
+title = "Window"
 items = [
-    { label = "Minimalkan", action = "minimize" },
-    { label = "Maksimalkan / pulihkan", action = "maximize" },
+    { label = "Minimize", action = "minimize" },
+    { label = "Maximize / Restore", action = "maximize" },
     { label = "-" },
-    { label = "Tutup jendela", action = "close" },
+    { label = "Close Window", action = "close" },
 ]
 
 # ----- everything else -----
 [[profile]]
 
 [[profile.menu]]
-title = "Berkas"
+title = "File"
 items = [
-    { label = "Baru", keys = "ctrl+n" },
-    { label = "Buka…", keys = "ctrl+o" },
-    { label = "Simpan", keys = "ctrl+s" },
-    { label = "Cetak…", keys = "ctrl+p" },
+    { label = "New", keys = "ctrl+n" },
+    { label = "Open…", keys = "ctrl+o" },
+    { label = "Save", keys = "ctrl+s" },
+    { label = "Print…", keys = "ctrl+p" },
 ]
 
 [[profile.menu]]
 title = "Edit"
 items = [
-    { label = "Urungkan", keys = "ctrl+z" },
-    { label = "Ulangi", keys = "ctrl+y" },
+    { label = "Undo", keys = "ctrl+z" },
+    { label = "Redo", keys = "ctrl+y" },
     { label = "-" },
-    { label = "Potong", keys = "ctrl+x" },
-    { label = "Salin", keys = "ctrl+c" },
-    { label = "Tempel", keys = "ctrl+v" },
-    { label = "Pilih semua", keys = "ctrl+a" },
+    { label = "Cut", keys = "ctrl+x" },
+    { label = "Copy", keys = "ctrl+c" },
+    { label = "Paste", keys = "ctrl+v" },
+    { label = "Select All", keys = "ctrl+a" },
     { label = "-" },
-    { label = "Cari…", keys = "ctrl+f" },
+    { label = "Find…", keys = "ctrl+f" },
 ]
 
 [[profile.menu]]
-title = "Tampilan"
+title = "View"
 items = [
-    { label = "Perbesar", keys = "ctrl+plus" },
-    { label = "Perkecil", keys = "ctrl+minus" },
-    { label = "Layar penuh", keys = "f11" },
+    { label = "Zoom In", keys = "ctrl+plus" },
+    { label = "Zoom Out", keys = "ctrl+minus" },
+    { label = "Full Screen", keys = "f11" },
 ]
 
 [[profile.menu]]
-title = "Jendela"
+title = "Window"
 items = [
-    { label = "Minimalkan", action = "minimize" },
-    { label = "Maksimalkan / pulihkan", action = "maximize" },
+    { label = "Minimize", action = "minimize" },
+    { label = "Maximize / Restore", action = "maximize" },
     { label = "-" },
-    { label = "Tutup jendela", action = "close" },
+    { label = "Close Window", action = "close" },
 ]

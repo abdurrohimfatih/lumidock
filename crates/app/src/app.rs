@@ -972,7 +972,7 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
     if shell::conflicts::mydockfinder_running() {
         log::warn!("MyDockFinder is running; exiting");
         error_box(
-            "MyDockFinder masih berjalan. Keluar dari MyDockFinder dulu, lalu jalankan im-dock lagi.",
+            "MyDockFinder is still running. Quit MyDockFinder first, then start im-dock again.",
         );
         return Ok(());
     }

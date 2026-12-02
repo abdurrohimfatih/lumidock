@@ -433,7 +433,7 @@ impl Launchpad {
             ..area
         };
         let (text, color) = if self.query.is_empty() {
-            ("Cari".to_string(), with_alpha(ink, 130))
+            ("Search".to_string(), with_alpha(ink, 130))
         } else {
             (format!("{}|", self.query), ink)
         };
@@ -468,9 +468,9 @@ impl Launchpad {
 
         if on_page.is_empty() {
             let note = if self.scanned {
-                "Tidak ada hasil"
+                "No Results"
             } else {
-                "Memuat…"
+                "Loading…"
             };
             let area = self.grid.area;
             let rect = Rect {
@@ -502,7 +502,7 @@ impl Launchpad {
         let redact = std::env::var_os("IMDOCK_REDACT").is_some();
         for (index, app) in on_page.into_iter().enumerate() {
             let shown_name = if redact {
-                format!("Aplikasi {}", start + index + 1)
+                format!("App {}", start + index + 1)
             } else {
                 app.name.clone()
             };
@@ -721,10 +721,10 @@ impl Launchpad {
                 };
                 let mut menu = Menu::new();
                 menu.header(app.name.clone());
-                menu.item("Buka", MenuAction::Open);
-                menu.item("Jalankan sebagai administrator", MenuAction::Elevated);
+                menu.item("Open", MenuAction::Open);
+                menu.item("Run as Administrator", MenuAction::Elevated);
                 menu.separator();
-                menu.item("Pertahankan di Dock", MenuAction::Pin);
+                menu.item("Keep in Dock", MenuAction::Pin);
                 self.menu_target = Some(app);
                 let anchor = Anchor {
                     x: x as i32,

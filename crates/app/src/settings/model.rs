@@ -13,10 +13,10 @@ pub enum Page {
 }
 
 pub const PAGES: [(Page, &str); 4] = [
-    (Page::General, "Umum"),
+    (Page::General, "General"),
     (Page::Dock, "Dock"),
     (Page::MenuBar, "Menu Bar"),
-    (Page::Windows, "Jendela"),
+    (Page::Windows, "Windows"),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,15 +80,11 @@ pub enum Value {
 /// Label and the text written to the file.
 pub type Options = &'static [(&'static str, &'static str)];
 
-const THEMES: Options = &[("Otomatis", "auto"), ("Terang", "light"), ("Gelap", "dark")];
-const HIDE: Options = &[
-    ("Tidak", "never"),
-    ("Pintar", "smart"),
-    ("Selalu", "always"),
-];
+const THEMES: Options = &[("Auto", "auto"), ("Light", "light"), ("Dark", "dark")];
+const HIDE: Options = &[("Never", "never"), ("Smart", "smart"), ("Always", "always")];
 const EFFECTS: Options = &[
     ("Genie", "genie"),
-    ("Skala", "scale"),
+    ("Scale", "scale"),
     ("Windows", "system"),
 ];
 
@@ -165,19 +161,19 @@ pub fn rows(page: Page, config: &Config, autostart: bool) -> Vec<Row> {
         Page::General => vec![
             row(
                 Setting::Autostart,
-                "Mulai bersama Windows",
-                "Lewat Task Scheduler",
+                "Start with Windows",
+                "Through Task Scheduler",
                 Toggle(autostart),
             ),
             row(
                 Setting::HideTaskbar,
-                "Sembunyikan taskbar Windows",
-                "Selama im-dock berjalan",
+                "Hide the Windows taskbar",
+                "While im-dock is running",
                 Toggle(config.general.hide_taskbar),
             ),
             row(
                 Setting::Theme,
-                "Tema",
+                "Theme",
                 "",
                 segments(
                     THEMES,
@@ -190,7 +186,7 @@ pub fn rows(page: Page, config: &Config, autostart: bool) -> Vec<Row> {
             ),
             row(
                 Setting::Transparency,
-                "Transparansi kaca",
+                "Glass transparency",
                 "",
                 slider(config.appearance.transparency, 0.0, 1.0, 0.05, ""),
             ),
@@ -198,26 +194,26 @@ pub fn rows(page: Page, config: &Config, autostart: bool) -> Vec<Row> {
         Page::Dock => vec![
             row(
                 Setting::IconSize,
-                "Ukuran ikon",
+                "Icon size",
                 "",
                 slider(config.dock.icon_size, 32.0, 96.0, 4.0, " px"),
             ),
             row(
                 Setting::Magnification,
-                "Pembesaran",
-                "Ikon membesar di bawah kursor",
+                "Magnification",
+                "Icons grow under the pointer",
                 Toggle(config.dock.magnification),
             ),
             row(
                 Setting::MagnifiedSize,
-                "Ukuran pembesaran",
+                "Magnified size",
                 "",
                 slider(config.dock.magnified_size, 32.0, 128.0, 4.0, " px"),
             ),
             row(
                 Setting::AutoHide,
-                "Sembunyi otomatis",
-                "Pintar: saat tertutup jendela",
+                "Auto-hide",
+                "Smart: when a window covers it",
                 segments(
                     HIDE,
                     match config.dock.auto_hide {
@@ -229,51 +225,51 @@ pub fn rows(page: Page, config: &Config, autostart: bool) -> Vec<Row> {
             ),
             row(
                 Setting::IconMask,
-                "Seragamkan bentuk ikon",
+                "Uniform icon shape",
                 "",
                 Toggle(config.dock.icon_mask),
             ),
             row(
                 Setting::ShowTrash,
-                "Tampilkan Recycle Bin",
+                "Show Recycle Bin",
                 "",
                 Toggle(config.dock.show_trash),
             ),
             row(
                 Setting::LaunchpadInDock,
-                "Tampilkan Launchpad",
+                "Show Launchpad",
                 "",
                 Toggle(config.launchpad.show_in_dock),
             ),
             row(
                 Setting::Previews,
-                "Preview jendela",
-                "Saat kursor diam di ikon",
+                "Window previews",
+                "When the pointer rests on an icon",
                 Toggle(config.dock.previews),
             ),
             row(
                 Setting::Peek,
                 "Peek",
-                "Sorot preview untuk melihat",
+                "Hover a preview to see it",
                 Toggle(config.dock.peek),
             ),
         ],
         Page::MenuBar => vec![
             row(
                 Setting::MenuBarEnabled,
-                "Tampilkan menu bar",
+                "Show menu bar",
                 "",
                 Toggle(config.menubar.enabled),
             ),
             row(
                 Setting::BatteryPercent,
-                "Persentase baterai",
+                "Battery percentage",
                 "",
                 Toggle(config.menubar.battery_percent),
             ),
             row(
                 Setting::ShowSearch,
-                "Tombol pencarian",
+                "Search button",
                 "",
                 Toggle(config.menubar.show_search),
             ),
@@ -281,8 +277,8 @@ pub fn rows(page: Page, config: &Config, autostart: bool) -> Vec<Row> {
         Page::Windows => vec![
             row(
                 Setting::MinimizeEffect,
-                "Animasi minimize",
-                "Windows: tanpa DLL",
+                "Minimize animation",
+                "Windows: no DLL",
                 segments(
                     EFFECTS,
                     match config.windows.minimize_effect {
@@ -294,7 +290,7 @@ pub fn rows(page: Page, config: &Config, autostart: bool) -> Vec<Row> {
             ),
             row(
                 Setting::MinimizeMs,
-                "Lama animasi",
+                "Animation length",
                 "",
                 slider(
                     config.windows.minimize_ms as f32,
@@ -306,8 +302,8 @@ pub fn rows(page: Page, config: &Config, autostart: bool) -> Vec<Row> {
             ),
             row(
                 Setting::ShowDesktopGenie,
-                "Animasikan Win+D",
-                "Memasang pemantau keyboard",
+                "Animate Win+D",
+                "Installs a keyboard watch",
                 Toggle(config.windows.animate_show_desktop),
             ),
         ],
@@ -327,7 +323,7 @@ pub fn write(text: &str, setting: Setting, new: Value) -> Result<String, String>
         .entry(section)
         .or_insert_with(|| Item::Table(Table::new()))
         .as_table_mut()
-        .ok_or_else(|| format!("[{section}] bukan sebuah bagian"))?;
+        .ok_or_else(|| format!("[{section}] is not a section"))?;
     let mut item = match new {
         Value::Bool(b) => value(b),
         Value::Text(t) => value(t),

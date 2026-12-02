@@ -90,7 +90,7 @@ impl Snapshot {
     fn connected_network(&self) -> Option<String> {
         let networks = self.wifi.as_ref()?.networks.as_ref().ok()?;
         let found = networks.iter().find(|n| n.connected)?;
-        Some(self.name("Jaringan", 0, &found.name))
+        Some(self.name("Network", 0, &found.name))
     }
 }
 
@@ -122,7 +122,7 @@ fn title(text: &str, switch: Option<(bool, Action)>) -> Widget<Action> {
 fn volume_slider(volume: Volume, open: Option<Action>) -> Widget<Action> {
     Widget::Slider {
         id: SliderId::Volume,
-        title: "Suara",
+        title: "Sound",
         glyph: if volume.muted {
             glyph::MUTE
         } else {
@@ -136,7 +136,7 @@ fn volume_slider(volume: Volume, open: Option<Action>) -> Widget<Action> {
 fn brightness_slider(percent: u8) -> Widget<Action> {
     Widget::Slider {
         id: SliderId::Brightness,
-        title: "Tampilan",
+        title: "Display",
         glyph: glyph::SUN,
         value: f32::from(percent) / 100.0,
         open: Some(Action::Page(Page::Display)),
@@ -146,23 +146,23 @@ fn brightness_slider(percent: u8) -> Widget<Action> {
 fn overview(state: &Snapshot) -> Vec<Widget<Action>> {
     let wifi_on = state.wifi.as_ref().and_then(|w| w.on);
     let wifi_text = match (wifi_on, state.connected_network()) {
-        (Some(false), _) => "Mati".to_string(),
+        (Some(false), _) => "Off".to_string(),
         (_, Some(name)) => name,
         (None, None) if state.wifi.is_none() => "…".to_string(),
-        _ => "Tidak tersambung".to_string(),
+        _ => "Not connected".to_string(),
     };
     let bluetooth_on = state.bluetooth.as_ref().and_then(|b| b.on);
     let bluetooth_text = match &state.bluetooth {
         None => "…".to_string(),
-        Some(b) if b.on.is_none() => "Tidak ada".to_string(),
-        Some(b) if b.on == Some(false) => "Mati".to_string(),
+        Some(b) if b.on.is_none() => "Unavailable".to_string(),
+        Some(b) if b.on == Some(false) => "Off".to_string(),
         Some(b) => match b.devices.iter().filter(|d| d.connected).count() {
-            0 => "Aktif".to_string(),
+            0 => "On".to_string(),
             1 => {
                 let device = b.devices.iter().find(|d| d.connected);
-                device.map_or_else(String::new, |d| state.name("Perangkat", 0, &d.name))
+                device.map_or_else(String::new, |d| state.name("Device", 0, &d.name))
             }
-            n => format!("{n} perangkat"),
+            n => format!("{n} devices"),
         },
     };
     let tile = |glyph, title: &str, subtitle, on: Option<bool>, radio: fn(bool) -> Action, page| {
@@ -198,7 +198,7 @@ fn overview(state: &Snapshot) -> Vec<Widget<Action>> {
         Widget::Rounds(vec![
             Round {
                 glyph: glyph::DARK,
-                caption: "Gelap",
+                caption: "Dark",
                 on: state.dark,
                 action: Action::DarkMode(!state.dark),
             },
@@ -211,13 +211,13 @@ fn overview(state: &Snapshot) -> Vec<Widget<Action>> {
             },
             Round {
                 glyph: glyph::FOCUS,
-                caption: "Fokus",
+                caption: "Focus",
                 on: false,
                 action: Action::Settings("ms-settings:notifications"),
             },
             Round {
                 glyph: glyph::AIRPLANE,
-                caption: "Pesawat",
+                caption: "Airplane",
                 on: false,
                 action: Action::Settings("ms-settings:network-airplanemode"),
             },
@@ -233,11 +233,11 @@ fn overview(state: &Snapshot) -> Vec<Widget<Action>> {
         let title = if media.title.is_empty() {
             "Media".to_string()
         } else {
-            state.name("Lagu", 0, &media.title)
+            state.name("Song", 0, &media.title)
         };
         widgets.push(Widget::Media {
             title,
-            artist: state.name("Artis", 0, &media.artist),
+            artist: state.name("Artist", 0, &media.artist),
             playing: media.playing,
             previous: Action::Media(MediaCommand::Previous),
             toggle: Action::Media(MediaCommand::PlayPause),
@@ -247,19 +247,19 @@ fn overview(state: &Snapshot) -> Vec<Widget<Action>> {
     widgets.push(Widget::Rounds(vec![
         Round {
             glyph: glyph::DISPLAY,
-            caption: "Layar",
+            caption: "Display",
             on: false,
             action: Action::Page(Page::Display),
         },
         Round {
             glyph: glyph::LOCK,
-            caption: "Kunci",
+            caption: "Lock",
             on: false,
             action: Action::Lock,
         },
         Round {
             glyph: glyph::SETTINGS,
-            caption: "Pengaturan",
+            caption: "Settings",
             on: false,
             action: Action::Settings("ms-settings:"),
         },
@@ -269,25 +269,25 @@ fn overview(state: &Snapshot) -> Vec<Widget<Action>> {
 
 fn wifi(state: &Snapshot) -> Vec<Widget<Action>> {
     let Some(wifi) = &state.wifi else {
-        return vec![title("Wi-Fi", None), info("Mencari jaringan…", "")];
+        return vec![title("Wi-Fi", None), info("Searching for networks…", "")];
     };
     let switch = wifi.on.map(|on| (on, Action::WifiRadio(!on)));
     let mut widgets = vec![title("Wi-Fi", switch)];
     match &wifi.networks {
-        _ if wifi.on == Some(false) => widgets.push(info("Wi-Fi mati", "")),
+        _ if wifi.on == Some(false) => widgets.push(info("Wi-Fi is off", "")),
         Err(WifiError::NeedsLocation) => widgets.extend([
-            info("Daftar jaringan butuh izin Location", ""),
+            info("Networks need Location access", ""),
             row(
-                "Buka izin Location…",
+                "Open Location Settings…",
                 "",
                 Action::Settings(LOCATION_SETTINGS),
             ),
         ]),
-        Err(WifiError::NoAdapter) => widgets.push(info("Tidak ada adapter Wi-Fi", "")),
+        Err(WifiError::NoAdapter) => widgets.push(info("No Wi-Fi adapter", "")),
         Err(WifiError::Failed(code)) => {
-            widgets.push(info("Gagal membaca jaringan", format!("kode {code}")))
+            widgets.push(info("Could not read networks", format!("code {code}")))
         }
-        Ok(networks) if networks.is_empty() => widgets.push(info("Tidak ada jaringan", "")),
+        Ok(networks) if networks.is_empty() => widgets.push(info("No networks", "")),
         Ok(networks) => {
             for (index, network) in networks.iter().take(10).enumerate() {
                 let action = match (&network.profile, network.connected) {
@@ -297,7 +297,7 @@ fn wifi(state: &Snapshot) -> Vec<Widget<Action>> {
                 };
                 let lock = if network.secured { "🔒 " } else { "" };
                 widgets.push(Widget::Row {
-                    label: state.name("Jaringan", index, &network.name),
+                    label: state.name("Network", index, &network.name),
                     detail: format!("{lock}{}%", network.signal),
                     checked: network.connected,
                     action: Some(action),
@@ -306,32 +306,26 @@ fn wifi(state: &Snapshot) -> Vec<Widget<Action>> {
         }
     }
     widgets.push(Widget::Section(String::new()));
-    widgets.push(row(
-        "Pengaturan Wi-Fi…",
-        "",
-        Action::Settings(WIFI_SETTINGS),
-    ));
+    widgets.push(row("Wi-Fi Settings…", "", Action::Settings(WIFI_SETTINGS)));
     widgets
 }
 
 fn bluetooth(state: &Snapshot) -> Vec<Widget<Action>> {
     let Some(bluetooth) = &state.bluetooth else {
-        return vec![title("Bluetooth", None), info("Memeriksa…", "")];
+        return vec![title("Bluetooth", None), info("Checking…", "")];
     };
     let switch = bluetooth.on.map(|on| (on, Action::BluetoothRadio(!on)));
     let mut widgets = vec![title("Bluetooth", switch)];
     match bluetooth.on {
-        None => widgets.push(info("Tidak ada Bluetooth", "")),
-        Some(false) => widgets.push(info("Bluetooth mati", "")),
-        Some(true) if bluetooth.devices.is_empty() => {
-            widgets.push(info("Belum ada perangkat terpasang", ""))
-        }
+        None => widgets.push(info("No Bluetooth", "")),
+        Some(false) => widgets.push(info("Bluetooth is off", "")),
+        Some(true) if bluetooth.devices.is_empty() => widgets.push(info("No paired devices", "")),
         Some(true) => {
             for (index, device) in bluetooth.devices.iter().take(10).enumerate() {
                 // Windows offers no way to connect them; its settings page does.
                 widgets.push(Widget::Row {
-                    label: state.name("Perangkat", index, &device.name),
-                    detail: if device.connected { "Tersambung" } else { "" }.into(),
+                    label: state.name("Device", index, &device.name),
+                    detail: if device.connected { "Connected" } else { "" }.into(),
                     checked: device.connected,
                     action: Some(Action::Settings(BLUETOOTH_SETTINGS)),
                 });
@@ -340,7 +334,7 @@ fn bluetooth(state: &Snapshot) -> Vec<Widget<Action>> {
     }
     widgets.push(Widget::Section(String::new()));
     widgets.push(row(
-        "Pengaturan Bluetooth…",
+        "Bluetooth Settings…",
         "",
         Action::Settings(BLUETOOTH_SETTINGS),
     ));
@@ -348,31 +342,27 @@ fn bluetooth(state: &Snapshot) -> Vec<Widget<Action>> {
 }
 
 fn sound(state: &Snapshot) -> Vec<Widget<Action>> {
-    let mut widgets = vec![title("Suara", None)];
+    let mut widgets = vec![title("Sound", None)];
     match state.volume {
         Some(volume) => {
             widgets.push(volume_slider(volume, None));
             widgets.push(row(
-                if volume.muted {
-                    "Bunyikan lagi"
-                } else {
-                    "Bisukan"
-                },
+                if volume.muted { "Unmute" } else { "Mute" },
                 "",
                 Action::Mute,
             ));
         }
-        None => widgets.push(info("Tidak ada perangkat keluaran", "")),
+        None => widgets.push(info("No output device", "")),
     }
     if !state.outputs.is_empty() {
-        widgets.push(Widget::Section("Keluaran".into()));
+        widgets.push(Widget::Section("Output".into()));
         widgets.extend(
             state
                 .outputs
                 .iter()
                 .enumerate()
                 .map(|(index, output)| Widget::Row {
-                    label: state.name("Keluaran", index, &output.name),
+                    label: state.name("Output", index, &output.name),
                     detail: String::new(),
                     checked: output.current,
                     action: Some(Action::Output(output.id.clone())),
@@ -381,42 +371,42 @@ fn sound(state: &Snapshot) -> Vec<Widget<Action>> {
     }
     widgets.push(Widget::Section(String::new()));
     widgets.push(row(
-        "Pengaturan suara…",
+        "Sound Settings…",
         "",
         Action::Settings("ms-settings:sound"),
     ));
     widgets
 }
 
-/// "1 j 25 mnt"
+/// "1 hr 25 min"
 pub fn duration_text(seconds: u32) -> String {
     let minutes = seconds / 60;
     match (minutes / 60, minutes % 60) {
-        (0, m) => format!("{m} mnt"),
-        (h, m) => format!("{h} j {m} mnt"),
+        (0, m) => format!("{m} min"),
+        (h, m) => format!("{h} hr {m} min"),
     }
 }
 
 fn battery(state: &Snapshot) -> Vec<Widget<Action>> {
-    let mut widgets = vec![title("Baterai", None)];
+    let mut widgets = vec![title("Battery", None)];
     match state.battery {
         Some(battery) => {
             let source = match (battery.plugged_in, battery.charging) {
-                (true, true) => "Mengisi daya",
-                (true, false) => "Adaptor",
-                (false, _) => "Baterai",
+                (true, true) => "Charging",
+                (true, false) => "Power adapter",
+                (false, _) => "Battery",
             };
-            widgets.push(info("Daya tersisa", format!("{}%", battery.percent)));
-            widgets.push(info("Sumber daya", source));
+            widgets.push(info("Charge", format!("{}%", battery.percent)));
+            widgets.push(info("Power source", source));
             if let Some(seconds) = state.remaining.filter(|_| !battery.plugged_in) {
-                widgets.push(info("Perkiraan habis", duration_text(seconds)));
+                widgets.push(info("Time remaining", duration_text(seconds)));
             }
         }
-        None => widgets.push(info("PC ini tidak memakai baterai", "")),
+        None => widgets.push(info("This PC has no battery", "")),
     }
     widgets.push(Widget::Section(String::new()));
     widgets.push(row(
-        "Mode daya & baterai…",
+        "Power & Battery Settings…",
         "",
         Action::Settings("ms-settings:powersleep"),
     ));
@@ -424,7 +414,7 @@ fn battery(state: &Snapshot) -> Vec<Widget<Action>> {
 }
 
 fn display(state: &Snapshot) -> Vec<Widget<Action>> {
-    let mut widgets = vec![title("Layar", None)];
+    let mut widgets = vec![title("Display", None)];
     if let Some(percent) = state.brightness {
         let mut slider = brightness_slider(percent);
         if let Widget::Slider { open, .. } = &mut slider {
@@ -432,20 +422,24 @@ fn display(state: &Snapshot) -> Vec<Widget<Action>> {
         }
         widgets.push(slider);
     }
-    widgets.push(Widget::Section("Proyeksikan".into()));
+    widgets.push(Widget::Section("Project".into()));
     widgets.extend([
-        row("Layar PC saja", "", Action::Project(Projection::ThisScreen)),
-        row("Duplikat", "", Action::Project(Projection::Duplicate)),
-        row("Perluas", "", Action::Project(Projection::Extend)),
         row(
-            "Layar kedua saja",
+            "PC screen only",
+            "",
+            Action::Project(Projection::ThisScreen),
+        ),
+        row("Duplicate", "", Action::Project(Projection::Duplicate)),
+        row("Extend", "", Action::Project(Projection::Extend)),
+        row(
+            "Second screen only",
             "",
             Action::Project(Projection::OtherScreen),
         ),
     ]);
     widgets.push(Widget::Section(String::new()));
     widgets.push(row(
-        "Pengaturan layar…",
+        "Display Settings…",
         "",
         Action::Settings("ms-settings:display"),
     ));
@@ -577,8 +571,8 @@ mod tests {
 
     #[test]
     fn durations_read_naturally() {
-        assert_eq!(duration_text(59), "0 mnt");
-        assert_eq!(duration_text(25 * 60), "25 mnt");
-        assert_eq!(duration_text(3600 + 25 * 60), "1 j 25 mnt");
+        assert_eq!(duration_text(59), "0 min");
+        assert_eq!(duration_text(25 * 60), "25 min");
+        assert_eq!(duration_text(3600 + 25 * 60), "1 hr 25 min");
     }
 }

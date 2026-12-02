@@ -338,7 +338,7 @@ impl Preview {
             if !self.register(window.hwnd, card.picture) {
                 self.label(
                     gfx,
-                    "Tanpa pratinjau",
+                    "No preview",
                     font(Face::Text, 11.0),
                     Color {
                         A: 140,

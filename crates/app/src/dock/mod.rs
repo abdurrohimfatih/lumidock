@@ -1907,39 +1907,34 @@ impl Dock {
     fn menu_entries(&self, index: Option<usize>) -> Menu<Action> {
         let mut menu = Menu::new();
         let Some(entry) = index.map(|i| &self.items[i]) else {
-            menu.item("Tambah separator", Action::AddSeparator);
+            menu.item("Add Separator", Action::AddSeparator);
             menu.separator();
-            menu.item("Pengaturan…", Action::EditConfig);
-            menu.item("Daftar pin (dock.toml)", Action::EditPins);
+            menu.item("Settings…", Action::EditConfig);
+            menu.item("Pinned Items (dock.toml)", Action::EditPins);
             menu.separator();
-            menu.item_with(
-                "Keluar im-dock",
-                "Ctrl+Alt+Shift+Q",
-                true,
-                Some(Action::Quit),
-            );
+            menu.item_with("Quit im-dock", "Ctrl+Alt+Shift+Q", true, Some(Action::Quit));
             return menu;
         };
         match entry.kind {
             Kind::Launchpad => {
-                menu.item("Buka Launchpad", Action::Open);
-                menu.item("Pengaturan…", Action::EditConfig);
+                menu.item("Open Launchpad", Action::Open);
+                menu.item("Settings…", Action::EditConfig);
             }
             Kind::Trash => {
-                menu.item("Buka", Action::Open);
+                menu.item("Open", Action::Open);
                 let full = !self.trash_empty;
-                menu.item_with("Kosongkan Recycle Bin…", "", full, Some(Action::EmptyTrash));
+                menu.item_with("Empty Recycle Bin…", "", full, Some(Action::EmptyTrash));
             }
             Kind::Separator => {
                 if entry.pin.is_some() {
-                    menu.item("Hapus separator", Action::Remove);
+                    menu.item("Remove Separator", Action::Remove);
                 } else {
                     return self.menu_entries(None);
                 }
             }
             Kind::Folder => {
-                menu.item("Buka", Action::Open);
-                menu.item("Hapus dari Dock", Action::Remove);
+                menu.item("Open", Action::Open);
+                menu.item("Remove from Dock", Action::Remove);
             }
             Kind::App => {
                 for window in entry.windows.iter().take(12) {
@@ -1947,26 +1942,26 @@ impl Dock {
                 }
                 menu.separator();
                 let open = if entry.windows.is_empty() {
-                    "Buka"
+                    "Open"
                 } else {
-                    "Buka jendela baru"
+                    "New Window"
                 };
                 menu.item(open, Action::NewInstance);
                 let store_app = self
                     .app_pin(index.unwrap_or_default())
                     .is_some_and(|app| app.target.starts_with(APPS_FOLDER));
                 if !store_app {
-                    menu.item("Jalankan sebagai administrator", Action::Elevated);
+                    menu.item("Run as Administrator", Action::Elevated);
                 }
-                menu.item("Buka lokasi file", Action::Reveal);
+                menu.item("Show File Location", Action::Reveal);
                 menu.separator();
                 if entry.pin.is_some() {
-                    menu.item("Hapus dari Dock", Action::Remove);
+                    menu.item("Remove from Dock", Action::Remove);
                 } else {
-                    menu.item("Pertahankan di Dock", Action::Keep);
+                    menu.item("Keep in Dock", Action::Keep);
                 }
                 if !entry.windows.is_empty() {
-                    menu.item("Tutup semua jendela", Action::CloseAll);
+                    menu.item("Close All Windows", Action::CloseAll);
                 }
             }
         }

@@ -1025,32 +1025,27 @@ impl MenuBar {
     fn system_menu() -> Menu<Action> {
         use session::Action as Session;
         let mut menu = Menu::new();
-        menu.item("Tentang PC Ini", Action::Open("ms-settings:about"));
+        menu.item("About This PC", Action::Open("ms-settings:about"));
         menu.separator();
-        menu.item("Pengaturan Sistem…", Action::Open("ms-settings:"));
+        menu.item("System Settings…", Action::Open("ms-settings:"));
         menu.item("Microsoft Store…", Action::Open("ms-windows-store:"));
         menu.item("Task Manager", Action::Open("taskmgr.exe"));
         menu.item("Launchpad", Action::Launchpad);
         menu.separator();
-        menu.item("Tidur", Action::Session(Session::Sleep));
-        menu.item("Mulai ulang…", Action::Session(Session::Restart));
-        menu.item("Matikan…", Action::Session(Session::ShutDown));
+        menu.item("Sleep", Action::Session(Session::Sleep));
+        menu.item("Restart…", Action::Session(Session::Restart));
+        menu.item("Shut Down…", Action::Session(Session::ShutDown));
         menu.separator();
         menu.item_with(
-            "Kunci layar",
+            "Lock Screen",
             "Win+L",
             true,
             Some(Action::Session(Session::Lock)),
         );
-        menu.item("Keluar akun…", Action::Session(Session::SignOut));
+        menu.item("Sign Out…", Action::Session(Session::SignOut));
         menu.separator();
-        menu.item("Pengaturan im-dock…", Action::EditConfig);
-        menu.item_with(
-            "Keluar im-dock",
-            "Ctrl+Alt+Shift+Q",
-            true,
-            Some(Action::Quit),
-        );
+        menu.item("im-dock Settings…", Action::EditConfig);
+        menu.item_with("Quit im-dock", "Ctrl+Alt+Shift+Q", true, Some(Action::Quit));
         menu
     }
 
@@ -1059,16 +1054,16 @@ impl MenuBar {
         let known = self.active.window != 0;
         menu.header(self.active.name.clone());
         menu.item_with(
-            "Jendela baru",
+            "New Window",
             "",
             !self.active.exe.is_empty(),
             Some(Action::NewInstance),
         );
         menu.separator();
-        menu.item_with("Minimalkan", "", known, Some(Action::Minimize));
-        menu.item_with("Tutup jendela", "Alt+F4", known, Some(Action::Close));
+        menu.item_with("Minimize", "", known, Some(Action::Minimize));
+        menu.item_with("Close Window", "Alt+F4", known, Some(Action::Close));
         menu.item_with(
-            format!("Keluar dari {}", self.active.name),
+            format!("Quit {}", self.active.name),
             "",
             known,
             Some(Action::CloseAll),
@@ -1271,9 +1266,9 @@ fn shortcut_label(keys: &str) -> String {
 fn confirm_and_perform(action: session::Action) {
     use session::Action as Session;
     let question = match action {
-        Session::Restart => Some(w!("Mulai ulang komputer sekarang?")),
-        Session::ShutDown => Some(w!("Matikan komputer sekarang?")),
-        Session::SignOut => Some(w!("Keluar dari akun sekarang?")),
+        Session::Restart => Some(w!("Restart the computer now?")),
+        Session::ShutDown => Some(w!("Shut down the computer now?")),
+        Session::SignOut => Some(w!("Sign out now?")),
         Session::Lock | Session::Sleep => None,
     };
     if let Some(question) = question {

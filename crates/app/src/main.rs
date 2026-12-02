@@ -41,7 +41,7 @@ fn main() {
             }
             if let Err(e) = app::run() {
                 log::error!("fatal: {e}");
-                app::error_box(&format!("im-dock berhenti karena error:\n{e}"));
+                app::error_box(&format!("im-dock stopped because of an error:\n{e}"));
                 std::process::exit(1);
             }
         }

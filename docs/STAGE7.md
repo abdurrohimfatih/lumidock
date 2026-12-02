@@ -2,8 +2,8 @@
 
 ## Jendela Settings
 
-- Dibuka dari menu logo, menu klik kanan Dock ("Pengaturan…"), atau `im-dock.exe --settings`
-- Tab Umum, Dock, Menu Bar, Jendela; tombol membuka `config.toml`
+- Dibuka dari menu logo, menu klik kanan Dock ("Settings…"), atau `im-dock.exe --settings`
+- Tab General, Dock, Menu Bar, Windows; tombol membuka `config.toml`
 - Hanya mengubah `config.toml` (dengan `toml_edit`, komentar dan susunan tetap); program
   menerapkannya lewat pemantau folder yang sudah ada. Slider ditulis saat dilepas
 - Yang tidak ada di jendela (format jam, tinggi menu bar, daftar yang disembunyikan,

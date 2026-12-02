@@ -77,7 +77,7 @@ try {
     Start-Process $exe -ArgumentList '--settings' -Wait
     Start-Sleep -Milliseconds 1500
     Assert-That 'opens from the command line' (Test-Visible 'ImDock.Settings')
-    # The "Dock" tab, then the "Tampilkan Recycle Bin" switch (sixth row).
+    # The "Dock" tab, then the "Show Recycle Bin" switch (sixth row).
     Click-Settings 184 59
     Start-Sleep -Milliseconds 500
     $reloads = Measure-Log 'config reloaded'

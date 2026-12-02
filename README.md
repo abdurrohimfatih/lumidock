@@ -15,7 +15,7 @@ Tutup MyDockFinder dulu.
 
 Pertama kali: `rustup target add i686-pc-windows-msvc` (untuk aplikasi 32-bit).
 
-Pengaturan: menu logo > Pengaturan im-dock, atau `im-dock.exe --settings`. Mulai bersama
+Pengaturan: menu logo > im-dock Settings, atau `im-dock.exe --settings`. Mulai bersama
 Windows dinyalakan di sana (atau `im-dock.exe --autostart on`); matikan autostart
 MyDockFinder.
 
@@ -31,7 +31,7 @@ Agar `Win+D` dan `Win+M` juga beranimasi, im-dock memantau keyboard: semua ketik
 pemantaunya, yang hanya memeriksa dua pintasan itu dan tidak menyimpan apa pun. Matikan
 dengan `animate_show_desktop = false` di bagian `[windows]`.
 
-Keluar: menu logo > Keluar im-dock, atau `Ctrl+Alt+Shift+Q`, atau `im-dock.exe --quit`.
+Keluar: menu logo > Quit im-dock, atau `Ctrl+Alt+Shift+Q`, atau `im-dock.exe --quit`.
 
 Kalau taskbar Windows tidak muncul lagi: `.\target\release\im-dock.exe --restore-taskbar`
 

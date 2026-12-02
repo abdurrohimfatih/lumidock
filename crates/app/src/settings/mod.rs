@@ -461,12 +461,12 @@ impl Settings {
         if setting == Setting::Autostart {
             if let Err(e) = shell::autostart::set(value == Value::Bool(true)) {
                 log::error!("autostart: {e}");
-                self.problem = Some("Gagal mengubah autostart (lihat log)".into());
+                self.problem = Some("Could not change autostart (see the log)".into());
             }
             self.autostart = shell::autostart::enabled();
         } else if let Err(e) = self.save(setting, value) {
             log::warn!("settings not saved: {e}");
-            self.problem = Some("config.toml tidak bisa disimpan: perbaiki isinya dulu".into());
+            self.problem = Some("config.toml cannot be saved: fix its contents first".into());
         }
         self.render(gfx)
     }
@@ -552,7 +552,7 @@ impl Settings {
         )?;
         self.text(
             gfx,
-            "Pengaturan im-dock",
+            "im-dock Settings",
             plan.title,
             14.0,
             true,
@@ -637,7 +637,7 @@ impl Settings {
         self.fill(gfx, plan.open_file, px(8.0), well)?;
         self.text(
             gfx,
-            "Buka config.toml",
+            "Open config.toml",
             plan.open_file,
             12.0,
             false,
@@ -660,7 +660,7 @@ impl Settings {
                     B: 80,
                 },
             ),
-            None => ("Perubahan langsung berlaku", faint),
+            None => ("Changes apply immediately", faint),
         };
         self.text(gfx, message, note, 11.0, false, color, Align::Left)
     }
