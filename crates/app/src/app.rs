@@ -348,7 +348,7 @@ impl App {
         self.dock.configure(
             &self.gfx,
             self.config.dock.clone(),
-            self.theme,
+            self.theme.tinted(&self.config.dock.color),
             self.config.launchpad.show_in_dock,
         )
     }
@@ -356,14 +356,15 @@ impl App {
     /// Creates, reconfigures or removes the menu bar to match the settings.
     fn configure_bar(&mut self) -> Result<()> {
         let settings = self.config.menubar.clone();
+        let bar_theme = self.theme.tinted(&settings.color);
         match &mut self.bar {
-            Some(bar) if settings.enabled => bar.configure(&self.gfx, settings, self.theme),
+            Some(bar) if settings.enabled => bar.configure(&self.gfx, settings, bar_theme),
             Some(_) => {
                 self.bar = None;
                 Ok(())
             }
             None if settings.enabled => {
-                self.bar = Some(new_bar(&self.gfx, self.controller, settings, self.theme)?);
+                self.bar = Some(new_bar(&self.gfx, self.controller, settings, bar_theme)?);
                 Ok(())
             }
             None => Ok(()),
@@ -575,7 +576,10 @@ impl App {
             self.config.clone(),
             scale,
             primary_screen(),
-        )
+        )?;
+        // Our own windows raise no events for the dock.
+        self.soon(TIMER_REFRESH, 120);
+        Ok(())
     }
 
     // ----- launchpad -----
@@ -731,7 +735,14 @@ impl App {
             Command::ToggleLaunchpad => self.toggle_launchpad(),
             Command::AppsLoaded => self.launchpad.loaded(&self.gfx),
             Command::Animating(animating) => self.dock.hold_visible(animating),
-            Command::Settings(event) => self.settings.handle(&self.gfx, event),
+            Command::Settings(event) => {
+                let was_open = self.settings.is_open();
+                let result = self.settings.handle(&self.gfx, event);
+                if was_open != self.settings.is_open() {
+                    self.soon(TIMER_REFRESH, 120);
+                }
+                result
+            }
             Command::OpenSettings => self.open_settings(),
             Command::SystemReplies => self.panel.collect(&self.gfx),
             Command::WindowsChanged => {
@@ -1010,9 +1021,14 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
     // The bar is optional: without it the dock still works. It reserves its strip
     // before the dock measures the screen.
     let bar = if config.menubar.enabled {
-        new_bar(&gfx, controller, config.menubar.clone(), theme)
-            .inspect_err(|e| log::error!("no menu bar: {e}"))
-            .ok()
+        new_bar(
+            &gfx,
+            controller,
+            config.menubar.clone(),
+            theme.tinted(&config.menubar.color),
+        )
+        .inspect_err(|e| log::error!("no menu bar: {e}"))
+        .ok()
     } else {
         None
     };
@@ -1020,7 +1036,7 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
         &gfx,
         controller,
         config.dock.clone(),
-        theme,
+        theme.tinted(&config.dock.color),
         pins,
         config.launchpad.show_in_dock,
     )?;

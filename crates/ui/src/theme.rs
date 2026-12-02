@@ -1,6 +1,6 @@
 //! Colours derived from the user's appearance settings.
 
-use common::config::{Appearance, ThemeMode};
+use common::config::{Appearance, ThemeMode, parse_color};
 use windows::UI::Color;
 use windows::UI::ViewManagement::{UIColorType, UISettings};
 use windows::Win32::System::Registry::*;
@@ -11,6 +11,10 @@ pub struct Theme {
     pub dark: bool,
     pub tint: Color,
     pub text: Color,
+    /// Blur added to the system's own, as a standard deviation in pixels; 0 adds none.
+    pub blur: f32,
+    /// Whether the blurred desktop shows behind the tint at all.
+    pub backdrop: bool,
 }
 
 pub fn system_prefers_dark() -> bool {
@@ -41,6 +45,14 @@ pub fn system_accent() -> Color {
     })
 }
 
+/// The blur at the right end of the slider.
+const MAX_BLUR: f32 = 24.0;
+
+/// Perceived brightness from 0 to 1 (Rec. 601 weights, on the stored values).
+fn luminance(r: u8, g: u8, b: u8) -> f32 {
+    (0.299 * f32::from(r) + 0.587 * f32::from(g) + 0.114 * f32::from(b)) / 255.0
+}
+
 impl Theme {
     pub fn resolve(appearance: &Appearance, system_dark: bool) -> Self {
         let dark = match appearance.theme {
@@ -50,6 +62,12 @@ impl Theme {
         };
         // 0.0 transparency keeps 85 % of the tint, 1.0 keeps 15 %.
         let alpha = ((0.85 - 0.70 * appearance.transparency.clamp(0.0, 1.0)) * 255.0).round() as u8;
+        // Without transparency the glass is solid.
+        let alpha = if appearance.transparency_enabled {
+            alpha
+        } else {
+            255
+        };
         let (tint, text) = if dark {
             (
                 Color {
@@ -81,7 +99,48 @@ impl Theme {
                 },
             )
         };
-        Self { dark, tint, text }
+        Self {
+            dark,
+            tint,
+            text,
+            blur: MAX_BLUR * appearance.blur.clamp(0.0, 1.0),
+            backdrop: appearance.blur_enabled,
+        }
+    }
+
+    /// The same theme with the glass tinted `color` (`#RRGGBB`); an empty or unreadable
+    /// one changes nothing. The tint keeps its see-through amount, and the text turns dark
+    /// or light to stay readable on the new colour.
+    pub fn tinted(self, color: &str) -> Self {
+        let Some([r, g, b]) = parse_color(color) else {
+            return self;
+        };
+        let light = luminance(r, g, b) > 0.55;
+        let text = if light {
+            Color {
+                A: 235,
+                R: 20,
+                G: 20,
+                B: 24,
+            }
+        } else {
+            Color {
+                A: 242,
+                R: 255,
+                G: 255,
+                B: 255,
+            }
+        };
+        Self {
+            tint: Color {
+                A: self.tint.A,
+                R: r,
+                G: g,
+                B: b,
+            },
+            text,
+            ..self
+        }
     }
 }
 
@@ -93,6 +152,7 @@ mod tests {
         Appearance {
             theme,
             transparency,
+            ..Appearance::default()
         }
     }
 
@@ -109,5 +169,56 @@ mod tests {
         let alpha = |t| Theme::resolve(&appearance(ThemeMode::Dark, t), true).tint.A;
         assert_eq!((alpha(0.0), alpha(1.0)), (217, 38));
         assert!(alpha(0.25) > alpha(0.75));
+    }
+
+    #[test]
+    fn the_toggles_make_the_glass_solid_and_unblurred() {
+        let with = |transparency_enabled, blur_enabled| {
+            let appearance = Appearance {
+                transparency_enabled,
+                blur_enabled,
+                ..appearance(ThemeMode::Dark, 0.5)
+            };
+            Theme::resolve(&appearance, true)
+        };
+        let normal = with(true, true);
+        assert!(normal.tint.A < 255 && normal.backdrop);
+        assert_eq!(with(false, true).tint.A, 255);
+        assert!(!with(true, false).backdrop);
+        // A colour keeps both.
+        assert_eq!(with(false, true).tinted("#1E64E6").tint.A, 255);
+    }
+
+    #[test]
+    fn blur_grows_along_the_slider() {
+        let blur = |b| {
+            let appearance = Appearance {
+                blur: b,
+                ..appearance(ThemeMode::Dark, 0.5)
+            };
+            Theme::resolve(&appearance, true).blur
+        };
+        assert_eq!((blur(0.0), blur(1.0)), (0.0, MAX_BLUR));
+        assert_eq!(blur(5.0), MAX_BLUR);
+        assert!(blur(0.25) < blur(0.75));
+    }
+
+    #[test]
+    fn a_colour_replaces_the_tint_but_keeps_its_see_through_amount() {
+        let plain = Theme::resolve(&appearance(ThemeMode::Dark, 0.5), true);
+        let blue = plain.tinted("#1E64E6");
+        assert_eq!((blue.tint.R, blue.tint.G, blue.tint.B), (0x1E, 0x64, 0xE6));
+        assert_eq!(blue.tint.A, plain.tint.A);
+        assert!(blue.dark);
+        // Unusable colours leave the theme alone.
+        assert_eq!(plain.tinted(""), plain);
+        assert_eq!(plain.tinted("blue"), plain);
+    }
+
+    #[test]
+    fn text_stays_readable_on_light_and_dark_colours() {
+        let theme = Theme::resolve(&appearance(ThemeMode::Dark, 0.5), true);
+        assert_eq!(theme.tinted("#F5E663").text.R, 20);
+        assert_eq!(theme.tinted("#1E2A78").text.R, 255);
     }
 }

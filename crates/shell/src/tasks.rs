@@ -47,6 +47,9 @@ const SHELL_CLASSES: [&str; 5] = [
     "Windows.UI.Core.CoreWindow",
 ];
 
+/// Windows of this program that are listed like those of any application.
+const LISTED_OWN_CLASSES: [&str; 1] = ["ImDock.Settings"];
+
 /// The rules the Windows taskbar follows.
 pub fn is_app_window(facts: &WindowFacts) -> bool {
     let has = |style: WINDOW_EX_STYLE| facts.ex_style & style.0 != 0;
@@ -213,7 +216,8 @@ impl Scanner {
             }
             let mut pid = 0;
             unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
-            if pid == own {
+            // Our own windows are not apps, except the one the user opens as a window.
+            if pid == own && !LISTED_OWN_CLASSES.contains(&class_of(hwnd).as_str()) {
                 continue;
             }
             let key = hwnd.0 as isize;

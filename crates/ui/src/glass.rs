@@ -3,6 +3,7 @@
 //! The glass may be smaller than the window: content (a magnified icon) can reach beyond
 //! it. [`GlassWindow::set_clickable`] decides which part of the window takes the mouse.
 
+use std::cell::Cell;
 use std::time::Duration;
 
 use windows::UI::Color;
@@ -40,6 +41,9 @@ pub struct Area {
 
 pub struct GlassWindow {
     hwnd: HWND,
+    compositor: Compositor,
+    /// The extra blur the backdrop brush was made with.
+    blur: Cell<f32>,
     /// Everything; moving it slides the window's whole appearance.
     stage: ContainerVisual,
     glass: ContainerVisual,
@@ -49,6 +53,12 @@ pub struct GlassWindow {
     tint_color: CompositionColorBrush,
     edge: ShapeVisual,
     edge_geometry: CompositionRoundedRectangleGeometry,
+    stroke: CompositionSpriteShape,
+    /// The bright highlight, which is the outline unless a colour is chosen.
+    gradient: CompositionLinearGradientBrush,
+    edge_width: Cell<f32>,
+    /// Width, height and corner radius of the glass as last set.
+    shape: Cell<(f32, f32, f32)>,
     content: ContainerVisual,
     glides: Option<(ImplicitAnimationCollection, ImplicitAnimationCollection)>,
     _target: DesktopWindowTarget,
@@ -122,7 +132,7 @@ impl GlassWindow {
         glass.SetClip(&c.CreateGeometricClipWithGeometry(&clip)?)?;
 
         let backdrop = c.CreateSpriteVisual()?;
-        match vivid_backdrop(c, SATURATION) {
+        match vivid_backdrop(c, SATURATION, 0.0) {
             Ok(brush) => backdrop.SetBrush(&brush)?,
             Err(e) => {
                 log::warn!("saturation effect unavailable ({e}); using the plain backdrop");
@@ -165,6 +175,8 @@ impl GlassWindow {
 
         Ok(Self {
             hwnd,
+            compositor: c.clone(),
+            blur: Cell::new(0.0),
             stage,
             glass,
             clip,
@@ -173,6 +185,10 @@ impl GlassWindow {
             tint_color,
             edge,
             edge_geometry,
+            stroke,
+            gradient,
+            edge_width: Cell::new(EDGE_WIDTH),
+            shape: Cell::new((0.0, 0.0, 0.0)),
             content,
             glides: None,
             _target: target,
@@ -257,16 +273,37 @@ impl GlassWindow {
         };
         self.clip.SetSize(size)?;
         self.clip.SetCornerRadius(corner)?;
-        let half = EDGE_WIDTH / 2.0;
+        self.shape.set((size.X, size.Y, radius));
+        self.place_edge()
+    }
+
+    /// Puts the outline just inside the edge of the glass, whatever its width.
+    fn place_edge(&self) -> Result<()> {
+        let (width, height, radius) = self.shape.get();
+        let line = self.edge_width.get();
+        let half = line / 2.0;
         self.edge_geometry.SetOffset(Vector2 { X: half, Y: half })?;
         self.edge_geometry.SetSize(Vector2 {
-            X: size.X - EDGE_WIDTH,
-            Y: size.Y - EDGE_WIDTH,
+            X: (width - line).max(0.0),
+            Y: (height - line).max(0.0),
         })?;
         self.edge_geometry.SetCornerRadius(Vector2 {
             X: (radius - half).max(0.0),
             Y: (radius - half).max(0.0),
         })
+    }
+
+    /// The outline's thickness in pixels and colour; without a colour, the bright highlight.
+    pub fn set_edge_style(&self, width: f32, color: Option<Color>) -> Result<()> {
+        self.edge_width.set(width);
+        self.stroke.SetStrokeThickness(width)?;
+        match color {
+            Some(color) => self
+                .stroke
+                .SetStrokeBrush(&self.compositor.CreateColorBrushWithColor(color)?)?,
+            None => self.stroke.SetStrokeBrush(&self.gradient)?,
+        }
+        self.place_edge()
     }
 
     /// Shifts everything down by `dy` pixels (used to tuck the dock off screen).
@@ -306,7 +343,28 @@ impl GlassWindow {
     }
 
     pub fn set_theme(&self, theme: &Theme) -> Result<()> {
+        self.backdrop.SetIsVisible(theme.backdrop)?;
+        if theme.blur != self.blur.get() {
+            // The amount of blur is part of the effect, so a new brush is made.
+            match vivid_backdrop(&self.compositor, SATURATION, theme.blur) {
+                Ok(brush) => {
+                    self.backdrop.SetBrush(&brush)?;
+                    self.blur.set(theme.blur);
+                }
+                Err(e) => log::warn!("blur unavailable ({e}); keeping the previous backdrop"),
+            }
+        }
         self.tint_color.SetColor(theme.tint)
+    }
+
+    /// Makes the window count as an application window, with this name, for the dock and
+    /// Alt+Tab; windows of ours are otherwise tool windows nobody lists.
+    pub fn set_listed(&self, title: &str) {
+        unsafe {
+            let style = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
+            SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, style | WS_EX_APPWINDOW.0 as isize);
+            let _ = SetWindowTextW(self.hwnd, &HSTRING::from(title));
+        }
     }
 
     pub fn set_visible(&self, visible: bool) {

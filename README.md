@@ -37,6 +37,16 @@ nama program (`explorer.png` untuk `explorer.exe`), dengan varian `_dark` untuk 
 program yang tidak ada di tema tetap memakai ikon aslinya, dan ikon yang Anda pilih sendiri di
 `dock.toml` didahulukan. Selain `auto`, isinya bisa nama tema atau path folder berisi PNG.
 
+Settings > Glass memuat semua pengaturan kaca. Toggle Transparent glass (mati = kaca pekat) dan
+Blur (mati = tanpa backdrop kabur, desktop tampak tajam di balik warna); slider Color transparency
+(pekat/beningnya warna latar) dan Blur amount (`[appearance] blur`, 0.0-1.0). Blur menambah kekaburan di atas blur bawaan Windows, jadi
+0.0 sama dengan blur bawaan; Windows tidak menyediakan cara menguranginya.
+
+Warna kaca Dock dan menu bar: Settings > Glass > Dock color / Menu bar color (Default, Blue,
+Purple, Pink, Green), atau `color = "#RRGGBB"` di bagian `[dock]` dan `[menubar]` untuk warna
+lain. Kosong = warna tema. Pekat/beningnya tetap mengikuti slider transparansi; teks otomatis
+gelap atau terang mengikuti warna.
+
 Keluar: menu logo > Quit im-dock, atau `Ctrl+Alt+Shift+Q`, atau `im-dock.exe --quit`.
 
 Kalau taskbar Windows tidak muncul lagi: `.\target\release\im-dock.exe --restore-taskbar`
@@ -77,3 +87,8 @@ cargo test -p system --test hardware -- --ignored --nocapture --test-threads=1
 lihat [docs/STAGE0.md](docs/STAGE0.md)).
 
 Toolchain MSVC dipilih dengan `rustup override`. Jangan menambah `rust-toolchain.toml`.
+
+Garis tepi Dock: Settings > Glass > Dock outline (nyala/mati), Outline color, dan Outline thickness,
+atau `border`, `border_color` ("#RRGGBB"; kosong = kilau putih bawaan), dan `border_width`
+(0.5-4 piksel) di bagian `[dock]`. Toggle kaca: `transparency_enabled` dan `blur_enabled` di
+bagian `[appearance]`.

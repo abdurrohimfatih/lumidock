@@ -246,9 +246,13 @@ pub struct Settings {
     owner: HWND,
 }
 
+/// Also the name the dock shows for it.
+pub const WINDOW_TITLE: &str = "im-dock Settings";
+
 impl Settings {
     pub fn new(gfx: &Gfx, owner: HWND, theme: Theme) -> Result<Self> {
         let window = GlassWindow::new_focusable(gfx, w!("ImDock.Settings"), Some(settings_proc))?;
+        window.set_listed(WINDOW_TITLE);
         let canvas = gfx.compositor.CreateContainerVisual()?;
         window.content().Children()?.InsertAtTop(&canvas)?;
         Ok(Self {
@@ -326,6 +330,10 @@ impl Settings {
         }
         log::info!("settings open");
         Ok(())
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open
     }
 
     pub fn close(&mut self) {
@@ -448,6 +456,8 @@ impl Settings {
         let c = &mut self.config;
         match setting {
             Setting::Transparency => c.appearance.transparency = new,
+            Setting::Blur => c.appearance.blur = new,
+            Setting::BorderWidth => c.dock.border_width = new,
             Setting::IconSize => c.dock.icon_size = new,
             Setting::MagnifiedSize => c.dock.magnified_size = new,
             Setting::MinimizeMs => c.windows.minimize_ms = new as u32,
@@ -765,6 +775,8 @@ impl Settings {
                 self.fill(gfx, circle, knob / 2.0, white)?;
                 let shown = if range.max <= 1.0 {
                     format!("{}%", (value * 100.0).round())
+                } else if range.step < 1.0 {
+                    format!("{value:.2}{unit}")
                 } else {
                     format!("{}{unit}", value.round())
                 };

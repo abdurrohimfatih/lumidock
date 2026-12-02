@@ -77,8 +77,32 @@ try {
     Start-Process $exe -ArgumentList '--settings' -Wait
     Start-Sleep -Milliseconds 1500
     Assert-That 'opens from the command line' (Test-Visible 'ImDock.Settings')
+    Assert-That 'the dock lists it as a running app' ([bool](Get-NewLog | Where-Object { $_ -match 'dock: .*\| im-dock\(1\)' }))
+    # The "Glass" tab (fifth of five): "Dock color" (fifth row) set to Blue, "Menu bar color"
+    # (sixth row) to Purple.
+    Click-Settings 416 59
+    Start-Sleep -Milliseconds 500
+    Click-Settings 305 293
+    Start-Sleep -Milliseconds 1500
+    Click-Settings 347 339
+    Start-Sleep -Milliseconds 1500
+    $text = [IO.File]::ReadAllText($configFile)
+    Assert-That 'the dock color is written under [dock]' ($text -match '(?s)\[dock\][^\[]*\ncolor = "#1E64E6"')
+    Assert-That 'the menu bar color is written under [menubar]' ($text -match '(?s)\[menubar\][^\[]*\ncolor = "#7A3CCB"')
+    # "Dock outline" (seventh row) off, "Outline color" (eighth row) Black.
+    Click-Settings 432 385
+    Start-Sleep -Milliseconds 1500
+    Click-Settings 347 431
+    Start-Sleep -Milliseconds 1500
+    $text = [IO.File]::ReadAllText($configFile)
+    Assert-That 'the outline switch is written' ($text -match '(?m)^border = false')
+    Assert-That 'the outline color is written' ($text -match '(?m)^border_color = "#000000"')
+    # "Transparent glass" (first row) off.
+    Click-Settings 432 109
+    Start-Sleep -Milliseconds 1500
+    Assert-That 'the transparency switch is written' ([IO.File]::ReadAllText($configFile) -match '(?m)^transparency_enabled = false')
     # The "Dock" tab, then the "Show Recycle Bin" switch (sixth row).
-    Click-Settings 184 59
+    Click-Settings 149 59
     Start-Sleep -Milliseconds 500
     $reloads = Measure-Log 'config reloaded'
     Click-Settings 432 340
@@ -98,6 +122,9 @@ try {
     [void][Win]::PostMessage((Get-Window 'ImDock.Settings'), 0x100, [IntPtr]0x1B, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 500
     Assert-That 'Escape closes it' (-not (Test-Visible 'ImDock.Settings'))
+    Start-Sleep -Milliseconds 1000
+    $last = Get-NewLog | Where-Object { $_ -match 'INFO .*dock: Launchpad' } | Select-Object -Last 1
+    Assert-That 'and the dock drops it again' ($last -notmatch 'im-dock\(')
     Start-Process $exe -ArgumentList '--quit' -Wait
     Start-Sleep -Seconds 2
 

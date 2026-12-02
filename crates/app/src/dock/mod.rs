@@ -19,6 +19,9 @@ use shell::peek::Peek;
 use shell::recycle;
 use shell::tasks::{self, Scanner, WindowInfo};
 use shell::zorder::Raiser;
+
+/// Stands for the picture drawn for im-dock's own Settings window.
+const SETTINGS_ICON: &str = "im-dock:settings";
 use ui::gfx::{Face, Font, Gfx, Pixels};
 use ui::glass::{Area, GlassWindow};
 use ui::mask;
@@ -598,6 +601,7 @@ impl Dock {
         self.height = 0.0;
         self.measure_screen()?;
         self.window.set_theme(&self.theme)?;
+        self.apply_border()?;
         self.label.SetIsVisible(false)?;
         let side = (4.0 * self.scale).round().max(3.0);
         self.dot = Some(gfx.dot(side, self.theme.text)?);
@@ -810,6 +814,20 @@ impl Dock {
         Some(picture.to_string_lossy().into_owned())
     }
 
+    /// The outline of the glass as the settings have it.
+    fn apply_border(&self) -> Result<()> {
+        let settings = &self.settings;
+        self.window.set_edge_visible(settings.border)?;
+        let color =
+            config::parse_color(&settings.border_color).map(|[r, g, b]| windows::UI::Color {
+                A: 255,
+                R: r,
+                G: g,
+                B: b,
+            });
+        self.window.set_edge_style(settings.border_width, color)
+    }
+
     /// Where the item's picture comes from, and whether to give it the uniform shape.
     fn icon_source(&self, index: usize) -> (String, bool) {
         let entry = &self.items[index];
@@ -821,6 +839,10 @@ impl Dock {
         if !chosen && let Some(themed) = self.themed_source(index) {
             // Theme pictures are made as finished icons: no tile, no extra rounding.
             return (themed, false);
+        }
+        // Our own Settings window has no icon in the program file: we draw one.
+        if entry.kind == Kind::App && self.exe_name(index).as_deref() == Some("im-dock") {
+            return (SETTINGS_ICON.to_string(), false);
         }
         match entry.kind {
             Kind::Trash => (RECYCLE_BIN.into(), false),
@@ -857,6 +879,11 @@ impl Dock {
         let key = (source, side as u32);
         if let Some(brush) = self.icons.get(&key) {
             return Ok(brush.clone());
+        }
+        if key.0 == SETTINGS_ICON {
+            let brush = gfx.settings_icon(side)?;
+            self.icons.insert(key, brush.clone());
+            return Ok(brush);
         }
         let mut image = (!key.0.is_empty())
             .then(|| apps::icon(&key.0, 256))

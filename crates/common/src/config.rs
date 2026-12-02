@@ -5,7 +5,7 @@ use std::path::Path;
 use serde::Deserialize;
 
 /// Written on first run. Comments are for the user, so it is text rather than serialized.
-pub const TEMPLATE: &str = r#"# im-dock. Perubahan langsung berlaku setelah file disimpan.
+pub const TEMPLATE: &str = r##"# im-dock. Perubahan langsung berlaku setelah file disimpan.
 
 [general]
 # Sembunyikan taskbar Windows selama im-dock berjalan.
@@ -16,6 +16,11 @@ hide_taskbar = true
 theme = "auto"
 # 0.0 = paling pekat, 1.0 = paling bening
 transparency = 0.5
+# Blur tambahan di atas blur bawaan Windows: 0.0 = tanpa tambahan, 1.0 = paling kabur
+blur = 0.0
+# Matikan untuk kaca polos tanpa tembus pandang / tanpa blur sama sekali
+transparency_enabled = true
+blur_enabled = true
 
 [dock]
 # Ukuran ikon dalam piksel logis (32-96)
@@ -36,10 +41,20 @@ peek_delay_ms = 400
 # Tema ikon dari MyDockFinder: kosong (mati), "auto" (tema yang dipakai MyDockFinder),
 # nama tema, atau path folder berisi PNG bernama sesuai program (explorer.png)
 icon_theme = ""
+# Warna kaca Dock, mis. "#1E64E6"; kosong = warna tema. Pekat/beningnya tetap
+# mengikuti transparency
+color = ""
+# Garis tepi Dock: nyala/mati, warnanya ("#RRGGBB"; kosong = kilau putih bawaan), dan
+# tebalnya dalam piksel (0.5-4)
+border = true
+border_color = ""
+border_width = 1.25
 
 [menubar]
 enabled = true
 height = 28
+# Warna kaca menu bar, mis. "#7A3CCB"; kosong = warna tema
+color = ""
 # Format tanggal dan jam Windows; kosongkan untuk menyembunyikan
 date_format = "ddd d MMM"
 time_format = "HH:mm"
@@ -65,7 +80,7 @@ minimize_ms = 420
 animate_show_desktop = true
 # Program (nama .exe) yang tidak disentuh sama sekali; game Steam/Epic/Riot sudah dikecualikan
 exclude = []
-"#;
+"##;
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -136,6 +151,12 @@ pub enum ThemeMode {
 pub struct Appearance {
     pub theme: ThemeMode,
     pub transparency: f32,
+    /// Blur on top of the system's own, from 0 (none) to 1.
+    pub blur: f32,
+    /// Off: the glass is solid. Its see-through amount is then not used.
+    pub transparency_enabled: bool,
+    /// Off: no blurred backdrop; what is behind shows through sharp.
+    pub blur_enabled: bool,
 }
 
 impl Default for Appearance {
@@ -143,6 +164,9 @@ impl Default for Appearance {
         Self {
             theme: ThemeMode::Auto,
             transparency: 0.5,
+            blur: 0.0,
+            transparency_enabled: true,
+            blur_enabled: true,
         }
     }
 }
@@ -177,6 +201,14 @@ pub struct Dock {
     pub peek_delay_ms: u32,
     /// Icons from a MyDockFinder theme: empty for none, `auto`, a theme name, or a folder.
     pub icon_theme: String,
+    /// Tint of the glass as `#RRGGBB`; empty for the theme's own.
+    pub color: String,
+    /// The outline of the glass.
+    pub border: bool,
+    /// `#RRGGBB`; empty for the bright highlight that is the default.
+    pub border_color: String,
+    /// In pixels.
+    pub border_width: f32,
 }
 
 impl Default for Dock {
@@ -193,6 +225,10 @@ impl Default for Dock {
             peek: true,
             peek_delay_ms: 400,
             icon_theme: String::new(),
+            color: String::new(),
+            border: true,
+            border_color: String::new(),
+            border_width: 1.25,
         }
     }
 }
@@ -208,6 +244,8 @@ pub struct MenuBar {
     pub time_format: String,
     pub battery_percent: bool,
     pub show_search: bool,
+    /// Tint of the glass as `#RRGGBB`; empty for the theme's own.
+    pub color: String,
     /// Executable names whose tray icons are not shown.
     pub hidden_tray: Vec<String>,
 }
@@ -221,6 +259,7 @@ impl Default for MenuBar {
             time_format: "HH:mm".into(),
             battery_percent: true,
             show_search: true,
+            color: String::new(),
             hidden_tray: Vec::new(),
         }
     }
@@ -246,6 +285,16 @@ impl Default for Launchpad {
     }
 }
 
+/// `#RRGGBB` (the `#` is optional) as red, green and blue.
+pub fn parse_color(text: &str) -> Option<[u8; 3]> {
+    let hex = text.trim().trim_start_matches('#');
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let n = u32::from_str_radix(hex, 16).ok()?;
+    Some([(n >> 16) as u8, (n >> 8) as u8, n as u8])
+}
+
 /// Parses and normalizes. A typo is an error, not silently ignored.
 pub fn parse(text: &str) -> Result<Config, String> {
     // Notepad may prepend a byte order mark.
@@ -265,11 +314,32 @@ pub fn parse(text: &str) -> Result<Config, String> {
             fallback
         }
     };
+    let blur = &mut config.appearance.blur;
+    *blur = if blur.is_finite() {
+        blur.clamp(0.0, 1.0)
+    } else {
+        Appearance::default().blur
+    };
     dock.icon_size = fix(dock.icon_size, 32.0, 96.0, Dock::default().icon_size);
     dock.magnified_size = fix(dock.magnified_size, dock.icon_size, 128.0, dock.icon_size);
     config.menubar.height = fix(config.menubar.height, 22.0, 44.0, MenuBar::default().height);
     config.dock.preview_delay_ms = config.dock.preview_delay_ms.clamp(100, 3000);
     config.dock.peek_delay_ms = config.dock.peek_delay_ms.clamp(0, 3000);
+    config.dock.border_width = fix(
+        config.dock.border_width,
+        0.5,
+        4.0,
+        Dock::default().border_width,
+    );
+    for (key, color) in [
+        ("dock.color", &config.dock.color),
+        ("dock.border_color", &config.dock.border_color),
+        ("menubar.color", &config.menubar.color),
+    ] {
+        if !color.trim().is_empty() && parse_color(color).is_none() {
+            return Err(format!("{key} must look like \"#1E64E6\", not {color:?}"));
+        }
+    }
     config.windows.minimize_ms = config.windows.minimize_ms.clamp(150, 1500);
     Ok(config)
 }
@@ -305,6 +375,23 @@ mod tests {
         assert_eq!(config.appearance.theme, ThemeMode::Light);
         assert_eq!(config.appearance.transparency, 0.5);
         assert!(config.general.hide_taskbar);
+    }
+
+    #[test]
+    fn colors_are_hex_or_empty() {
+        assert_eq!(parse_color("#1E64E6"), Some([0x1E, 0x64, 0xE6]));
+        assert_eq!(parse_color("  ff0000 "), Some([255, 0, 0]));
+        for bad in ["", "#12345", "#1234567", "red", "#+12345", "#12345g"] {
+            assert_eq!(parse_color(bad), None, "{bad}");
+        }
+        let dock = parse("[dock]\ncolor = \"#7A3CCB\"").unwrap().dock;
+        assert_eq!(dock.color, "#7A3CCB");
+        assert!(parse("[menubar]\ncolor = \"blue\"").is_err());
+        assert!(parse("[dock]\ncolor = \"\"").is_ok());
+        assert!(parse("[dock]\nborder_color = \"nope\"").is_err());
+        let width = |text: &str| parse(text).unwrap().dock.border_width;
+        assert_eq!(width("[dock]\nborder_width = 0.0"), 0.5);
+        assert_eq!(width("[dock]\nborder_width = 99.0"), 4.0);
     }
 
     #[test]

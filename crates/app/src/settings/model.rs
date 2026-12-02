@@ -10,13 +10,15 @@ pub enum Page {
     Dock,
     MenuBar,
     Windows,
+    Glass,
 }
 
-pub const PAGES: [(Page, &str); 4] = [
+pub const PAGES: [(Page, &str); 5] = [
     (Page::General, "General"),
     (Page::Dock, "Dock"),
     (Page::MenuBar, "Menu Bar"),
     (Page::Windows, "Windows"),
+    (Page::Glass, "Glass"),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,7 +27,15 @@ pub enum Setting {
     Autostart,
     HideTaskbar,
     Theme,
+    TransparencyEnabled,
     Transparency,
+    BlurEnabled,
+    Blur,
+    DockColor,
+    MenuBarColor,
+    DockBorder,
+    BorderColor,
+    BorderWidth,
     IconSize,
     Magnification,
     MagnifiedSize,
@@ -51,7 +61,15 @@ impl Setting {
             Setting::Autostart => return None,
             Setting::HideTaskbar => ("general", "hide_taskbar"),
             Setting::Theme => ("appearance", "theme"),
+            Setting::TransparencyEnabled => ("appearance", "transparency_enabled"),
             Setting::Transparency => ("appearance", "transparency"),
+            Setting::BlurEnabled => ("appearance", "blur_enabled"),
+            Setting::Blur => ("appearance", "blur"),
+            Setting::DockColor => ("dock", "color"),
+            Setting::MenuBarColor => ("menubar", "color"),
+            Setting::DockBorder => ("dock", "border"),
+            Setting::BorderColor => ("dock", "border_color"),
+            Setting::BorderWidth => ("dock", "border_width"),
             Setting::IconSize => ("dock", "icon_size"),
             Setting::Magnification => ("dock", "magnification"),
             Setting::MagnifiedSize => ("dock", "magnified_size"),
@@ -86,6 +104,21 @@ const THEMES: Options = &[("Auto", "auto"), ("Light", "light"), ("Dark", "dark")
 const HIDE: Options = &[("Never", "never"), ("Smart", "smart"), ("Always", "always")];
 /// "MyDockFinder" stands for any theme name or folder written in `config.toml`.
 const ICON_THEMES: Options = &[("Off", ""), ("MyDockFinder", "auto")];
+/// Glass tints. Any other `#RRGGBB` can be written in `config.toml`.
+const COLORS: Options = &[
+    ("Default", ""),
+    ("Blue", "#1E64E6"),
+    ("Purple", "#7A3CCB"),
+    ("Pink", "#D9467A"),
+    ("Green", "#2E9E5B"),
+];
+const BORDER_COLORS: Options = &[
+    ("Default", ""),
+    ("White", "#FFFFFF"),
+    ("Black", "#000000"),
+    ("Blue", "#1E64E6"),
+    ("Pink", "#D9467A"),
+];
 const EFFECTS: Options = &[
     ("Genie", "genie"),
     ("Scale", "scale"),
@@ -155,7 +188,10 @@ fn slider(value: f32, min: f32, max: f32, step: f32, unit: &'static str) -> Cont
 fn segments(options: Options, current: &str) -> Control {
     Control::Segments {
         options,
-        chosen: options.iter().position(|o| o.1 == current).unwrap_or(0),
+        chosen: options
+            .iter()
+            .position(|o| o.1.eq_ignore_ascii_case(current))
+            .unwrap_or(0),
     }
 }
 
@@ -187,12 +223,6 @@ pub fn rows(page: Page, config: &Config, autostart: bool) -> Vec<Row> {
                         ThemeMode::Dark => "dark",
                     },
                 ),
-            ),
-            row(
-                Setting::Transparency,
-                "Glass transparency",
-                "",
-                slider(config.appearance.transparency, 0.0, 1.0, 0.05, ""),
             ),
         ],
         Page::Dock => vec![
@@ -291,6 +321,62 @@ pub fn rows(page: Page, config: &Config, autostart: bool) -> Vec<Row> {
                 Toggle(config.menubar.show_search),
             ),
         ],
+        Page::Glass => vec![
+            row(
+                Setting::TransparencyEnabled,
+                "Transparent glass",
+                "Off: solid glass",
+                Toggle(config.appearance.transparency_enabled),
+            ),
+            row(
+                Setting::Transparency,
+                "Color transparency",
+                "Of the glass background",
+                slider(config.appearance.transparency, 0.0, 1.0, 0.05, ""),
+            ),
+            row(
+                Setting::BlurEnabled,
+                "Blur",
+                "Off: the desktop shows sharp",
+                Toggle(config.appearance.blur_enabled),
+            ),
+            row(
+                Setting::Blur,
+                "Blur amount",
+                "On top of the Windows blur",
+                slider(config.appearance.blur, 0.0, 1.0, 0.05, ""),
+            ),
+            row(
+                Setting::DockColor,
+                "Dock color",
+                "Other colors: color in config.toml",
+                segments(COLORS, config.dock.color.trim()),
+            ),
+            row(
+                Setting::MenuBarColor,
+                "Menu bar color",
+                "Other colors: color in config.toml",
+                segments(COLORS, config.menubar.color.trim()),
+            ),
+            row(
+                Setting::DockBorder,
+                "Dock outline",
+                "",
+                Toggle(config.dock.border),
+            ),
+            row(
+                Setting::BorderColor,
+                "Outline color",
+                "Other colors: border_color in config.toml",
+                segments(BORDER_COLORS, config.dock.border_color.trim()),
+            ),
+            row(
+                Setting::BorderWidth,
+                "Outline thickness",
+                "",
+                slider(config.dock.border_width, 0.5, 4.0, 0.25, " px"),
+            ),
+        ],
         Page::Windows => vec![
             row(
                 Setting::MinimizeEffect,
@@ -345,7 +431,15 @@ pub fn write(text: &str, setting: Setting, new: Value) -> Result<String, String>
         Value::Bool(b) => value(b),
         Value::Text(t) => value(t),
         // Whole numbers stay whole: some keys accept nothing else.
-        Value::Number(n) if n.fract() == 0.0 && setting != Setting::Transparency => value(n as i64),
+        Value::Number(n)
+            if n.fract() == 0.0
+                && !matches!(
+                    setting,
+                    Setting::Transparency | Setting::Blur | Setting::BorderWidth
+                ) =>
+        {
+            value(n as i64)
+        }
         Value::Number(n) => value((f64::from(n) * 1000.0).round() / 1000.0),
     };
     // A comment after the old value stays after the new one.

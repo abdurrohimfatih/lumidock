@@ -104,3 +104,39 @@ transparan tampil terang (bintik di Launchpad, sudut putih di Recycle Bin). Kini
 
 `cargo check -p shell` sendirian gagal karena fitur `Win32_System_Ole` hanya terpenuhi lewat
 crate lain; sudah dicantumkan di `shell\Cargo.toml`.
+
+**Warna kaca Dock dan menu bar** (`[dock] color`, `[menubar] color`, `ui\theme.rs: Theme::tinted`):
+`"#RRGGBB"` menggantikan warna dasar kaca; alpha-nya tetap dari slider transparansi. Warna teks
+dan titik ikut menyesuaikan kecerahan warna (gelap di atas warna terang, putih di atas warna
+gelap). Yang berwarna hanya Dock (termasuk preview jendela) dan menu bar; Launchpad, panel, dan
+menu tetap warna tema. Nilai yang bukan hex ditolak seperti salah ketik lain, dan pengaturan
+sebelumnya dipertahankan. Settings hanya menyediakan lima pilihan cepat; warna bebas lewat file.
+
+**Dua slider kaca** (`[appearance] transparency` dan `blur`): Color transparency mengatur
+seberapa pekat warna dasar kaca (seperti sebelumnya), Blur menambahkan Gaussian blur D2D di atas
+backdrop DWM (`ui\effect.rs`, simpangan baku (`standard deviation`) 0 sampai 24 px; `Theme::blur`). Blur
+bawaan Windows tetap menjadi batas bawahnya: 0.0 tidak menambah efek apa pun (tanpa biaya), dan
+tidak ada cara untuk mengurangi blur DWM. Berlaku untuk semua jendela kaca (Dock, menu bar,
+Launchpad, panel, menu); `GlassWindow::set_theme` membuat ulang brush bila nilainya berubah.
+
+**Belum terbukti secara visual:** di PC pengembangan (mode gelap), kaca tampil hitam pekat di
+latar uji sehingga beda blur tidak terlihat di tangkapan layar. Yang terbukti: efek dibuat tanpa
+galat, nilai ditulis dan dimuat ulang, dan semua uji lolos.
+
+**Jendela Settings tampil di Dock** saat terbuka, seperti aplikasi lain, dengan ikon roda gigi
+yang digambar sendiri (`Gfx::settings_icon`; `im-dock.exe` tidak punya ikon). Syaratnya tiga:
+jendelanya diberi judul dan gaya `WS_EX_APPWINDOW` (`GlassWindow::set_listed`), pemindai jendela
+tidak lagi melewatkannya (`LISTED_OWN_CLASSES` di `shell\tasks.rs`; jendela kita yang lain tetap
+dilewatkan), dan Dock diminta memindai ulang saat Settings dibuka atau ditutup, karena event
+dari proses sendiri memang dibuang (`WINEVENT_SKIPOWNPROCESS`). Belum diuji: klik ikonnya untuk
+membawa Settings ke depan, dan preview jendelanya (jendela komposisi mungkin kosong di thumbnail).
+
+**Tab Glass di Settings:** semua pengaturan kaca dikumpulkan di satu tab (General kembali tiga
+baris): toggle `transparency_enabled` (mati: warna kaca pekat penuh) dan `blur_enabled` (mati:
+backdrop DWM disembunyikan, sehingga desktop tampak tajam di balik warna), slider transparansi
+dan blur, warna Dock dan menu bar, serta garis tepi Dock. `Theme` kini membawa `backdrop`.
+
+**Garis tepi Dock** (`[dock] border`, `border_color`, `border_width`; `GlassWindow::set_edge_style`):
+tanpa warna tetap kilau putih bergradasi seperti sebelumnya, dengan warna jadi garis polos.
+Ketebalan 0.5-4 px dalam piksel fisik, dan garisnya selalu digambar di dalam tepi kaca.
+Hanya Dock; jendela kaca lain (preview, Launchpad, panel) tidak berubah.

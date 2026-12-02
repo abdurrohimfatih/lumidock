@@ -1,35 +1,45 @@
-//! A D2D saturation effect described to Composition, so the blurred backdrop stays vivid.
+//! D2D effects described to Composition: the blurred backdrop, kept vivid, and blurred
+//! further when the user wants it softer.
 
 use windows::Foundation::{IPropertyValue, PropertyValue};
 use windows::Graphics::Effects::*;
 use windows::UI::Composition::*;
 use windows::Win32::Foundation::{E_BOUNDS, E_INVALIDARG};
-use windows::Win32::Graphics::Direct2D::CLSID_D2D1Saturation;
+use windows::Win32::Graphics::Direct2D::{CLSID_D2D1GaussianBlur, CLSID_D2D1Saturation};
 use windows::Win32::System::WinRT::Graphics::Direct2D::*;
 use windows::core::*;
 
 const BACKDROP: &str = "backdrop";
 
-#[implement(IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectD2D1Interop)]
-struct Saturation {
-    source: IGraphicsEffectSource,
-    amount: f32,
+/// The few kinds of property these effects take.
+#[derive(Clone, Copy)]
+enum Property {
+    Float(f32),
+    Unsigned(u32),
 }
 
-impl IGraphicsEffectSource_Impl for Saturation_Impl {}
+#[implement(IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectD2D1Interop)]
+struct Effect {
+    id: GUID,
+    name: &'static str,
+    source: IGraphicsEffectSource,
+    properties: Vec<Property>,
+}
 
-impl IGraphicsEffect_Impl for Saturation_Impl {
+impl IGraphicsEffectSource_Impl for Effect_Impl {}
+
+impl IGraphicsEffect_Impl for Effect_Impl {
     fn Name(&self) -> Result<HSTRING> {
-        Ok(HSTRING::from("saturation"))
+        Ok(HSTRING::from(self.name))
     }
     fn SetName(&self, _name: &HSTRING) -> Result<()> {
         Ok(())
     }
 }
 
-impl IGraphicsEffectD2D1Interop_Impl for Saturation_Impl {
+impl IGraphicsEffectD2D1Interop_Impl for Effect_Impl {
     fn GetEffectId(&self) -> Result<GUID> {
-        Ok(CLSID_D2D1Saturation)
+        Ok(self.id)
     }
     fn GetNamedPropertyMapping(
         &self,
@@ -40,12 +50,13 @@ impl IGraphicsEffectD2D1Interop_Impl for Saturation_Impl {
         Err(E_INVALIDARG.into())
     }
     fn GetPropertyCount(&self) -> Result<u32> {
-        Ok(1)
+        Ok(self.properties.len() as u32)
     }
     fn GetProperty(&self, index: u32) -> Result<IPropertyValue> {
-        match index {
-            0 => PropertyValue::CreateSingle(self.amount)?.cast(),
-            _ => Err(E_BOUNDS.into()),
+        match self.properties.get(index as usize) {
+            Some(Property::Float(v)) => PropertyValue::CreateSingle(*v)?.cast(),
+            Some(Property::Unsigned(v)) => PropertyValue::CreateUInt32(*v)?.cast(),
+            None => Err(E_BOUNDS.into()),
         }
     }
     fn GetSource(&self, index: u32) -> Result<IGraphicsEffectSource> {
@@ -59,12 +70,35 @@ impl IGraphicsEffectD2D1Interop_Impl for Saturation_Impl {
     }
 }
 
-/// The desktop behind the window, blurred by DWM, with saturation boosted.
-pub fn vivid_backdrop(compositor: &Compositor, amount: f32) -> Result<CompositionBrush> {
+/// The desktop behind the window, blurred by DWM, blurred further by `blur` (the standard
+/// deviation in pixels; 0 adds none), with saturation boosted.
+pub fn vivid_backdrop(compositor: &Compositor, amount: f32, blur: f32) -> Result<CompositionBrush> {
     let host = compositor.CreateHostBackdropBrush()?;
-    let source: IGraphicsEffectSource =
+    let mut source: IGraphicsEffectSource =
         CompositionEffectSourceParameter::Create(&HSTRING::from(BACKDROP))?.cast()?;
-    let effect: IGraphicsEffect = Saturation { source, amount }.into();
+    if blur > 0.0 {
+        let effect: IGraphicsEffect = Effect {
+            id: CLSID_D2D1GaussianBlur,
+            name: "blur",
+            source,
+            // Standard deviation, optimization (balanced), border mode (hard: the edge
+            // of the window does not fade out).
+            properties: vec![
+                Property::Float(blur),
+                Property::Unsigned(1),
+                Property::Unsigned(1),
+            ],
+        }
+        .into();
+        source = effect.cast()?;
+    }
+    let effect: IGraphicsEffect = Effect {
+        id: CLSID_D2D1Saturation,
+        name: "saturation",
+        source,
+        properties: vec![Property::Float(amount)],
+    }
+    .into();
     let brush = compositor.CreateEffectFactory(&effect)?.CreateBrush()?;
     brush.SetSourceParameter(&HSTRING::from(BACKDROP), &host)?;
     brush.cast()

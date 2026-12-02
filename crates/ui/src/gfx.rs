@@ -495,6 +495,51 @@ impl Gfx {
         })
     }
 
+    /// im-dock's own icon for its Settings window: a graphite tile with the gear glyph.
+    pub fn settings_icon(&self, side: f32) -> Result<CompositionSurfaceBrush> {
+        let tile_side = side * TILE;
+        let edge = (side - tile_side) / 2.0;
+        let font = Font {
+            face: Face::Icons,
+            px: tile_side * 0.6,
+            bold: false,
+        };
+        let layout = self.layout("\u{E713}", font)?;
+        unsafe {
+            layout.SetMaxWidth(tile_side)?;
+            layout.SetMaxHeight(tile_side)?;
+            layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+            layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+        }
+        self.surface(side, side, |dc| unsafe {
+            let solid = |r: u8, g: u8, b: u8| {
+                dc.CreateSolidColorBrush(
+                    &color_f(Color {
+                        A: 255,
+                        R: r,
+                        G: g,
+                        B: b,
+                    }),
+                    None,
+                )
+            };
+            let tile = D2D1_ROUNDED_RECT {
+                rect: rect(edge, edge, tile_side),
+                radiusX: tile_side * CORNER,
+                radiusY: tile_side * CORNER,
+            };
+            dc.FillRoundedRectangle(&tile, &solid(92, 95, 104)?);
+            dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            dc.DrawTextLayout(
+                windows_numerics::Vector2 { X: edge, Y: edge },
+                &layout,
+                &solid(246, 246, 250)?,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+            );
+            Ok(())
+        })
+    }
+
     /// An icon rendered into a `side` x `side` surface. With `uniform`, it gets the
     /// rounded-square shape: full-bleed art is rounded, glyphs are put on a light tile.
     pub fn icon(&self, image: Pixels, side: f32, uniform: bool) -> Result<CompositionSurfaceBrush> {
