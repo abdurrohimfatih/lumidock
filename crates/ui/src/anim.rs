@@ -17,6 +17,7 @@ fn span(duration: Duration) -> TimeSpan {
 pub enum Property {
     Offset,
     Size,
+    Color,
 }
 
 /// Animations that make later changes of some properties glide instead of jump.
@@ -55,6 +56,17 @@ pub fn collection(
                 animation.SetDuration(span(duration))?;
                 animation.SetTarget(&"Size".into())?;
                 ("Size".into(), animation.cast()?)
+            }
+            Property::Color => {
+                let animation = compositor.CreateColorKeyFrameAnimation()?;
+                animation.InsertExpressionKeyFrameWithEasingFunction(
+                    1.0,
+                    &"this.FinalValue".into(),
+                    &ease,
+                )?;
+                animation.SetDuration(span(duration))?;
+                animation.SetTarget(&"Color".into())?;
+                ("Color".into(), animation.cast()?)
             }
         };
         collection.Insert(&name, &animation)?;

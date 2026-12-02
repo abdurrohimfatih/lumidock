@@ -53,6 +53,8 @@ const TIMER_HIDE: usize = 1;
 const TIMER_REFRESH: usize = 2;
 const TIMER_PRESENCE: usize = 3;
 const TIMER_TRASH: usize = 4;
+/// Reads the colour the menu bar follows.
+const TIMER_BAR_COLOR: usize = 5;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
@@ -264,6 +266,11 @@ struct App {
     controller: HWND,
     config: Config,
     theme: Theme,
+    /// The colour along the top of the active window, while the menu bar follows it.
+    window_color: Option<[u8; 3]>,
+    /// Whether to read it once more soon: a window that has just come forward may not
+    /// have painted yet.
+    recolor_again: bool,
     taskbar_watch: Option<ShowWatcher>,
     _window_hooks: EventHooks,
     /// Move events of the active window's process.
@@ -353,12 +360,76 @@ impl App {
         )
     }
 
+    /// The theme of the menu bar: with its own colour, or that of the window under it.
+    fn bar_theme(&self) -> Theme {
+        let color = &self.config.menubar.color;
+        if config::follows_window(color) {
+            // The window's own colour, as it is: nothing of the wallpaper may show through.
+            self.window_color
+                .map_or(self.theme, |rgb| self.theme.tinted_rgb(rgb).solid())
+        } else {
+            self.theme.tinted(color)
+        }
+    }
+
+    /// While the menu bar follows the window under it: reads the colour along the top of
+    /// the active window and lets the bar take it on.
+    fn follow_window_color(&mut self) -> Result<()> {
+        if !config::follows_window(&self.config.menubar.color) || self.bar.is_none() {
+            return Ok(());
+        }
+        // Opening one of our own menus or windows must not change the colour.
+        if tasks::foreground_is_own() {
+            return Ok(());
+        }
+        let scale = unsafe { GetDpiForWindow(self.controller) }.max(96) as f32 / 96.0;
+        let bar = (self.config.menubar.height * scale).round() as i32;
+        let state = tasks::foreground_state();
+        let found = state
+            .rect
+            .filter(|_| !state.fullscreen)
+            .and_then(|frame| strip_of(frame, primary_screen(), bar, scale))
+            .and_then(|area| match ui::capture::screen_color(area) {
+                Ok(color) => Some(color),
+                Err(e) => {
+                    log::debug!("window colour unreadable: {e}");
+                    None
+                }
+            });
+        self.apply_window_color(found)
+    }
+
+    /// Takes on `new` unless it is hardly different from what the bar has.
+    fn apply_window_color(&mut self, new: Option<[u8; 3]>) -> Result<()> {
+        let close = match (self.window_color, new) {
+            (Some(a), Some(b)) => a.iter().zip(&b).all(|(x, y)| x.abs_diff(*y) <= 4),
+            (None, None) => true,
+            _ => false,
+        };
+        if close {
+            return Ok(());
+        }
+        self.window_color = new;
+        log::info!(
+            "menu bar follows the window: {}",
+            new.map_or("theme color".to_string(), |[r, g, b]| format!(
+                "#{r:02X}{g:02X}{b:02X}"
+            ))
+        );
+        let theme = self.bar_theme();
+        self.with_bar(|bar, gfx| bar.retint(gfx, theme))
+    }
+
     /// Creates, reconfigures or removes the menu bar to match the settings.
     fn configure_bar(&mut self) -> Result<()> {
         let settings = self.config.menubar.clone();
-        let bar_theme = self.theme.tinted(&settings.color);
+        let bar_theme = self.bar_theme();
         match &mut self.bar {
-            Some(bar) if settings.enabled => bar.configure(&self.gfx, settings, bar_theme),
+            Some(bar) if settings.enabled => {
+                let result = bar.configure(&self.gfx, settings, bar_theme);
+                self.soon(TIMER_BAR_COLOR, 150);
+                result
+            }
             Some(_) => {
                 self.bar = None;
                 Ok(())
@@ -666,6 +737,13 @@ impl App {
                 self.update_presence()
             }
             TIMER_PRESENCE => self.update_presence(),
+            TIMER_BAR_COLOR => {
+                let result = self.follow_window_color();
+                if std::mem::take(&mut self.recolor_again) {
+                    self.soon(TIMER_BAR_COLOR, 700);
+                }
+                result
+            }
             TIMER_TRASH => self.dock.trash_changed(&self.gfx),
             dock::TIMER_SETTLE => self.dock.settle(),
             dock::TIMER_LAUNCH => self.dock.check_launches(&self.gfx),
@@ -752,11 +830,14 @@ impl App {
             Command::ForegroundChanged => {
                 self.follow_foreground();
                 self.soon(TIMER_REFRESH, 120);
+                self.recolor_again = true;
+                self.soon(TIMER_BAR_COLOR, 150);
                 self.with_bar(MenuBar::foreground_changed)
                     .and_then(|()| self.update_presence())
             }
             Command::ForegroundMoved => {
                 self.soon(TIMER_PRESENCE, 150);
+                self.soon(TIMER_BAR_COLOR, 400);
                 Ok(())
             }
             Command::ShellChanged => {
@@ -875,6 +956,26 @@ fn primary_screen() -> RECT {
             bottom: GetSystemMetrics(SM_CYSCREEN),
         }
     }
+}
+
+/// The thin strip inside the top of `frame` that the menu bar takes its colour from: below
+/// the bar (which may cover the top of a maximized window), without the rounded corners.
+fn strip_of(frame: RECT, screen: RECT, bar: i32, scale: f32) -> Option<RECT> {
+    let inset = (8.0 * scale) as i32;
+    let left = frame.left.max(screen.left) + inset;
+    let right = frame.right.min(screen.right) - inset;
+    // A few pixels in, clear of the window's edge; thin, so that it stays inside the title
+    // bar and does not reach the menu or toolbar below it.
+    let top = frame.top.max(screen.top + bar) + (3.0 * scale) as i32;
+    let bottom = (top + (8.0 * scale) as i32)
+        .min(frame.bottom)
+        .min(screen.bottom);
+    (right - left >= 40 && bottom - top >= 4).then_some(RECT {
+        left,
+        top,
+        right,
+        bottom,
+    })
 }
 
 /// Replaces the Launchpad shortcut; empty text means none.
@@ -1054,6 +1155,8 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
         controller,
         config,
         theme,
+        window_color: None,
+        recolor_again: false,
         taskbar_watch: None,
         _window_hooks: EventHooks::window_list(Some(on_window_event)),
         location_hooks: None,
@@ -1071,6 +1174,7 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
     };
     app.follow_foreground();
     app.hide_taskbar();
+    app.soon(TIMER_BAR_COLOR, 600);
     // For screenshots: magnify as if the pointer were this far from the centre.
     if let Some(offset) = std::env::var("IMDOCK_PREVIEW_POINTER")
         .ok()
@@ -1088,4 +1192,48 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
     app.run(&watch)?;
     log::info!("exiting");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SCREEN: RECT = RECT {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1080,
+    };
+
+    fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
+        RECT {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+
+    #[test]
+    fn the_strip_starts_below_the_bar_and_clear_of_the_corners() {
+        // A maximized window reaching up under a 35 px bar.
+        let strip = strip_of(rect(0, 26, 1920, 1080), SCREEN, 35, 1.0).unwrap();
+        assert_eq!((strip.left, strip.top), (8, 38));
+        assert_eq!((strip.right, strip.bottom), (1912, 46));
+        // A floating window keeps its own top.
+        let strip = strip_of(rect(300, 200, 900, 700), SCREEN, 35, 1.0).unwrap();
+        assert_eq!((strip.top, strip.bottom), (203, 211));
+        // The strip scales with the display.
+        let strip = strip_of(rect(300, 200, 900, 700), SCREEN, 44, 1.25).unwrap();
+        assert_eq!(strip.bottom - strip.top, 10);
+    }
+
+    #[test]
+    fn no_strip_where_there_is_nothing_to_read() {
+        // Too narrow, hidden under the bar, or off the screen.
+        assert!(strip_of(rect(0, 100, 30, 400), SCREEN, 35, 1.0).is_none());
+        assert!(strip_of(rect(0, 0, 800, 30), SCREEN, 35, 1.0).is_none());
+        assert!(strip_of(rect(0, 100, 800, 105), SCREEN, 35, 1.0).is_none());
+        assert!(strip_of(rect(2000, 100, 2600, 400), SCREEN, 35, 1.0).is_none());
+    }
 }

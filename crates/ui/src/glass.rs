@@ -51,6 +51,8 @@ pub struct GlassWindow {
     backdrop: SpriteVisual,
     tint: SpriteVisual,
     tint_color: CompositionColorBrush,
+    /// Makes a change of the tint colour glide.
+    fade: ImplicitAnimationCollection,
     edge: ShapeVisual,
     edge_geometry: CompositionRoundedRectangleGeometry,
     stroke: CompositionSpriteShape,
@@ -183,6 +185,7 @@ impl GlassWindow {
             backdrop,
             tint,
             tint_color,
+            fade: anim::collection(c, &[Property::Color], Duration::from_millis(350))?,
             edge,
             edge_geometry,
             stroke,
@@ -340,6 +343,12 @@ impl GlassWindow {
                 log::warn!("could not set the window region");
             }
         }
+    }
+
+    /// Like [`Self::set_theme`], and from now on every change of the tint glides.
+    pub fn fade_to(&self, theme: &Theme) -> Result<()> {
+        anim::apply(&self.tint_color, Some(&self.fade))?;
+        self.set_theme(theme)
     }
 
     pub fn set_theme(&self, theme: &Theme) -> Result<()> {

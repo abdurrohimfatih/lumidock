@@ -112,6 +112,14 @@ const COLORS: Options = &[
     ("Pink", "#D9467A"),
     ("Green", "#2E9E5B"),
 ];
+/// The menu bar can also take the colour of the window under it.
+const MENU_BAR_COLORS: Options = &[
+    ("Default", ""),
+    ("Blue", "#1E64E6"),
+    ("Purple", "#7A3CCB"),
+    ("Green", "#2E9E5B"),
+    ("Window", "window"),
+];
 const BORDER_COLORS: Options = &[
     ("Default", ""),
     ("White", "#FFFFFF"),
@@ -355,8 +363,8 @@ pub fn rows(page: Page, config: &Config, autostart: bool) -> Vec<Row> {
             row(
                 Setting::MenuBarColor,
                 "Menu bar color",
-                "Other colors: color in config.toml",
-                segments(COLORS, config.menubar.color.trim()),
+                "Window: the color of the active window",
+                segments(MENU_BAR_COLORS, config.menubar.color.trim()),
             ),
             row(
                 Setting::DockBorder,

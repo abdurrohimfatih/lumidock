@@ -53,7 +53,8 @@ border_width = 1.25
 [menubar]
 enabled = true
 height = 28
-# Warna kaca menu bar, mis. "#7A3CCB"; kosong = warna tema
+# Warna kaca menu bar, mis. "#7A3CCB"; kosong = warna tema; "window" = ikut warna strip
+# atas jendela yang sedang aktif
 color = ""
 # Format tanggal dan jam Windows; kosongkan untuk menyembunyikan
 date_format = "ddd d MMM"
@@ -285,6 +286,11 @@ impl Default for Launchpad {
     }
 }
 
+/// The menu bar takes the colour of the window under it when its `color` is `window`.
+pub fn follows_window(color: &str) -> bool {
+    color.trim().eq_ignore_ascii_case("window")
+}
+
 /// `#RRGGBB` (the `#` is optional) as red, green and blue.
 pub fn parse_color(text: &str) -> Option<[u8; 3]> {
     let hex = text.trim().trim_start_matches('#');
@@ -336,7 +342,10 @@ pub fn parse(text: &str) -> Result<Config, String> {
         ("dock.border_color", &config.dock.border_color),
         ("menubar.color", &config.menubar.color),
     ] {
-        if !color.trim().is_empty() && parse_color(color).is_none() {
+        if !color.trim().is_empty()
+            && !(key == "menubar.color" && follows_window(color))
+            && parse_color(color).is_none()
+        {
             return Err(format!("{key} must look like \"#1E64E6\", not {color:?}"));
         }
     }
@@ -388,6 +397,9 @@ mod tests {
         assert_eq!(dock.color, "#7A3CCB");
         assert!(parse("[menubar]\ncolor = \"blue\"").is_err());
         assert!(parse("[dock]\ncolor = \"\"").is_ok());
+        // Only the menu bar can follow the window under it.
+        assert!(parse("[menubar]\ncolor = \"Window\"").is_ok());
+        assert!(parse("[dock]\ncolor = \"window\"").is_err());
         assert!(parse("[dock]\nborder_color = \"nope\"").is_err());
         let width = |text: &str| parse(text).unwrap().dock.border_width;
         assert_eq!(width("[dock]\nborder_width = 0.0"), 0.5);

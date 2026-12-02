@@ -455,6 +455,21 @@ impl MenuBar {
         }
     }
 
+    /// A new tint for the glass, as when the bar follows the window under it: the colour
+    /// glides, and the text is drawn again only when it has to turn dark or light.
+    pub fn retint(&mut self, gfx: &Gfx, theme: Theme) -> Result<()> {
+        let recolor = theme.text != self.theme.text;
+        self.theme = theme;
+        self.window.fade_to(&theme)?;
+        if recolor {
+            self.pictures.clear();
+            self.row.Children()?.RemoveAll()?;
+            self.segments.clear();
+            self.render(gfx)?;
+        }
+        Ok(())
+    }
+
     pub fn configure(&mut self, gfx: &Gfx, settings: config::MenuBar, theme: Theme) -> Result<()> {
         self.settings = settings;
         self.theme = theme;

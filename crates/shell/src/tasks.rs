@@ -478,6 +478,13 @@ impl Drop for EventHooks {
     }
 }
 
+/// Whether the active window belongs to this program: its menus and its Settings window.
+pub fn foreground_is_own() -> bool {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid)) };
+    pid == std::process::id()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

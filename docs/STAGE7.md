@@ -2,7 +2,7 @@
 
 ## Jendela Settings
 
-- Dibuka dari menu logo, menu klik kanan Dock ("Settings…"), atau `im-dock.exe --settings`
+- Dibuka dari menu logo, menu klik kanan Dock ("Settingsâ€¦"), atau `im-dock.exe --settings`
 - Tab General, Dock, Menu Bar, Windows; tombol membuka `config.toml`
 - Hanya mengubah `config.toml` (dengan `toml_edit`, komentar dan susunan tetap); program
   menerapkannya lewat pemantau folder yang sudah ada. Slider ditulis saat dilepas
@@ -48,7 +48,7 @@ berstatus "selalu di atas" bisa menutupi Dock, termasuk garis pemanggil di tepi 
 Dock mengembalikan dirinya ke depan (`shell\zorder.rs`), seperti taskbar Windows. Jendela
 kecil yang selalu di atas (widget notch, jam) dibiarkan, dan jendela yang memaksa dibiarkan
 setelah 3 kali. Penyebab ini direproduksi dengan jendela uji; apakah itu yang terjadi pada
-kejadian Anda belum pasti. Kalau terulang, log mencatat `dock: was covered by a window of …`
+kejadian Anda belum pasti. Kalau terulang, log mencatat `dock: was covered by a window of â€¦`
 bila memang itu penyebabnya.
 
 **Tombol tutup di preview tidak menutup jendela:** Windows (build 26300) membuang diam-diam
@@ -140,3 +140,26 @@ dan blur, warna Dock dan menu bar, serta garis tepi Dock. `Theme` kini membawa `
 tanpa warna tetap kilau putih bergradasi seperti sebelumnya, dengan warna jadi garis polos.
 Ketebalan 0.5-4 px dalam piksel fisik, dan garisnya selalu digambar di dalam tepi kaca.
 Hanya Dock; jendela kaca lain (preview, Launchpad, panel) tidak berubah.
+
+**Menu bar mengikuti warna jendela** (`[menubar] color = "window"`): saat jendela aktif berganti
+atau bergeser, im-dock menyalin strip tipis (8 px logis, mulai 3 px dari tepi atas jendela itu,
+di bawah menu bar dan tanpa sudut membulat) dari layar yang sudah dikomposisi (`ui\capture.rs:
+screen_color`, satu `BitBlt` kecil), mengambil warna **median** tiap kanalnya, lalu memberikannya
+ke `MenuBar::retint`. Strip sengaja tipis dan memakai median: strip setinggi 32 px dengan rata-rata
+ikut menjangkau baris menu atau toolbar di bawah title bar (VLC: menu bar tampak lebih terang
+dari title bar-nya, dan berbeda lagi antara jendela maximize dan biasa), dan rata-rata ikut
+tertarik oleh teks serta tombol. Dijaga `scripts\e2e-barcolor.ps1` dengan jendela berjudul
+berwarna di atas badan terang. Warna berpindah halus (350 ms, animasi DWM), dan teks digambar ulang hanya bila
+harus berganti gelap/terang. Tanpa polling: pemicunya hanya pergantian jendela aktif (dibaca
+dua kali, 150 ms dan 700 ms kemudian, karena jendela yang baru maju mungkin belum selesai
+digambar) dan perpindahan jendela aktif (400 ms setelahnya).
+
+Kaca menu bar dibuat pekat penuh di mode ini (`Theme::solid`: alpha 255, tanpa backdrop), sebab
+transparansi akan memperlihatkan wallpaper yang kabur dan membuat warnanya kusam.
+
+Batas: yang dibaca adalah yang tampak di layar, jadi jendela lain yang menutupi strip itu ikut
+terbaca; isi yang digulirkan atau diganti tanpa jendelanya bergeser tidak memicu pembacaan
+ulang; video yang dilindungi hak cipta dapat terbaca hitam. Selisih di bawah 5 per kanal
+diabaikan agar tidak berkedip. Bila tidak ada jendela (desktop) atau jendela layar penuh, bar
+kembali ke warna tema; jendela milik im-dock sendiri (menu, Settings) tidak mengubah warna.
+Diuji dengan `scripts\e2e-barcolor.ps1`.

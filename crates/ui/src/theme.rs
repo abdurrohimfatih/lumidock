@@ -112,9 +112,26 @@ impl Theme {
     /// one changes nothing. The tint keeps its see-through amount, and the text turns dark
     /// or light to stay readable on the new colour.
     pub fn tinted(self, color: &str) -> Self {
-        let Some([r, g, b]) = parse_color(color) else {
-            return self;
-        };
+        match parse_color(color) {
+            Some(rgb) => self.tinted_rgb(rgb),
+            None => self,
+        }
+    }
+
+    /// The same theme with the glass solid: no see-through, and no backdrop behind it.
+    pub fn solid(self) -> Self {
+        Self {
+            tint: Color {
+                A: 255,
+                ..self.tint
+            },
+            backdrop: false,
+            ..self
+        }
+    }
+
+    /// [`Self::tinted`] with the colour already read.
+    pub fn tinted_rgb(self, [r, g, b]: [u8; 3]) -> Self {
         let light = luminance(r, g, b) > 0.55;
         let text = if light {
             Color {
@@ -213,6 +230,19 @@ mod tests {
         // Unusable colours leave the theme alone.
         assert_eq!(plain.tinted(""), plain);
         assert_eq!(plain.tinted("blue"), plain);
+    }
+
+    #[test]
+    fn solid_glass_shows_nothing_of_the_backdrop() {
+        let theme = Theme::resolve(&appearance(ThemeMode::Dark, 0.9), true).tinted("#C81E3C");
+        assert!(theme.tint.A < 255 && theme.backdrop);
+        let solid = theme.solid();
+        assert_eq!((solid.tint.A, solid.backdrop), (255, false));
+        assert_eq!(
+            (solid.tint.R, solid.tint.G, solid.tint.B),
+            (0xC8, 0x1E, 0x3C)
+        );
+        assert_eq!(solid.text, theme.text);
     }
 
     #[test]

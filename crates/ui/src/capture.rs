@@ -31,9 +31,10 @@ use windows::Win32::Graphics::Dwm::{
 };
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLACK_BRUSH, CreateCompatibleDC, CreateDIBSection,
-    DIB_RGB_COLORS, DeleteDC, DeleteObject, GdiFlush, GetMonitorInfoW, GetStockObject, HBITMAP,
-    HBRUSH, HDC, HGDIOBJ, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, SelectObject,
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLACK_BRUSH, BitBlt, CAPTUREBLT, CreateCompatibleDC,
+    CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GdiFlush, GetDC, GetMonitorInfoW,
+    GetStockObject, HBITMAP, HBRUSH, HDC, HGDIOBJ, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+    MonitorFromWindow, ReleaseDC, SRCCOPY, SelectObject,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::WinRT::Direct3D11::{
@@ -425,9 +426,78 @@ fn round_corners(pixels: &mut [u32], width: usize, height: usize, radius: f32) {
     }
 }
 
+/// The colour most of `pixels` (0x00RRGGBB, as GDI hands them out) share: the median of each
+/// channel. Unlike the mean it is not pulled towards the few pixels of text, icons and
+/// buttons, so a plain bar gives exactly its own colour.
+fn median_color(pixels: &[u32]) -> Option<[u8; 3]> {
+    if pixels.is_empty() {
+        return None;
+    }
+    let mut counts = [[0u32; 256]; 3];
+    for pixel in pixels {
+        counts[0][((pixel >> 16) & 0xFF) as usize] += 1;
+        counts[1][((pixel >> 8) & 0xFF) as usize] += 1;
+        counts[2][(pixel & 0xFF) as usize] += 1;
+    }
+    let middle = pixels.len() as u32 / 2;
+    Some(counts.map(|histogram| {
+        let mut seen = 0;
+        for (value, count) in histogram.iter().enumerate() {
+            seen += count;
+            if seen > middle {
+                return value as u8;
+            }
+        }
+        255
+    }))
+}
+
+/// The usual colour of what is on screen inside `area`, as red, green and blue: what is
+/// seen there, which may be other windows. Reads the composed desktop with one copy of
+/// the region, so it costs about as much as a thumbnail of it.
+pub fn screen_color(area: RECT) -> Result<[u8; 3]> {
+    let (width, height) = (area.right - area.left, area.bottom - area.top);
+    if width <= 0 || height <= 0 || width > 8192 || height > 512 {
+        return Err(Error::empty());
+    }
+    let mut dib = Dib::new(width as usize, height as usize)?;
+    unsafe {
+        let screen = GetDC(None);
+        if screen.is_invalid() {
+            return Err(Error::from_thread());
+        }
+        let copied = BitBlt(
+            dib.dc,
+            0,
+            0,
+            width,
+            height,
+            Some(screen),
+            area.left,
+            area.top,
+            SRCCOPY | CAPTUREBLT,
+        );
+        ReleaseDC(None, screen);
+        copied?;
+    }
+    median_color(dib.pixels()).ok_or_else(Error::empty)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_usual_colour_of_a_region_ignores_a_few_odd_pixels() {
+        let bar = 0x00B044C4;
+        let mut pixels = vec![bar; 100];
+        // Text, an icon and a button.
+        pixels[3] = 0x00FFFFFF;
+        pixels[40..50].fill(0x00000000);
+        assert_eq!(median_color(&pixels), Some([0xB0, 0x44, 0xC4]));
+        assert_eq!(median_color(&[0x00102030; 5]), Some([0x10, 0x20, 0x30]));
+        assert_eq!(median_color(&[]), None);
+    }
 
     #[test]
     fn only_maximized_windows_are_cut_to_the_work_area() {

@@ -77,7 +77,7 @@ try {
     Start-Process $exe -ArgumentList '--settings' -Wait
     Start-Sleep -Milliseconds 1500
     Assert-That 'opens from the command line' (Test-Visible 'ImDock.Settings')
-    Assert-That 'the dock lists it as a running app' ([bool](Get-NewLog | Where-Object { $_ -match 'dock: .*\| im-dock\(1\)' }))
+    Assert-That 'the dock lists it as a running app' ([bool](Get-NewLog | Where-Object { $_ -match 'dock: .* im-dock\(1\)' }))
     # The "Glass" tab (fifth of five): "Dock color" (fifth row) set to Blue, "Menu bar color"
     # (sixth row) to Purple.
     Click-Settings 416 59

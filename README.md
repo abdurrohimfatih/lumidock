@@ -92,3 +92,9 @@ Garis tepi Dock: Settings > Glass > Dock outline (nyala/mati), Outline color, da
 atau `border`, `border_color` ("#RRGGBB"; kosong = kilau putih bawaan), dan `border_width`
 (0.5-4 piksel) di bagian `[dock]`. Toggle kaca: `transparency_enabled` dan `blur_enabled` di
 bagian `[appearance]`.
+
+Menu bar yang mengikuti jendela: Settings > Glass > Menu bar color > Window, atau
+`color = "window"` di bagian `[menubar]`. Warna diambil dari strip atas jendela yang sedang
+aktif; warnanya berubah halus dan teks otomatis gelap atau terang. Di mode ini kaca menu bar
+pekat penuh (tanpa wallpaper yang tembus), jadi persis sama dengan jendelanya; Color transparency
+dan Blur tidak berlaku untuknya.
