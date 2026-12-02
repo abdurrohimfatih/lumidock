@@ -399,18 +399,25 @@ impl App {
         }
         let scale = unsafe { GetDpiForWindow(self.controller) }.max(96) as f32 / 96.0;
         let bar = (self.config.menubar.height * scale).round() as i32;
-        let state = tasks::foreground_state();
-        let found = state
-            .rect
-            .filter(|_| !state.fullscreen)
-            .and_then(|frame| strip_of(frame, primary_screen(), bar, scale))
-            .and_then(|area| match ui::capture::screen_color(area) {
-                Ok(color) => Some(color),
-                Err(e) => {
-                    log::debug!("window colour unreadable: {e}");
-                    None
-                }
-            });
+        // Only a maximized window gives its colour, even when a smaller window (a file
+        // dialog, say) is the active one; with none, the bar looks as it does on the desktop.
+        let Some(backdrop) = tasks::maximized_backdrop().filter(|b| !b.fullscreen) else {
+            return self.apply_window_color(None);
+        };
+        let Some(area) = strip_of(backdrop.rect, primary_screen(), bar, scale) else {
+            return self.apply_window_color(None);
+        };
+        // A window in front of the strip would be read instead of the maximized one.
+        if backdrop.in_front.iter().any(|front| overlaps(*front, area)) {
+            return Ok(());
+        }
+        let found = match ui::capture::screen_color(area) {
+            Ok(color) => Some(color),
+            Err(e) => {
+                log::debug!("window colour unreadable: {e}");
+                None
+            }
+        };
         self.apply_window_color(found)
     }
 
@@ -1025,6 +1032,10 @@ fn primary_screen() -> RECT {
             bottom: GetSystemMetrics(SM_CYSCREEN),
         }
     }
+}
+
+fn overlaps(a: RECT, b: RECT) -> bool {
+    a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
 }
 
 /// The thin strip inside the top of `frame` that the menu bar takes its colour from: below

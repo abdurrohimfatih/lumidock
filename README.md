@@ -96,8 +96,9 @@ atau `border`, `border_color` ("#RRGGBB"; kosong = kilau putih bawaan), dan `bor
 bagian `[appearance]`.
 
 Menu bar yang mengikuti jendela: Settings > Glass > Menu bar color > Window, atau
-`color = "window"` di bagian `[menubar]`. Warna diambil dari strip atas jendela yang sedang
-aktif; warnanya berubah halus dan teks otomatis gelap atau terang. Di mode ini kaca menu bar
+`color = "window"` di bagian `[menubar]`. Warna diambil dari strip atas jendela maximize paling
+depan, sekalipun jendela yang aktif lebih kecil (misalnya dialog file); tanpa jendela maximize,
+menu bar tampil seperti di desktop. Warnanya berubah halus dan teks otomatis gelap atau terang. Di mode ini kaca menu bar
 pekat penuh (tanpa wallpaper yang tembus), jadi persis sama dengan jendelanya; Color transparency
 dan Blur tidak berlaku untuknya.
 

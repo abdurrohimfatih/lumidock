@@ -369,6 +369,77 @@ pub fn is_fullscreen(window: isize) -> bool {
     }
 }
 
+/// The maximized window that fills the primary screen, with what lies in front of it.
+#[derive(Debug, Clone, Default)]
+pub struct Backdrop {
+    pub rect: RECT,
+    /// Covers the monitor without a frame: a video or game, not a normal maximized window.
+    pub fullscreen: bool,
+    /// Bounds of the other program windows in front of it.
+    pub in_front: Vec<RECT>,
+}
+
+/// Visible bounds of a window, without the invisible resize margins.
+fn frame_of(hwnd: HWND) -> Option<RECT> {
+    let mut rect = RECT::default();
+    unsafe {
+        if DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            (&raw mut rect).cast(),
+            size_of::<RECT>() as u32,
+        )
+        .is_ok()
+            || GetWindowRect(hwnd, &mut rect).is_ok()
+        {
+            Some(rect)
+        } else {
+            None
+        }
+    }
+}
+
+/// The frontmost maximized program window on the primary screen, whether or not it is the
+/// active one; `None` when every window is smaller or minimized, so the desktop shows.
+pub fn maximized_backdrop() -> Option<Backdrop> {
+    let own = std::process::id();
+    let primary = unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) };
+    let mut in_front = Vec::new();
+    for hwnd in top_level_windows() {
+        unsafe {
+            if IsIconic(hwnd).as_bool() || !is_app_window(&facts_of(hwnd)) {
+                continue;
+            }
+            let mut pid = 0;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid == own {
+                continue;
+            }
+            let Some(rect) = frame_of(hwnd) else {
+                continue;
+            };
+            if !IsZoomed(hwnd).as_bool()
+                || MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) != primary
+            {
+                in_front.push(rect);
+                continue;
+            }
+            let mut monitor = MONITORINFO {
+                cbSize: size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+            return Some(Backdrop {
+                rect,
+                fullscreen: GetMonitorInfoW(primary, &mut monitor).as_bool()
+                    && covers_as_fullscreen(rect, monitor.rcMonitor, style),
+                in_front,
+            });
+        }
+    }
+    None
+}
+
 pub fn foreground_state() -> Foreground {
     unsafe {
         let hwnd = GetForegroundWindow();
