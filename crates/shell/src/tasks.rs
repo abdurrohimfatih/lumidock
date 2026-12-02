@@ -90,7 +90,7 @@ fn is_cloaked(hwnd: HWND) -> bool {
     read.is_ok() && cloaked != 0
 }
 
-fn facts_of(hwnd: HWND) -> WindowFacts {
+pub(crate) fn facts_of(hwnd: HWND) -> WindowFacts {
     unsafe {
         // Cheap tests first: most top-level windows are invisible.
         if !IsWindowVisible(hwnd).as_bool() {
@@ -196,7 +196,7 @@ unsafe extern "system" fn collect(hwnd: HWND, out: LPARAM) -> BOOL {
     true.into()
 }
 
-fn top_level_windows() -> Vec<HWND> {
+pub(crate) fn top_level_windows() -> Vec<HWND> {
     let mut list: Vec<HWND> = Vec::with_capacity(256);
     unsafe {
         let _ = EnumWindows(Some(collect), LPARAM((&raw mut list) as isize));

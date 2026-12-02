@@ -54,6 +54,7 @@ pub enum Setting {
     MinimizeEffect,
     MinimizeMs,
     ShowDesktopGenie,
+    CenterNew,
 }
 
 impl Setting {
@@ -90,6 +91,7 @@ impl Setting {
             Setting::MinimizeEffect => ("windows", "minimize_effect"),
             Setting::MinimizeMs => ("windows", "minimize_ms"),
             Setting::ShowDesktopGenie => ("windows", "animate_show_desktop"),
+            Setting::CenterNew => ("windows", "center_new"),
         })
     }
 }
@@ -432,6 +434,12 @@ pub fn rows(page: Page, config: &Config, autostart: bool) -> Vec<Row> {
                 "Animate Win+D",
                 "Installs a keyboard watch",
                 Toggle(config.windows.animate_show_desktop),
+            ),
+            row(
+                Setting::CenterNew,
+                "Center new windows",
+                "Opened apps appear in the middle of the screen",
+                Toggle(config.windows.center_new),
             ),
         ],
     }

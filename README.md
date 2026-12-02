@@ -31,6 +31,11 @@ Agar `Win+D` dan `Win+M` juga beranimasi, im-dock memantau keyboard: semua ketik
 pemantaunya, yang hanya memeriksa dua pintasan itu dan tidak menyimpan apa pun. Matikan
 dengan `animate_show_desktop = false` di bagian `[windows]`.
 
+Jendela yang baru dibuka otomatis diletakkan di tengah layar (area kerja di antara menu bar
+dan Dock), sekali saja: jendela yang sudah ada saat im-dock mulai, yang maximize/layar penuh,
+dan yang dipindah pengguna sesudahnya tidak disentuh. Matikan di Settings > Windows atau
+`center_new = false` di bagian `[windows]`; program di `exclude` dan game Steam/Epic/Riot dilewati.
+
 Tema ikon MyDockFinder: Settings > Dock > Icon theme, atau `icon_theme = "auto"` di bagian `[dock]`.
 Im-dock membaca PNG tema langsung dari folder MyDockFinder (tidak disalin). Ikon dicari menurut
 nama program (`explorer.png` untuk `explorer.exe`), dengan varian `_dark` untuk mode gelap;

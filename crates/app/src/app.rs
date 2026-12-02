@@ -9,6 +9,7 @@ use std::error::Error;
 
 use common::config::{self, Config};
 use common::dock_file::{self, AppPin};
+use shell::center::Centerer;
 use shell::taskbar::{self, ShowWatcher};
 use shell::tasks::{self, EventHooks};
 use ui::gfx::Gfx;
@@ -26,7 +27,7 @@ use windows::core::*;
 
 use crate::dialog::{self, Dialog, DialogEvent};
 use crate::dock::{self, Dock, DockEvent, PreviewEvent};
-use crate::genie::Genie;
+use crate::genie::{self, Genie};
 use crate::launchpad::{self, Launchpad, LaunchpadEvent};
 use crate::menubar::{self, BarEvent, MenuBar};
 use crate::overflow::{self, Overflow, OverflowEvent};
@@ -57,6 +58,8 @@ const TIMER_PRESENCE: usize = 3;
 const TIMER_TRASH: usize = 4;
 /// Reads the colour the menu bar follows.
 const TIMER_BAR_COLOR: usize = 5;
+/// Looks for new windows to center, and again while some are still settling.
+const TIMER_CENTER: usize = 6;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
@@ -285,6 +288,8 @@ struct App {
     recolor_again: bool,
     taskbar_watch: Option<ShowWatcher>,
     _window_hooks: EventHooks,
+    /// Windows met so far, for centering the new ones.
+    centerer: Centerer,
     /// Move events of the active window's process.
     location_hooks: Option<EventHooks>,
     /// Timers already running, so a stream of events cannot postpone them forever.
@@ -796,6 +801,20 @@ impl App {
         self.dock.update_presence()
     }
 
+    /// Puts windows that have just opened in the middle of the screen, once they have
+    /// stopped moving. Windows seen while the setting is off are noted too, so that turning
+    /// it on moves nothing already open.
+    fn center_new_windows(&mut self) {
+        let windows = &self.config.windows;
+        let on = windows.center_new;
+        let waiting = self
+            .centerer
+            .poll(|exe| on && !genie::excluded(exe, &windows.exclude));
+        if waiting > 0 {
+            self.soon(TIMER_CENTER, 150);
+        }
+    }
+
     fn timer(&mut self, id: usize) -> Result<()> {
         self.pending.retain(|&pending| pending != id);
         match id {
@@ -808,6 +827,10 @@ impl App {
             TIMER_REFRESH => {
                 self.dock.refresh(&self.gfx)?;
                 self.update_presence()
+            }
+            TIMER_CENTER => {
+                self.center_new_windows();
+                Ok(())
             }
             TIMER_PRESENCE => self.update_presence(),
             TIMER_BAR_COLOR => {
@@ -900,6 +923,7 @@ impl App {
             Command::OpenSettings => self.open_settings(),
             Command::SystemReplies => self.panel.collect(&self.gfx),
             Command::WindowsChanged => {
+                self.soon(TIMER_CENTER, 150);
                 self.soon(TIMER_REFRESH, 120);
                 Ok(())
             }
@@ -1249,6 +1273,7 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
         recolor_again: false,
         taskbar_watch: None,
         _window_hooks: EventHooks::window_list(Some(on_window_event)),
+        centerer: Centerer::new(),
         location_hooks: None,
         pending: Vec::new(),
         explorer: taskbar::explorer_pid(),

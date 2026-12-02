@@ -4,6 +4,7 @@ pub mod appbar;
 pub mod apps;
 pub mod autostart;
 pub mod catalog;
+pub mod center;
 pub mod conflicts;
 pub mod desktop;
 pub mod icon_theme;

@@ -85,6 +85,9 @@ minimize_ms = 420
 # keyboard: semua ketikan dilewatkan pemantaunya, yang hanya memeriksa Win+D dan Win+M
 # dan tidak menyimpan apa pun. false = tanpa pemantau, Win+D memakai animasi Windows
 animate_show_desktop = true
+# Jendela yang baru dibuka otomatis diletakkan di tengah layar (sekali saja, setelah itu
+# bebas dipindah). Program di `exclude` tidak ikut
+center_new = true
 # Program (nama .exe) yang tidak disentuh sama sekali; game Steam/Epic/Riot sudah dikecualikan
 exclude = []
 "##;
@@ -117,6 +120,8 @@ pub struct Windows {
     pub minimize_ms: u32,
     /// Animate Win+D and Win+M too, which takes a keyboard watch (a low-level hook).
     pub animate_show_desktop: bool,
+    /// A window is put in the middle of the screen when it first appears.
+    pub center_new: bool,
     /// Executable names never hooked.
     pub exclude: Vec<String>,
 }
@@ -127,6 +132,7 @@ impl Default for Windows {
             minimize_effect: MinimizeEffect::Genie,
             minimize_ms: 420,
             animate_show_desktop: true,
+            center_new: true,
             exclude: Vec::new(),
         }
     }
