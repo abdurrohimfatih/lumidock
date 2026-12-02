@@ -9,7 +9,7 @@ Diukur 30 November 2026 di Windows 11 build 26300 (Ryzen 5 7520U, Radeon 610M).
 | Hide/restore taskbar | `cargo run --release --bin taskbar -- probe` | **Layak** (dengan jeda) |
 | Terima tray icon | `cargo run --release --bin tray` | **Layak** |
 
-Dua prototipe terakhir hanya boleh dijalankan setelah MyDockFinder ditutup.
+Dua prototipe terakhir hanya boleh dijalankan setelah dock atau pengganti taskbar lain ditutup.
 
 ## Taskbar
 

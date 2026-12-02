@@ -65,9 +65,15 @@ function Set-Front([IntPtr]$window) {
 }
 
 if (Get-Process im-dock -ErrorAction SilentlyContinue) { throw 'im-dock is already running; quit it first' }
-if (Get-Process dock_64 -ErrorAction SilentlyContinue) { throw 'MyDockFinder is running; quit it first' }
+if (Get-Process dock_64 -ErrorAction SilentlyContinue) { throw 'Another dock is running; quit it first' }
 $script:logStart = if (Test-Path $logFile) { @(Get-Content $logFile).Count } else { 0 }
 $full = $null
+# An icon theme for the "Icon theme" row. The "!" sorts it first among the user's own themes.
+$themesDir = Join-Path $env:APPDATA 'im-dock\themes'
+$themeCount = @(Get-ChildItem $themesDir -Directory -ErrorAction SilentlyContinue).Count
+$testTheme = Join-Path $themesDir '!E2E'
+New-Item -ItemType Directory -Force (Join-Path $testTheme 'icons') | Out-Null
+[IO.File]::WriteAllBytes((Join-Path $testTheme 'icons\explorer.png'), [Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='))
 try {
     Start-Process $exe
     Start-Sleep -Seconds 4
@@ -114,10 +120,12 @@ try {
     Click-Settings 432 340
     Start-Sleep -Milliseconds 1500
     Assert-That 'switching back writes it back' ([IO.File]::ReadAllText($configFile) -match '(?m)^show_trash = true')
-    # The tenth row, "Icon theme": its right-hand choice is "MyDockFinder".
-    Click-Settings 440 523
+    # The tenth row, "Icon theme": "Off", then the themes (three at most), ours the first.
+    # The choices share 210 px, from x = 242.
+    $segments = 1 + [Math]::Min(3, $themeCount + 1)
+    Click-Settings (242 + 210 / $segments * 1.5) 523
     Start-Sleep -Milliseconds 1500
-    Assert-That 'the icon theme choice is written' ([IO.File]::ReadAllText($configFile) -match '(?m)^icon_theme = "auto"')
+    Assert-That 'the icon theme choice is written' ([IO.File]::ReadAllText($configFile) -match '(?m)^icon_theme = "!E2E"')
     Assert-That 'and the program looks for the theme' ([bool](Get-NewLog | Where-Object { $_ -match 'icon theme' }))
     [void][Win]::PostMessage((Get-Window 'ImDock.Settings'), 0x100, [IntPtr]0x1B, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 500
@@ -162,6 +170,8 @@ finally {
     if ($full) { Stop-Process -Id $full.Process.Id -Force -ErrorAction SilentlyContinue }
     if ($plain) { Stop-Process -Id $plain.Process.Id -Force -ErrorAction SilentlyContinue }
     Restore-Settings
+    Remove-Item -LiteralPath $testTheme -Recurse -Force -ErrorAction SilentlyContinue
+    if (-not $themeCount) { Remove-Item -LiteralPath $themesDir -Force -ErrorAction SilentlyContinue }
 }
 
 '--- warnings and errors logged during the run'

@@ -1185,11 +1185,9 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
         log::info!("already running");
         return Ok(());
     }
-    if shell::conflicts::mydockfinder_running() {
-        log::warn!("MyDockFinder is running; exiting");
-        error_box(
-            "MyDockFinder is still running. Quit MyDockFinder first, then start im-dock again.",
-        );
+    if shell::conflicts::other_dock_running() {
+        log::warn!("another dock is running; exiting");
+        error_box("Another dock is still running. Quit it first, then start im-dock again.");
         return Ok(());
     }
     log::info!("starting {}", env!("CARGO_PKG_VERSION"));

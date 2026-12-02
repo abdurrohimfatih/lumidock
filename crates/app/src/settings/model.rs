@@ -108,8 +108,40 @@ pub type Options = &'static [(&'static str, &'static str)];
 
 const THEMES: Options = &[("Auto", "auto"), ("Light", "light"), ("Dark", "dark")];
 const HIDE: Options = &[("Never", "never"), ("Smart", "smart"), ("Always", "always")];
-/// "MyDockFinder" stands for any theme name or folder written in `config.toml`.
-const ICON_THEMES: Options = &[("Off", ""), ("MyDockFinder", "auto")];
+/// Themes that fit in the segments; any other can be written in `config.toml`.
+const SHOWN_THEMES: usize = 3;
+/// Letters of a theme's name that fit in a segment.
+const THEME_LABEL: usize = 7;
+
+/// "Off", then the first themes. The text is leaked, but only when the set of themes
+/// changes, which is rare; the rows are asked for far more often than that.
+fn icon_theme_options(themes: &[String]) -> Options {
+    use std::sync::Mutex;
+    static CACHE: Mutex<Option<(Vec<String>, Options)>> = Mutex::new(None);
+    let shown: Vec<String> = themes.iter().take(SHOWN_THEMES).cloned().collect();
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((names, options)) = cache.as_ref()
+        && *names == shown
+    {
+        return options;
+    }
+    let mut options: Vec<(&'static str, &'static str)> = vec![("Off", "")];
+    for name in &shown {
+        let label = if name.chars().count() > THEME_LABEL {
+            let cut: String = name.chars().take(THEME_LABEL).collect();
+            format!("{}…", cut.trim_end())
+        } else {
+            name.clone()
+        };
+        options.push((
+            Box::leak(label.into_boxed_str()),
+            Box::leak(name.clone().into_boxed_str()),
+        ));
+    }
+    let options: Options = Box::leak(options.into_boxed_slice());
+    *cache = Some((shown, options));
+    options
+}
 /// Glass tints. Any other `#RRGGBB` can be written in `config.toml`.
 const COLORS: Options = &[
     ("Default", ""),
@@ -209,7 +241,8 @@ fn segments(options: Options, current: &str) -> Control {
     }
 }
 
-pub fn rows(page: Page, config: &Config, autostart: bool) -> Vec<Row> {
+/// `themes` are the names of the icon themes the user has.
+pub fn rows(page: Page, config: &Config, autostart: bool, themes: &[String]) -> Vec<Row> {
     use Control::Toggle;
     match page {
         Page::General => vec![
@@ -304,15 +337,8 @@ pub fn rows(page: Page, config: &Config, autostart: bool) -> Vec<Row> {
             row(
                 Setting::IconTheme,
                 "Icon theme",
-                "Icons of the theme set in MyDockFinder",
-                segments(
-                    ICON_THEMES,
-                    if config.dock.icon_theme.trim().is_empty() {
-                        ""
-                    } else {
-                        "auto"
-                    },
-                ),
+                "Folders in the themes folder",
+                segments(icon_theme_options(themes), config.dock.icon_theme.trim()),
             ),
         ],
         Page::MenuBar => vec![
@@ -509,7 +535,7 @@ mod tests {
     fn every_row_can_be_written_into_the_template() {
         let config = config::parse(config::TEMPLATE).unwrap();
         for (page, _) in PAGES {
-            for row in rows(page, &config, false) {
+            for row in rows(page, &config, false, &["Sample".to_string()]) {
                 if row.setting == Setting::Autostart {
                     continue;
                 }
@@ -525,6 +551,20 @@ mod tests {
                 assert_ne!(config::parse(&out).unwrap(), config, "{:?}", row.setting);
             }
         }
+    }
+
+    #[test]
+    fn icon_themes_are_offered_after_off_with_short_labels() {
+        let themes: Vec<String> = ["Golden Gate", "Flat", "B", "Fourth"]
+            .map(String::from)
+            .to_vec();
+        let options = icon_theme_options(&themes);
+        assert_eq!(options[0], ("Off", ""));
+        assert_eq!(options[1], ("Golden…", "Golden Gate"));
+        assert_eq!(options[2], ("Flat", "Flat"));
+        // Only the first few fit.
+        assert_eq!(options.len(), 1 + SHOWN_THEMES);
+        assert_eq!(icon_theme_options(&[]), &[("Off", "")]);
     }
 
     #[test]

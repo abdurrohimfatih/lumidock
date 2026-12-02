@@ -360,7 +360,13 @@ impl Settings {
     }
 
     fn rows(&self) -> Vec<Row> {
-        model::rows(self.page, &self.config, self.autostart)
+        // Only the Dock page lists themes; the others need not look at the disk.
+        let themes = if self.page == Page::Dock {
+            shell::icon_theme::available()
+        } else {
+            Vec::new()
+        };
+        model::rows(self.page, &self.config, self.autostart, &themes)
     }
 
     pub fn handle(&mut self, gfx: &Gfx, event: SettingsEvent) -> Result<()> {
@@ -801,7 +807,7 @@ mod tests {
         let config = Config::default();
         for scale in [1.0, 1.25, 2.0] {
             for (page, _) in PAGES {
-                let rows = model::rows(page, &config, false);
+                let rows = model::rows(page, &config, false, &["Sample".to_string()]);
                 assert!(rows.len() <= size::ROWS, "{page:?}");
                 let plan = layout(&rows, scale);
                 for (index, row) in rows.iter().enumerate() {

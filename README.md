@@ -1,12 +1,12 @@
 # im-dock
 
-Pengganti taskbar Windows bergaya macOS. Rencana lengkap: [docs/PLAN.md](docs/PLAN.md).
+Pengganti taskbar Windows bergaya macOS (Dock, menu bar, Control Center, Launchpad, preview jendela, animasi genie).
 
 **Status:** Tahap 7 (Settings, autostart, penyempurnaan). Yang sudah, belum, dan catatan: [docs/STAGE7.md](docs/STAGE7.md), [STAGE6](docs/STAGE6.md), [STAGE5](docs/STAGE5.md), [STAGE4](docs/STAGE4.md), [STAGE3](docs/STAGE3.md), [STAGE2](docs/STAGE2.md).
 
 ## Menjalankan
 
-Tutup MyDockFinder dulu.
+Tutup dock atau pengganti taskbar lain yang sedang berjalan.
 
 ```
 .\scripts\build.ps1
@@ -16,8 +16,8 @@ Tutup MyDockFinder dulu.
 Pertama kali: `rustup target add i686-pc-windows-msvc` (untuk aplikasi 32-bit).
 
 Pengaturan: menu logo > im-dock Settings, atau `im-dock.exe --settings`. Mulai bersama
-Windows dinyalakan di sana (atau `im-dock.exe --autostart on`); matikan autostart
-MyDockFinder.
+Windows dinyalakan di sana (atau `im-dock.exe --autostart on`); matikan autostart dock
+lain.
 
 Animasi minimize memuat DLL kecil ke aplikasi yang ada di Dock. Untuk mematikannya, isi
 `config.toml`:
@@ -36,11 +36,18 @@ dan Dock), sekali saja: jendela yang sudah ada saat im-dock mulai, yang maximize
 dan yang dipindah pengguna sesudahnya tidak disentuh. Matikan di Settings > Windows atau
 `center_new = false` di bagian `[windows]`; program di `exclude` dan game Steam/Epic/Riot dilewati.
 
-Tema ikon MyDockFinder: Settings > Dock > Icon theme, atau `icon_theme = "auto"` di bagian `[dock]`.
-Im-dock membaca PNG tema langsung dari folder MyDockFinder (tidak disalin). Ikon dicari menurut
-nama program (`explorer.png` untuk `explorer.exe`), dengan varian `_dark` untuk mode gelap;
-program yang tidak ada di tema tetap memakai ikon aslinya, dan ikon yang Anda pilih sendiri di
-`dock.toml` didahulukan. Selain `auto`, isinya bisa nama tema atau path folder berisi PNG.
+Tema ikon: taruh folder tema di `themes\` (di samping `im-dock.exe`, atau di
+`%APPDATA%\im-dock\themes`), mis. `themes\Nama\icons\explorer.png`, lalu pilih di Settings > Dock >
+Icon theme, atau `icon_theme = "Nama"` di bagian `[dock]`. Im-dock membaca PNG langsung dari folder
+itu (tidak disalin). Ikon dicari menurut nama program (`explorer.png` untuk `explorer.exe`), dengan
+varian `_dark` untuk mode gelap; `pad.png` untuk Launchpad, `trash_empty.png` dan `trash_full.png`
+untuk Recycle Bin, `folder.png` untuk folder. Program yang tidak ada di tema tetap memakai ikon
+aslinya, dan ikon yang Anda pilih sendiri di `dock.toml` didahulukan. Settings menampilkan tiga
+tema pertama; untuk yang lain, atau folder di luar `themes\`, tulis nama atau path-nya di
+`icon_theme`. Tema bawaan disimpan di `assets\themes` dan disalin ke `themes\` oleh
+`scripts\build.ps1` (lihat [assets/themes/README.md](assets/themes/README.md)). Yang disertakan:
+`Default`, ikon buatan sendiri untuk Launchpad, Explorer, Settings, terminal, folder, dan
+Recycle Bin. `icon_theme` kosong secara bawaan, jadi tema dipilih sendiri.
 
 Settings > Glass memuat semua pengaturan kaca. Toggle Transparent glass (mati = kaca pekat) dan
 Blur (mati = tanpa backdrop kabur, desktop tampak tajam di balik warna); slider Color transparency

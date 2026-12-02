@@ -38,8 +38,8 @@ preview_delay_ms = 450
 # Sorot thumbnail untuk melihat jendelanya di layar
 peek = true
 peek_delay_ms = 400
-# Tema ikon dari MyDockFinder: kosong (mati), "auto" (tema yang dipakai MyDockFinder),
-# nama tema, atau path folder berisi PNG bernama sesuai program (explorer.png)
+# Tema ikon: kosong (mati), nama folder di dalam folder themes (di samping im-dock.exe atau di
+# %APPDATA%\im-dock\themes), atau path folder berisi PNG bernama sesuai program (explorer.png)
 icon_theme = ""
 # Warna kaca Dock, mis. "#1E64E6"; kosong = warna tema. Pekat/beningnya tetap
 # mengikuti transparency
@@ -212,7 +212,7 @@ pub struct Dock {
     /// Resting on a thumbnail shows that window itself on screen.
     pub peek: bool,
     pub peek_delay_ms: u32,
-    /// Icons from a MyDockFinder theme: empty for none, `auto`, a theme name, or a folder.
+    /// Icon theme: empty for none, the name of a folder in `themes`, or a path to a folder.
     pub icon_theme: String,
     /// Tint of the glass as `#RRGGBB`; empty for the theme's own.
     pub color: String,

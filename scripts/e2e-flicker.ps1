@@ -97,7 +97,7 @@ function Reset-Windows {
 }
 
 if (Get-Process im-dock -ErrorAction SilentlyContinue) { throw 'im-dock is already running; quit it first' }
-if (Get-Process dock_64 -ErrorAction SilentlyContinue) { throw 'MyDockFinder is running; quit it first' }
+if (Get-Process dock_64 -ErrorAction SilentlyContinue) { throw 'Another dock is running; quit it first' }
 $savedConfig = [IO.File]::ReadAllBytes($configFile)
 $back = $null
 $front = $null

@@ -52,7 +52,7 @@ function Press([string]$class, [int]$key) { Send-To $class 0x100 $key; Wait-Pump
 function Toggle-Launchpad { Start-Process $exe -ArgumentList '--launchpad' -Wait; Wait-Pumping 1500 }
 
 if (Get-Process im-dock -ErrorAction SilentlyContinue) { throw 'im-dock is already running; quit it first' }
-if (Get-Process dock_64 -ErrorAction SilentlyContinue) { throw 'MyDockFinder is running; quit it first' }
+if (Get-Process dock_64 -ErrorAction SilentlyContinue) { throw 'Another dock is running; quit it first' }
 $script:logStart = if (Test-Path $logFile) { @(Get-Content $logFile).Count } else { 0 }
 $savedDock = [IO.File]::ReadAllText($dockFile)
 $mapsBefore = @(Get-Process charmap -ErrorAction SilentlyContinue | ForEach-Object Id)

@@ -277,7 +277,7 @@ pub struct Dock {
     items: Vec<Item>,
     views: HashMap<Key, View>,
     icons: HashMap<(String, u32), CompositionSurfaceBrush>,
-    /// Pictures of a MyDockFinder theme, in place of the programs' own icons.
+    /// Pictures of an icon theme, in place of the programs' own icons.
     icon_theme: Option<IconTheme>,
     current: Layout,
     scanner: Scanner,
@@ -315,7 +315,7 @@ pub struct Dock {
     raiser: Raiser,
 }
 
-/// Reads `dock.toml`, creating it on first run from MyDockFinder's list if present.
+/// Reads `dock.toml`, creating it with a default dock on first run.
 pub fn load_pins() -> Vec<Pin> {
     let path = common::dock_file();
     if path.exists() {
@@ -327,17 +327,15 @@ pub fn load_pins() -> Vec<Pin> {
             }
         };
     }
-    let pins = import_pins().unwrap_or_else(|| {
-        log::info!("starting with a default dock");
-        let explorer = r"C:\Windows\explorer.exe";
-        vec![Pin::App(AppPin {
-            name: "Explorer".into(),
-            target: explorer.into(),
-            exe: explorer.into(),
-            ids: vec!["Microsoft.Windows.Explorer".into()],
-            ..Default::default()
-        })]
-    });
+    log::info!("starting with a default dock");
+    let explorer = r"C:\Windows\explorer.exe";
+    let pins = vec![Pin::App(AppPin {
+        name: "Explorer".into(),
+        target: explorer.into(),
+        exe: explorer.into(),
+        ids: vec!["Microsoft.Windows.Explorer".into()],
+        ..Default::default()
+    })];
     if let Err(e) = dock_file::save(
         &path,
         &DockFile {
@@ -347,34 +345,6 @@ pub fn load_pins() -> Vec<Pin> {
         log::error!("could not write dock.toml: {e}");
     }
     pins
-}
-
-pub fn import_pins() -> Option<Vec<Pin>> {
-    let source = shell::import::mydockfinder_ico_ini()?;
-    let bytes = std::fs::read(&source)
-        .inspect_err(|e| log::warn!("cannot read {}: {e}", source.display()))
-        .ok()?;
-    let mut pins = shell::import::parse(&shell::import::decode(&bytes));
-    if pins.is_empty() {
-        return None;
-    }
-    // Custom icons live in MyDockFinder's folder; keep our own copies.
-    for pin in &mut pins {
-        let Pin::App(app) = pin else { continue };
-        if app.icon.is_empty() {
-            continue;
-        }
-        let from = std::path::PathBuf::from(&app.icon);
-        let copied = from.file_name().and_then(|name| {
-            let to = common::icon_dir().join(name);
-            std::fs::create_dir_all(common::icon_dir()).ok()?;
-            std::fs::copy(&from, &to).ok()?;
-            Some(to.to_string_lossy().into_owned())
-        });
-        app.icon = copied.unwrap_or_default();
-    }
-    log::info!("imported {} pins from MyDockFinder", pins.len());
-    Some(pins)
 }
 
 impl Dock {
@@ -800,7 +770,7 @@ impl Dock {
         Some(name.to_lowercase())
     }
 
-    /// The picture a MyDockFinder theme has for this item, if one is in use and has it.
+    /// The picture the icon theme has for this item, if one is in use and has it.
     fn themed_source(&self, index: usize) -> Option<String> {
         let theme = self.icon_theme.as_ref()?;
         let dark = self.theme.dark;

@@ -1,6 +1,6 @@
 # Memory, handles, threads and idle CPU of running processes.
 #   .\scripts\measure.ps1                      # im-dock
-#   .\scripts\measure.ps1 -Name dock_64        # MyDockFinder, for comparison
+#   .\scripts\measure.ps1 -Name explorer       # any other process, for comparison
 param(
     [string[]]$Name = @('im-dock'),
     [int]$Seconds = 10

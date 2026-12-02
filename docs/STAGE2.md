@@ -9,7 +9,6 @@
 - Drop file dari Explorer: pin program/folder, buka file dengan app, buang ke Recycle Bin
 - Recycle Bin, animasi loncat saat membuka app
 - Auto-hide `never` / `smart` / `always`, hilang saat aplikasi fullscreen
-- Impor pin dari `ico.ini` MyDockFinder saat pertama kali dijalankan
 
 ## Belum ada
 

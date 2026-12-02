@@ -67,7 +67,7 @@ Add-Type 'using System.Runtime.InteropServices; public static class P { [DllImpo
 }
 
 if (Get-Process im-dock -ErrorAction SilentlyContinue) { throw 'im-dock is already running; quit it first' }
-if (Get-Process dock_64 -ErrorAction SilentlyContinue) { throw 'MyDockFinder is running; quit it first' }
+if (Get-Process dock_64 -ErrorAction SilentlyContinue) { throw 'Another dock is running; quit it first' }
 $large = $null
 $small = $null
 try {

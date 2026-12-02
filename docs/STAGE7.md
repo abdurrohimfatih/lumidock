@@ -18,7 +18,7 @@ Juga lewat `im-dock.exe --autostart on` / `off`.
 
 - Task menunjuk ke file `.exe` yang dipakai saat dinyalakan. Kalau folder proyek dipindah,
   matikan lalu nyalakan lagi
-- Matikan autostart MyDockFinder, atau keduanya akan berebut taskbar
+- Matikan autostart dock atau pengganti taskbar lain, atau keduanya akan berebut taskbar
 
 ## Layar penuh, game, dan layar
 
@@ -91,12 +91,13 @@ hanya kalau keempat sudutnya juga terisi (`ui\mask.rs: corners_solid`); selain i
 putih seperti ikon lain. Dari 128 aplikasi di menu Start, 25 tetap penuh kotak (Claude, Photos,
 Zed, dan sejenisnya), semuanya memang persegi.
 
-**Tema ikon MyDockFinder** (`shell\icon_theme.rs`, `[dock] icon_theme`): `""` mati, `auto`
-mengikuti `[themes] dockicons` di `config.ini` MyDockFinder, atau nama tema, atau path folder.
-Nama berkas = nama `.exe` tanpa ekstensi; `pad` untuk Launchpad, `Trash_Empty` dan
-`Trash_Full` untuk Recycle Bin, `folder` untuk folder; `_dark` untuk mode gelap. Aset tidak
-disalin ke proyek atau repo. Hanya bagian ikon Dock; skin Dock, logo, jam, dan suara tema tidak
-dipakai, begitu pula ikon di grid Launchpad.
+**Tema ikon** (`shell\icon_theme.rs`, `[dock] icon_theme`): `""` mati, nama folder di
+`themes\` (di samping `im-dock.exe`, lalu `%APPDATA%\im-dock\themes`), atau path folder.
+Settings > Dock > Icon theme menampilkan Off dan tiga tema pertama. Nama berkas = nama `.exe`
+tanpa ekstensi; `pad` untuk Launchpad, `Trash_Empty` dan `Trash_Full` untuk Recycle Bin,
+`folder` untuk folder; `_dark` untuk mode gelap. Tema bawaan: `assets\themes`, disalin ke
+`target\release\themes` oleh `scripts\build.ps1`; hanya aset buatan sendiri yang boleh masuk. Hanya ikon
+Dock yang dipakai, bukan ikon di grid Launchpad.
 
 Gambar PNG dari shell datang dengan alpha lurus, bukan terkali: piksel tepi yang hampir
 transparan tampil terang (bintik di Launchpad, sudut putih di Recycle Bin). Kini dikonversi

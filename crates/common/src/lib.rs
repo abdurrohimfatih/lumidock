@@ -37,11 +37,6 @@ pub fn dock_file() -> PathBuf {
     config_dir().join("dock.toml")
 }
 
-/// Custom icons copied here so they do not depend on other programs' folders.
-pub fn icon_dir() -> PathBuf {
-    config_dir().join("icons")
-}
-
 /// The user's own application menus; see the built-in `menus.toml` for the format.
 pub fn menus_file() -> PathBuf {
     config_dir().join("menus.toml")

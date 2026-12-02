@@ -61,7 +61,7 @@ function Send-Click([int]$x, [uint32]$message) {
 }
 
 if (Get-Process im-dock -ErrorAction SilentlyContinue) { throw 'im-dock is already running; quit it first' }
-if (Get-Process dock_64 -ErrorAction SilentlyContinue) { throw 'MyDockFinder is running; quit it first' }
+if (Get-Process dock_64 -ErrorAction SilentlyContinue) { throw 'Another dock is running; quit it first' }
 $savedConfig = if (Test-Path $configFile) { [IO.File]::ReadAllText($configFile) } else { $null }
 $script:logStart = if (Test-Path $logFile) { @(Get-Content $logFile).Count } else { 0 }
 $topBefore = [Win]::WorkTop()

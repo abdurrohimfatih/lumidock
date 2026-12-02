@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F4F6FA"/><stop offset="1" stop-color="#B3B9C5"/></linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FBFCFE"/><stop offset="1" stop-color="#D6DAE2"/></linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="10" stdDeviation="9" flood-color="#000" flood-opacity=".32"/></filter>
+  </defs>
+  <path d="M116 150 H396 L374 408 Q372 436 344 436 H168 Q140 436 138 408 Z" fill="url(#body)" stroke="#FFFFFF" stroke-width="3" filter="url(#shadow)"/>
+  <g stroke="#8B93A2" stroke-width="9" stroke-linecap="round" stroke-opacity=".6">
+    <line x1="182" y1="190" x2="194" y2="402"/><line x1="231" y1="190" x2="235" y2="402"/><line x1="281" y1="190" x2="277" y2="402"/><line x1="330" y1="190" x2="318" y2="402"/>
+  </g>
+  <ellipse cx="256" cy="150" rx="150" ry="30" fill="url(#rim)" stroke="#8B93A2" stroke-opacity=".7" stroke-width="3"/>
+  <ellipse cx="256" cy="152" rx="136" ry="21" fill="#7E8696"/>
+</svg>

@@ -1,39 +1,68 @@
-//! Icon themes in the format MyDockFinder uses: a folder of PNG pictures named after the
-//! programs they stand for (`explorer.png` for `explorer.exe`), with `_dark` variants for
-//! the dark appearance. The pictures stay where the user has them; nothing is copied.
+//! Icon themes: a folder of PNG pictures named after the programs they stand for
+//! (`explorer.png` for `explorer.exe`), with `_dark` variants for the dark appearance. The
+//! pictures stay where the user has them; nothing is copied.
+//!
+//! A theme is a folder `themes\<Name>` (its pictures may be in an `icons` folder inside it)
+//! beside the program, or in `%APPDATA%\im-dock\themes`.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use crate::import::decode;
-
-/// MyDockFinder's own folder, where its themes and settings live.
-pub fn mydockfinder_dir() -> Option<PathBuf> {
-    let program_files = std::env::var_os("ProgramFiles(x86)")?;
-    let dir = PathBuf::from(program_files).join(r"Steam\steamapps\common\MyDockFinder");
-    dir.is_dir().then_some(dir)
-}
-
-/// The theme MyDockFinder uses for the dock icons: `dockicons` in its `[themes]` section.
-fn active_theme(config: &str) -> Option<String> {
-    let mut in_themes = false;
-    for line in config.lines().map(str::trim) {
-        if let Some(section) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-            in_themes = section.eq_ignore_ascii_case("themes");
-        } else if in_themes
-            && let Some((key, value)) = line.split_once('=')
-            && key.trim().eq_ignore_ascii_case("dockicons")
-        {
-            let name = value.trim();
-            return (!name.is_empty()).then(|| name.to_string());
-        }
-    }
-    None
+/// The folders that hold themes, the program's own first.
+fn theme_roots() -> Vec<PathBuf> {
+    let beside_program = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join("themes")));
+    beside_program
+        .into_iter()
+        .chain([common::config_dir().join("themes")])
+        .collect()
 }
 
 /// A theme name is a folder name, never a way into some other folder.
 fn is_plain_name(name: &str) -> bool {
     !name.is_empty() && !name.contains(['\\', '/', ':']) && name != ".."
+}
+
+/// Where the pictures of a theme are: its `icons` folder if it has one.
+fn pictures_folder(theme: &Path) -> PathBuf {
+    let icons = theme.join("icons");
+    if icons.is_dir() {
+        icons
+    } else {
+        theme.to_path_buf()
+    }
+}
+
+/// The pictures folder of the theme called `name`, in the first of `roots` that has it.
+fn find_theme(name: &str, roots: &[PathBuf]) -> Option<PathBuf> {
+    if !is_plain_name(name) {
+        return None;
+    }
+    roots
+        .iter()
+        .map(|root| root.join(name))
+        .find(|dir| dir.is_dir())
+        .map(|dir| pictures_folder(&dir))
+}
+
+/// The names of the themes in `roots`, sorted, each once.
+fn list_themes(roots: &[PathBuf]) -> Vec<String> {
+    let mut names: Vec<String> = roots
+        .iter()
+        .filter_map(|root| std::fs::read_dir(root).ok())
+        .flat_map(|entries| entries.flatten())
+        .filter(|entry| entry.path().is_dir())
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect();
+    names.sort_by_key(|name| name.to_lowercase());
+    names.dedup_by_key(|name| name.to_lowercase());
+    names
+}
+
+/// The themes the user has put in the `themes` folders.
+pub fn available() -> Vec<String> {
+    list_themes(&theme_roots())
 }
 
 pub struct IconTheme {
@@ -42,34 +71,20 @@ pub struct IconTheme {
 }
 
 impl IconTheme {
-    /// The theme named by the `icon_theme` setting: empty for none, `auto` for the one
-    /// MyDockFinder has chosen, a theme name in its `themes` folder, or the path of a
-    /// folder of pictures.
+    /// The theme named by the `icon_theme` setting: empty for none, the name of a theme in
+    /// a `themes` folder, or the path of a folder of pictures.
     pub fn open(setting: &str) -> Option<Self> {
         let setting = setting.trim();
         if setting.is_empty() {
             return None;
         }
         let folder = if Path::new(setting).is_absolute() {
-            let path = PathBuf::from(setting);
-            // A theme folder keeps its pictures in `icons`.
-            let icons = path.join("icons");
-            if icons.is_dir() { icons } else { path }
+            pictures_folder(Path::new(setting))
         } else {
-            let root = mydockfinder_dir().or_else(|| {
-                log::warn!("icon theme {setting}: MyDockFinder's folder was not found");
+            find_theme(setting, &theme_roots()).or_else(|| {
+                log::warn!("icon theme {setting}: no such folder in the themes folders");
                 None
-            })?;
-            let name = if setting.eq_ignore_ascii_case("auto") {
-                let text = std::fs::read(root.join("config.ini")).map(|b| decode(&b));
-                active_theme(&text.unwrap_or_default())?
-            } else if is_plain_name(setting) {
-                setting.to_string()
-            } else {
-                log::warn!("icon theme {setting}: not a theme name or a full path");
-                return None;
-            };
-            root.join("themes").join(name).join("icons")
+            })?
         };
         let theme = Self::from_folder(&folder);
         match &theme {
@@ -91,7 +106,7 @@ impl IconTheme {
                 .extension()
                 .is_some_and(|e| e.eq_ignore_ascii_case("png"));
             let stem = path.file_stem().and_then(|s| s.to_str());
-            // `*_mask` pictures are shapes MyDockFinder cuts with, not icons.
+            // `*_mask` pictures are shapes some themes cut with, not icons.
             if let (true, Some(stem)) = (is_png, stem)
                 && !stem.to_ascii_lowercase().ends_with("_mask")
             {
@@ -148,21 +163,34 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_active_icon_theme_from_the_config() {
-        let text =
-            "[config]\ndockicons=wrong\n[themes]\ntimeskin=Clock\ndockicons=MacOS 27 Golden Gate\n";
-        assert_eq!(active_theme(text).as_deref(), Some("MacOS 27 Golden Gate"));
-        assert_eq!(active_theme("[themes]\ndockicons=\n"), None);
-        assert_eq!(active_theme("[config]\ndockicons=other\n"), None);
-    }
-
-    #[test]
     fn theme_names_cannot_leave_the_themes_folder() {
-        assert!(is_plain_name("MacOS 27 Golden Gate"));
+        assert!(is_plain_name("Golden Gate"));
         assert!(!is_plain_name(".."));
         assert!(!is_plain_name(r"..\secret"));
         assert!(!is_plain_name("a/b"));
         assert!(!is_plain_name(""));
+        assert!(find_theme("..", &[std::env::temp_dir()]).is_none());
+    }
+
+    #[test]
+    fn themes_are_found_by_name_in_the_first_folder_that_has_them() {
+        let first = folder_with(&[]);
+        let second = folder_with(&[]);
+        std::fs::create_dir_all(first.join("Plain")).unwrap();
+        std::fs::create_dir_all(second.join("plain")).unwrap();
+        std::fs::create_dir_all(second.join("Boxed").join("icons")).unwrap();
+        let roots = [first.clone(), second.clone()];
+        assert_eq!(find_theme("Plain", &roots), Some(first.join("Plain")));
+        // A theme keeps its pictures in `icons`, when it has that folder.
+        assert_eq!(
+            find_theme("Boxed", &roots),
+            Some(second.join("Boxed").join("icons"))
+        );
+        assert_eq!(find_theme("Missing", &roots), None);
+        // Listed once each, whatever the case.
+        assert_eq!(list_themes(&roots), ["Boxed", "Plain"]);
+        std::fs::remove_dir_all(first).ok();
+        std::fs::remove_dir_all(second).ok();
     }
 
     #[test]
