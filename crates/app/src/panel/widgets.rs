@@ -204,7 +204,8 @@ pub fn layout<A: Clone>(widgets: &[Widget<A>], scale: f32) -> Layout<A> {
                     cards.push(area);
                     place(part, area);
                     zones.push((area, Zone::Act(tile.open.clone())));
-                    let circle = px(size::CIRCLE) + pad;
+                    // Same margin on both sides of the icon, as it is drawn.
+                    let circle = px(size::CIRCLE) + 2.0 * pad;
                     let icon = rect(area.x, area.y, circle, area.height);
                     zones.push((icon, Zone::Act(tile.toggle.clone())));
                 }

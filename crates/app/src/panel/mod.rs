@@ -618,7 +618,8 @@ impl Panel {
                     side,
                 );
                 self.button(gfx, circle, tile.glyph, tile.on)?;
-                let x = circle.x + side + self.px(8.0);
+                // Clear of the icon's hover area, which reaches `pad` past the circle.
+                let x = circle.x + side + pad + self.px(4.0);
                 let wide = area.x + area.width - x - self.px(4.0);
                 let line = self.px(17.0);
                 let top = area.y + (area.height - 2.0 * line) / 2.0;
