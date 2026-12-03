@@ -736,8 +736,14 @@ impl App {
         self.close_menu()?;
         let scale = unsafe { GetDpiForWindow(self.controller) }.max(96) as f32 / 96.0;
         let hidden = self.config.launchpad.hidden.clone();
-        self.launchpad
-            .open(&self.gfx, self.theme, scale, primary_screen(), hidden)
+        self.launchpad.open(
+            &self.gfx,
+            self.theme,
+            self.dock.icon_theme(),
+            scale,
+            primary_screen(),
+            hidden,
+        )
     }
 
     fn launchpad_request(&mut self, request: Option<launchpad::Request>) -> Result<()> {

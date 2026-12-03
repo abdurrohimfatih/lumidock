@@ -6,10 +6,12 @@ mod loader;
 mod search;
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use shell::apps;
 use shell::catalog::App;
+use shell::icon_theme::IconTheme;
 use system::Notify;
 use ui::anim;
 use ui::gfx::{Align, Face, Font, Gfx, Pixels};
@@ -114,6 +116,10 @@ pub struct Launchpad {
     icons: HashMap<String, CompositionSurfaceBrush>,
     names: HashMap<String, CompositionSurfaceBrush>,
     requested: HashSet<String>,
+    /// The icon theme the pictures are from, if one is in use.
+    icon_theme: Option<Arc<IconTheme>>,
+    /// Counts the times the pictures were thrown away, so that late answers can be told.
+    epoch: u32,
     /// The icon sprite of each app on the current page.
     sprites: HashMap<String, SpriteVisual>,
     blank: Option<CompositionSurfaceBrush>,
@@ -168,6 +174,8 @@ impl Launchpad {
             icons: HashMap::new(),
             names: HashMap::new(),
             requested: HashSet::new(),
+            icon_theme: None,
+            epoch: 0,
             sprites: HashMap::new(),
             blank: None,
             loader: None,
@@ -205,6 +213,7 @@ impl Launchpad {
     }
 
     fn release_pictures(&mut self) {
+        self.epoch = self.epoch.wrapping_add(1);
         self.icons.clear();
         self.names.clear();
         self.requested.clear();
@@ -216,6 +225,7 @@ impl Launchpad {
         &mut self,
         gfx: &Gfx,
         theme: Theme,
+        icon_theme: Option<Arc<IconTheme>>,
         scale: f32,
         screen: RECT,
         hidden: Vec<String>,
@@ -223,9 +233,16 @@ impl Launchpad {
         unsafe {
             let _ = KillTimer(Some(self.owner), TIMER_RELEASE);
         }
-        if theme != self.theme || scale != self.scale {
+        // The dock hands out the same `Arc` until its icon theme changes.
+        let same_icons = match (&self.icon_theme, &icon_theme) {
+            (None, None) => true,
+            (Some(old), Some(new)) => Arc::ptr_eq(old, new),
+            _ => false,
+        };
+        if theme != self.theme || scale != self.scale || !same_icons {
             self.release_pictures();
         }
+        self.icon_theme = icon_theme;
         self.theme = theme;
         self.scale = scale;
         self.hidden = hidden;
@@ -349,8 +366,16 @@ impl Launchpad {
                         log::info!("launchpad: {} applications", self.apps.len());
                     }
                 }
-                Done::Icon { id, image } => {
-                    let Some(image) = image else { continue };
+                Done::Icon {
+                    id,
+                    image,
+                    themed,
+                    epoch,
+                } => {
+                    let Some(image) = image.filter(|_| epoch == self.epoch) else {
+                        continue;
+                    };
+                    // A theme's picture is a finished icon: no tile, no extra rounding.
                     let brush = gfx.icon(
                         Pixels {
                             width: image.width,
@@ -358,7 +383,7 @@ impl Launchpad {
                             bgra: &image.pixels,
                         },
                         self.grid.icon,
-                        true,
+                        !themed,
                     )?;
                     if let Some(sprite) = self.sprites.get(&id) {
                         sprite.SetBrush(&brush)?;
@@ -521,6 +546,9 @@ impl Launchpad {
                 self.send(Job::Icon {
                     id: app.id.clone(),
                     source: app.target(),
+                    theme: self.icon_theme.clone(),
+                    dark: self.theme.dark,
+                    epoch: self.epoch,
                 });
             }
 

@@ -42,7 +42,10 @@ Icon theme, atau `icon_theme = "Nama"` di bagian `[dock]`. Im-dock membaca PNG l
 itu (tidak disalin). Ikon dicari menurut nama program (`explorer.png` untuk `explorer.exe`), dengan
 varian `_dark` untuk mode gelap; `pad.png` untuk Launchpad, `trash_empty.png` dan `trash_full.png`
 untuk Recycle Bin, `folder.png` untuk folder. Program yang tidak ada di tema tetap memakai ikon
-aslinya, dan ikon yang Anda pilih sendiri di `dock.toml` didahulukan. Settings menampilkan tiga
+aslinya, dan ikon yang Anda pilih sendiri di `dock.toml` didahulukan. Tema berlaku juga di grid
+Launchpad (app Store dicari menurut program di manifest paketnya, mis. `calculatorapp.png`, lalu
+menurut kata terakhir nama paketnya, mis. `windowsterminal.png`).
+Settings menampilkan tiga
 tema pertama; untuk yang lain, atau folder di luar `themes\`, tulis nama atau path-nya di
 `icon_theme`. Tema bawaan disimpan di `assets\themes` dan disalin ke `themes\` oleh
 `scripts\build.ps1` (lihat [assets/themes/README.md](assets/themes/README.md)). Yang disertakan:

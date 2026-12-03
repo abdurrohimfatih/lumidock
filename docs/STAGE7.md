@@ -96,8 +96,13 @@ Zed, dan sejenisnya), semuanya memang persegi.
 Settings > Dock > Icon theme menampilkan Off dan tiga tema pertama. Nama berkas = nama `.exe`
 tanpa ekstensi; `pad` untuk Launchpad, `Trash_Empty` dan `Trash_Full` untuk Recycle Bin,
 `folder` untuk folder; `_dark` untuk mode gelap. Tema bawaan: `assets\themes`, disalin ke
-`target\release\themes` oleh `scripts\build.ps1`; hanya aset buatan sendiri yang boleh masuk. Hanya ikon
-Dock yang dipakai, bukan ikon di grid Launchpad.
+`target\release\themes` oleh `scripts\build.ps1`; hanya aset buatan sendiri yang boleh masuk.
+Tema juga dipakai di grid Launchpad (`launchpad\loader.rs`): program desktop dicari menurut nama
+`.exe` di balik entrinya, app Store menurut program yang ditulis manifest paketnya
+(`shell\apps.rs: package_program`, mis. `CalculatorApp.exe`), lalu menurut kata terakhir nama
+paketnya (`Microsoft.WindowsTerminal` menjadi `windowsterminal`). Entri yang hanya menjalankan
+`explorer.exe` (pintasan folder) tidak dianggap File Explorer. Gambar tema dipakai apa adanya,
+tanpa tile seragam.
 
 Gambar PNG dari shell datang dengan alpha lurus, bukan terkali: piksel tepi yang hampir
 transparan tampil terang (bintik di Launchpad, sudut putih di Recycle Bin). Kini dikonversi

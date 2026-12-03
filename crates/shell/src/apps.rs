@@ -252,6 +252,99 @@ pub fn program_behind(source: &str) -> Option<String> {
     }
 }
 
+/// The value of the attribute `name` in the text of an XML tag.
+fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let key = format!("{name}=\"");
+    let mut from = 0;
+    while let Some(at) = tag[from..].find(&key) {
+        let start = from + at;
+        // `uap10:Executable` is another attribute than `Executable`.
+        if tag[..start].ends_with(|c: char| c.is_whitespace()) {
+            let value = &tag[start + key.len()..];
+            return value.split('"').next();
+        }
+        from = start + key.len();
+    }
+    None
+}
+
+/// The executable of the app `app_id` in the text of a package manifest, without folders.
+fn manifest_executable(manifest: &str, app_id: &str) -> Option<String> {
+    let mut rest = manifest;
+    while let Some(at) = rest.find("<Application") {
+        rest = &rest[at + "<Application".len()..];
+        // `<Applications>` is the section holding them, not an app.
+        if !rest.starts_with(|c: char| c.is_whitespace()) {
+            continue;
+        }
+        let tag = &rest[..rest.find('>')?];
+        if attribute(tag, "Id").is_some_and(|id| id.eq_ignore_ascii_case(app_id)) {
+            let executable = attribute(tag, "Executable")?;
+            return executable
+                .rsplit(['\\', '/'])
+                .next()
+                .filter(|name| !name.is_empty())
+                .map(str::to_string);
+        }
+    }
+    None
+}
+
+/// The program of a Store app, as its package's manifest names it (`CalculatorApp.exe` for
+/// the Calculator). `aumid` is the app's id in the apps folder: `Family!App`.
+pub fn package_program(aumid: &str) -> Option<String> {
+    use windows::Win32::Storage::Packaging::Appx::{
+        FindPackagesByPackageFamily, GetPackagePathByFullName, PACKAGE_FILTER_HEAD,
+    };
+    use windows::core::PWSTR;
+
+    let (family, app_id) = aumid.split_once('!')?;
+    let family = HSTRING::from(family);
+    let (mut count, mut length) = (0u32, 0u32);
+    // SAFETY: the usual two calls, the first to learn the sizes, the second to fill buffers
+    // of those sizes; every pointer is to a local that outlives the call.
+    unsafe {
+        let _ = FindPackagesByPackageFamily(
+            &family,
+            PACKAGE_FILTER_HEAD,
+            &mut count,
+            None,
+            &mut length,
+            None,
+            None,
+        );
+        if count == 0 || length == 0 {
+            return None;
+        }
+        let mut names = vec![PWSTR::null(); count as usize];
+        let mut buffer = vec![0u16; length as usize];
+        let result = FindPackagesByPackageFamily(
+            &family,
+            PACKAGE_FILTER_HEAD,
+            &mut count,
+            Some(names.as_mut_ptr()),
+            &mut length,
+            Some(PWSTR(buffer.as_mut_ptr())),
+            None,
+        );
+        if result.0 != 0 || count == 0 {
+            return None;
+        }
+        let full = PCWSTR(names[0].0);
+        let mut size = 0u32;
+        let _ = GetPackagePathByFullName(full, &mut size, None);
+        let mut path = vec![0u16; size as usize];
+        if size == 0
+            || GetPackagePathByFullName(full, &mut size, Some(PWSTR(path.as_mut_ptr()))).0 != 0
+        {
+            return None;
+        }
+        let folder = String::from_utf16_lossy(&path[..size.saturating_sub(1) as usize]);
+        let manifest = std::fs::read_to_string(Path::new(&folder).join("AppxManifest.xml")).ok()?;
+        manifest_executable(&manifest, app_id)
+    }
+}
+
 /// Previews of picture files come with straight alpha, while the renderer expects colours
 /// already multiplied by it: a faint pixel of white would shine instead of fading. Pixels of
 /// a premultiplied picture never exceed their alpha; straight ones often do.
@@ -289,5 +382,33 @@ mod tests {
         let before = pixels.clone();
         premultiply_if_straight(&mut pixels);
         assert_eq!(pixels, before);
+    }
+
+    const MANIFEST: &str = r#"<Package>
+  <Applications>
+    <Application Id="App" Executable="CalculatorApp.exe" EntryPoint="Windows.FullTrustApplication">
+    </Application>
+    <Application
+        Id="Other"
+        uap10:Executable="wrong.exe"
+        Executable="bin\other.exe">
+    </Application>
+    <Application Id="NoProgram" EntryPoint="x.App" />
+  </Applications>
+</Package>"#;
+
+    #[test]
+    fn a_manifest_names_the_program_of_each_app() {
+        assert_eq!(
+            manifest_executable(MANIFEST, "App").as_deref(),
+            Some("CalculatorApp.exe")
+        );
+        // Another attribute of the same tail, and a folder in front, do not confuse it.
+        assert_eq!(
+            manifest_executable(MANIFEST, "other").as_deref(),
+            Some("other.exe")
+        );
+        assert_eq!(manifest_executable(MANIFEST, "NoProgram"), None);
+        assert_eq!(manifest_executable(MANIFEST, "Missing"), None);
     }
 }

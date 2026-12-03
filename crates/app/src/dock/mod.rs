@@ -8,6 +8,7 @@ mod view;
 mod visibility;
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use common::config::{self, AutoHide};
@@ -278,7 +279,7 @@ pub struct Dock {
     views: HashMap<Key, View>,
     icons: HashMap<(String, u32), CompositionSurfaceBrush>,
     /// Pictures of an icon theme, in place of the programs' own icons.
-    icon_theme: Option<IconTheme>,
+    icon_theme: Option<Arc<IconTheme>>,
     current: Layout,
     scanner: Scanner,
     /// Open windows as of the last refresh.
@@ -367,7 +368,7 @@ impl Dock {
 
         // Created after the dock window, so it is above it.
         let preview = Preview::new(gfx)?;
-        let icon_theme = IconTheme::open(&settings.icon_theme);
+        let icon_theme = IconTheme::open(&settings.icon_theme).map(Arc::new);
         let mut dock = Self {
             show_launchpad,
             preview,
@@ -1865,6 +1866,11 @@ impl Dock {
         Ok(())
     }
 
+    /// The icon theme in use, which Launchpad draws its icons from as well.
+    pub fn icon_theme(&self) -> Option<Arc<IconTheme>> {
+        self.icon_theme.clone()
+    }
+
     pub fn configure(
         &mut self,
         gfx: &Gfx,
@@ -1875,7 +1881,7 @@ impl Dock {
         if settings.icon_theme != self.settings.icon_theme
             || (self.icon_theme.is_none() && !settings.icon_theme.is_empty())
         {
-            self.icon_theme = IconTheme::open(&settings.icon_theme);
+            self.icon_theme = IconTheme::open(&settings.icon_theme).map(Arc::new);
         }
         self.settings = settings;
         self.theme = theme;
