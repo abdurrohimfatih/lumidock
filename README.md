@@ -118,6 +118,26 @@ DLL), `spikes` (Stage 0 prototypes, see [docs/STAGE0.md](docs/STAGE0.md)).
 
 The MSVC toolchain is chosen with `rustup override`. Do not add a `rust-toolchain.toml`.
 
+### Releasing
+
+A GitHub Release is built by `.github/workflows/release.yml` when a `v*` tag is pushed.
+
+1. Raise `version` in the root `Cargo.toml` (for example `0.2.0`) and commit it.
+2. Push the commit and the tag, which must be `v` plus that version:
+   ```
+   git push origin main
+   git tag v0.2.0
+   git push origin v0.2.0
+   ```
+3. Watch the run in the Actions tab. It builds the 64-bit and 32-bit parts with
+   `scripts\build.ps1`, packs `lumidock-v0.2.0-win64.zip` with `scripts\package.ps1`, and creates
+   the release with notes generated from the commits.
+
+The workflow fails if the tag and the `Cargo.toml` version differ, so a wrong number is never
+released. To try the zip locally: `.\scripts\build.ps1`, then `.\scripts\package.ps1` (writes to
+`dist\`). If a release has to be redone, delete the release on GitHub, then the tag
+(`git tag -d v0.2.0` and `git push origin :refs/tags/v0.2.0`), and tag again.
+
 Dock outline: Settings > Glass > Dock outline (on/off), Outline color, and Outline thickness,
 or `border`, `border_color` ("#RRGGBB"; empty = the default white sheen), and `border_width`
 (0.5-4 pixels) under `[dock]`. Glass toggles: `transparency_enabled` and `blur_enabled` under
