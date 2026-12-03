@@ -5,10 +5,10 @@
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/keep-settings.ps1"
 # Never load the hook DLL into the programs of whoever runs this.
-$env:IMDOCK_HOOK_ONLY = '0'
-$exe = Join-Path $PSScriptRoot '..\target\release\im-dock.exe'
-$configFile = Join-Path $env:APPDATA 'im-dock\config.toml'
-$logFile = Join-Path $env:LOCALAPPDATA 'im-dock\im-dock.log'
+$env:LUMIDOCK_HOOK_ONLY = '0'
+$exe = Join-Path $PSScriptRoot '..\target\release\lumidock.exe'
+$configFile = Join-Path $env:APPDATA 'lumidock\config.toml'
+$logFile = Join-Path $env:LOCALAPPDATA 'lumidock\lumidock.log'
 
 Add-Type @'
 using System;
@@ -35,8 +35,8 @@ $script:failures = 0
 function Assert-That([string]$what, [bool]$ok) {
     if ($ok) { "  ok    $what" } else { "  FAIL  $what"; $script:failures++ }
 }
-function Get-Dock { [Win]::FindWindow('ImDock.Dock', [NullString]::Value) }
-function Test-Preview { $h = [Win]::FindWindow('ImDock.Preview', [NullString]::Value); $h -ne [IntPtr]::Zero -and [Win]::IsWindowVisible($h) }
+function Get-Dock { [Win]::FindWindow('Lumidock.Dock', [NullString]::Value) }
+function Test-Preview { $h = [Win]::FindWindow('Lumidock.Preview', [NullString]::Value); $h -ne [IntPtr]::Zero -and [Win]::IsWindowVisible($h) }
 # How tall the part of the dock window that takes the mouse is: a sliver when tucked away.
 function Get-DockReach { $r = New-Object Win+Rect; [void][Win]::GetWindowRgnBox((Get-Dock), [ref]$r); $r.B - $r.T }
 function Send-Dock([uint32]$message, [int]$w, [int]$x, [int]$y) {
@@ -46,22 +46,22 @@ function Move-OnIcon { Send-Dock 0x200 0 $script:x $script:y }
 function Click-Icon { Send-Dock 0x201 1 $script:x $script:y; Send-Dock 0x202 0 $script:x $script:y }
 function Leave-Dock { Send-Dock 0x2A3 0 0 0 }
 
-if (Get-Process im-dock -ErrorAction SilentlyContinue) { throw 'im-dock is already running; quit it first' }
+if (Get-Process lumidock -ErrorAction SilentlyContinue) { throw 'lumidock is already running; quit it first' }
 if (Get-Process dock_64 -ErrorAction SilentlyContinue) { throw 'Another dock is running; quit it first' }
 $logStart = if (Test-Path $logFile) { @(Get-Content $logFile).Count } else { 0 }
 $test = $null
 try {
     [IO.File]::WriteAllText($configFile, "[dock]`nauto_hide = `"always`"`nmagnification = false`n[windows]`nminimize_ms = 900`n")
-    $code = 'Add-Type -AssemblyName System.Windows.Forms; $f = New-Object Windows.Forms.Form; $f.Text = "im-dock click test"; $f.SetBounds(200,150,640,400); [Windows.Forms.Application]::Run($f)'
+    $code = 'Add-Type -AssemblyName System.Windows.Forms; $f = New-Object Windows.Forms.Form; $f.Text = "lumidock click test"; $f.SetBounds(200,150,640,400); [Windows.Forms.Application]::Run($f)'
     $test = Start-Process powershell -ArgumentList '-NoProfile', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))) -WindowStyle Hidden -PassThru
     $window = [IntPtr]::Zero
     for ($i = 0; $i -lt 100 -and $window -eq [IntPtr]::Zero; $i++) {
         Start-Sleep -Milliseconds 100
-        $window = [Win]::FindWindow([NullString]::Value, 'im-dock click test')
+        $window = [Win]::FindWindow([NullString]::Value, 'lumidock click test')
     }
     [void][Win]::ShowWindowAsync($window, 5)
-    $env:IMDOCK_HOOK_ONLY = "$($test.Id)"
-    $env:IMDOCK_PREVIEW_ITEM = 'PowerShell'
+    $env:LUMIDOCK_HOOK_ONLY = "$($test.Id)"
+    $env:LUMIDOCK_PREVIEW_ITEM = 'PowerShell'
     Start-Process $exe
     Start-Sleep -Seconds 4
     $line = Get-Content $logFile | Select-Object -Skip $logStart | Where-Object { $_ -match 'previewing an item with' } | Select-Object -Last 1
@@ -108,8 +108,8 @@ try {
     Assert-That "and tucked away after (reach $(Get-DockReach) px)" ((Get-DockReach) -lt 10)
 }
 finally {
-    Remove-Item Env:\IMDOCK_HOOK_ONLY, Env:\IMDOCK_PREVIEW_ITEM -ErrorAction SilentlyContinue
-    if (Get-Process im-dock -ErrorAction SilentlyContinue) { Start-Process $exe -ArgumentList '--quit' -Wait; Start-Sleep -Seconds 2 }
+    Remove-Item Env:\LUMIDOCK_HOOK_ONLY, Env:\LUMIDOCK_PREVIEW_ITEM -ErrorAction SilentlyContinue
+    if (Get-Process lumidock -ErrorAction SilentlyContinue) { Start-Process $exe -ArgumentList '--quit' -Wait; Start-Sleep -Seconds 2 }
     if ($test) { Stop-Process -Id $test.Id -Force -ErrorAction SilentlyContinue }
     Restore-Settings
 }

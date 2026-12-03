@@ -1,6 +1,10 @@
-# im-dock
+# Lumidock
 
 Pengganti taskbar Windows bergaya macOS (Dock, menu bar, Control Center, Launchpad, preview jendela, animasi genie).
+
+Program ini dulu bernama im-dock. Saat pertama dijalankan, Lumidock menyalin isi
+`%APPDATA%\im-dock` (pengaturan, pin, ikon, tema) ke `%APPDATA%\lumidock` dan mengganti tugas
+autostart `im-dock` dengan `lumidock` kalau tadinya menyala. Folder lama tidak dihapus.
 
 **Status:** Tahap 7 (Settings, autostart, penyempurnaan). Yang sudah, belum, dan catatan: [docs/STAGE7.md](docs/STAGE7.md), [STAGE6](docs/STAGE6.md), [STAGE5](docs/STAGE5.md), [STAGE4](docs/STAGE4.md), [STAGE3](docs/STAGE3.md), [STAGE2](docs/STAGE2.md).
 
@@ -10,13 +14,13 @@ Tutup dock atau pengganti taskbar lain yang sedang berjalan.
 
 ```
 .\scripts\build.ps1
-.\target\release\im-dock.exe
+.\target\release\lumidock.exe
 ```
 
 Pertama kali: `rustup target add i686-pc-windows-msvc` (untuk aplikasi 32-bit).
 
-Pengaturan: menu logo > im-dock Settings, atau `im-dock.exe --settings`. Mulai bersama
-Windows dinyalakan di sana (atau `im-dock.exe --autostart on`); matikan autostart dock
+Pengaturan: menu logo > lumidock Settings, atau `lumidock.exe --settings`. Mulai bersama
+Windows dinyalakan di sana (atau `lumidock.exe --autostart on`); matikan autostart dock
 lain.
 
 Animasi minimize memuat DLL kecil ke aplikasi yang ada di Dock. Untuk mematikannya, isi
@@ -27,18 +31,18 @@ Animasi minimize memuat DLL kecil ke aplikasi yang ada di Dock. Untuk mematikann
 minimize_effect = "system"
 ```
 
-Agar `Win+D` dan `Win+M` juga beranimasi, im-dock memantau keyboard: semua ketikan dilewatkan
+Agar `Win+D` dan `Win+M` juga beranimasi, lumidock memantau keyboard: semua ketikan dilewatkan
 pemantaunya, yang hanya memeriksa dua pintasan itu dan tidak menyimpan apa pun. Matikan
 dengan `animate_show_desktop = false` di bagian `[windows]`.
 
 Jendela yang baru dibuka otomatis diletakkan di tengah layar (area kerja di antara menu bar
-dan Dock), sekali saja: jendela yang sudah ada saat im-dock mulai, yang maximize/layar penuh,
+dan Dock), sekali saja: jendela yang sudah ada saat lumidock mulai, yang maximize/layar penuh,
 dan yang dipindah pengguna sesudahnya tidak disentuh. Matikan di Settings > Windows atau
 `center_new = false` di bagian `[windows]`; program di `exclude` dan game Steam/Epic/Riot dilewati.
 
-Tema ikon: taruh folder tema di `themes\` (di samping `im-dock.exe`, atau di
-`%APPDATA%\im-dock\themes`), mis. `themes\Nama\icons\explorer.png`, lalu pilih di Settings > Dock >
-Icon theme, atau `icon_theme = "Nama"` di bagian `[dock]`. Im-dock membaca PNG langsung dari folder
+Tema ikon: taruh folder tema di `themes\` (di samping `lumidock.exe`, atau di
+`%APPDATA%\lumidock\themes`), mis. `themes\Nama\icons\explorer.png`, lalu pilih di Settings > Dock >
+Icon theme, atau `icon_theme = "Nama"` di bagian `[dock]`. Lumidock membaca PNG langsung dari folder
 itu (tidak disalin). Ikon dicari menurut nama program (`explorer.png` untuk `explorer.exe`), dengan
 varian `_dark` untuk mode gelap; `pad.png` untuk Launchpad, `trash_empty.png` dan `trash_full.png`
 untuk Recycle Bin, `folder.png` untuk folder. Program yang tidak ada di tema tetap memakai ikon
@@ -69,20 +73,20 @@ Purple, Pink, Green), atau `color = "#RRGGBB"` di bagian `[dock]` dan `[menubar]
 lain. Kosong = warna tema. Pekat/beningnya tetap mengikuti slider transparansi; teks otomatis
 gelap atau terang mengikuti warna.
 
-Keluar: menu logo > Quit im-dock, atau `Ctrl+Alt+Shift+Q`, atau `im-dock.exe --quit`.
+Keluar: menu logo > Quit lumidock, atau `Ctrl+Alt+Shift+Q`, atau `lumidock.exe --quit`.
 
-Kalau taskbar Windows tidak muncul lagi: `.\target\release\im-dock.exe --restore-taskbar`
+Kalau taskbar Windows tidak muncul lagi: `.\target\release\lumidock.exe --restore-taskbar`
 
 ## File
 
 | Lokasi | Isi |
 |---|---|
-| `%APPDATA%\im-dock\config.toml` | pengaturan, langsung berlaku saat disimpan |
-| `%APPDATA%\im-dock\dock.toml` | daftar pin, urut dari kiri |
-| `%APPDATA%\im-dock\icons.toml` | ikon pilihan per aplikasi (diatur lewat menu klik kanan) |
-| `%APPDATA%\im-dock\menus.toml` | menu aplikasi buatan sendiri (opsional) |
-| `%LOCALAPPDATA%\im-dock\im-dock.log` | log |
-| `%LOCALAPPDATA%\im-dock\crash\` | minidump |
+| `%APPDATA%\lumidock\config.toml` | pengaturan, langsung berlaku saat disimpan |
+| `%APPDATA%\lumidock\dock.toml` | daftar pin, urut dari kiri |
+| `%APPDATA%\lumidock\icons.toml` | ikon pilihan per aplikasi (diatur lewat menu klik kanan) |
+| `%APPDATA%\lumidock\menus.toml` | menu aplikasi buatan sendiri (opsional) |
+| `%LOCALAPPDATA%\lumidock\lumidock.log` | log |
+| `%LOCALAPPDATA%\lumidock\crash\` | minidump |
 
 ## Pengembangan
 
@@ -108,7 +112,7 @@ cargo test -p system --test hardware -- --ignored --nocapture --test-threads=1
 
 `crates/common` (config, log), `crates/shell` (taskbar, jendela, tray), `crates/system`
 (baterai, volume, jaringan, Bluetooth, jam), `crates/ui` (render kaca),
-`crates/app` (`im-dock.exe` dan watchdog), `crates/hook` dan `crates/hook-host32` (DLL animasi), `spikes` (prototipe Tahap 0,
+`crates/app` (`lumidock.exe` dan watchdog), `crates/hook` dan `crates/hook-host32` (DLL animasi), `spikes` (prototipe Tahap 0,
 lihat [docs/STAGE0.md](docs/STAGE0.md)).
 
 Toolchain MSVC dipilih dengan `rustup override`. Jangan menambah `rust-toolchain.toml`.

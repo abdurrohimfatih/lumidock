@@ -1,4 +1,4 @@
-//! What the DLL and im-dock say to each other. im-dock includes this file too, so keep it
+//! What the DLL and lumidock say to each other. lumidock includes this file too, so keep it
 //! free of dependencies beyond the `windows` crate.
 
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -7,17 +7,17 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCWSTR, w};
 
-/// Class of the message-only window in im-dock that answers.
-pub const SERVER_CLASS: PCWSTR = w!("ImDock.Genie");
+/// Class of the message-only window in lumidock that answers.
+pub const SERVER_CLASS: PCWSTR = w!("Lumidock.Genie");
 /// `wParam` is the window, `lParam` one of the kinds below.
 pub const MESSAGE: u32 = WM_APP + 0x21;
 pub const MINIMIZE: isize = 1;
 pub const RESTORE: isize = 2;
-/// The longest an application is kept waiting for im-dock.
+/// The longest an application is kept waiting for lumidock.
 pub const TIMEOUT_MS: u32 = 1500;
 /// Name of the hook procedure (`WH_CBT`) the DLL exports.
-#[allow(dead_code)] // The DLL defines it; only im-dock looks it up.
-pub const EXPORT: &str = "im_dock_cbt";
+#[allow(dead_code)] // The DLL defines it; only lumidock looks it up.
+pub const EXPORT: &str = "lumidock_cbt";
 
 /// Whether a `ShowWindow` command minimizes.
 pub fn minimize_command(command: i32) -> bool {

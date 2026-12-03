@@ -31,7 +31,7 @@ unsafe extern "system" fn on_exception(pointers: *const EXCEPTION_POINTERS) -> i
     let Some(dir) = DUMP_DIR.get() else {
         return EXCEPTION_CONTINUE_SEARCH;
     };
-    let path = dir.join(format!("im-dock-{}.dmp", std::process::id()));
+    let path = dir.join(format!("lumidock-{}.dmp", std::process::id()));
     let written = std::fs::create_dir_all(dir)
         .and_then(|()| File::create(&path))
         .map(|file| unsafe {

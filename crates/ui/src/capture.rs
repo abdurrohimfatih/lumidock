@@ -278,7 +278,7 @@ struct Mirror {
 
 impl Mirror {
     fn new(source: HWND, width: i32, height: i32) -> Result<Self> {
-        const CLASS: PCWSTR = w!("ImDockMirror");
+        const CLASS: PCWSTR = w!("LumidockMirror");
         unsafe {
             let instance = GetModuleHandleW(None)?.into();
             let class = WNDCLASSW {

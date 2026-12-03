@@ -1,7 +1,7 @@
 # Tema ikon bawaan
 
 Setiap folder di sini adalah satu tema ikon. `scripts\build.ps1` menyalin isi folder ini ke
-`target\release\themes`, di samping `im-dock.exe`, sehingga tema muncul di Settings > Dock >
+`target\release\themes`, di samping `lumidock.exe`, sehingga tema muncul di Settings > Dock >
 Icon theme. Tema yang tidak dipilih tidak mengubah apa pun: `icon_theme` kosong secara bawaan.
 
 ## Isi
@@ -32,7 +32,7 @@ assets\themes\
 - Nama berkas = nama `.exe` tanpa ekstensi, huruf besar/kecil tidak dibedakan.
 - Berkas `*_mask.png` dilewati. Program yang tidak ada di tema memakai ikon aslinya.
 - Folder `icons` boleh dihilangkan: PNG langsung di folder tema juga dibaca.
-- Pengguna bisa menambah tema sendiri di `%APPDATA%\im-dock\themes`.
+- Pengguna bisa menambah tema sendiri di `%APPDATA%\lumidock\themes`.
 
 ## Aturan isi
 

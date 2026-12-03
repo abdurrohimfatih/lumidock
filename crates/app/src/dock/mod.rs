@@ -22,8 +22,8 @@ use shell::recycle;
 use shell::tasks::{self, Scanner, WindowInfo};
 use shell::zorder::Raiser;
 
-/// Stands for the picture drawn for im-dock's own Settings window.
-const SETTINGS_ICON: &str = "im-dock:settings";
+/// Stands for the picture drawn for lumidock's own Settings window.
+const SETTINGS_ICON: &str = "lumidock:settings";
 use ui::gfx::{Face, Font, Gfx, Pixels};
 use ui::glass::{Area, GlassWindow};
 use ui::mask;
@@ -362,7 +362,7 @@ impl Dock {
         pins: Vec<Pin>,
         show_launchpad: bool,
     ) -> Result<Self> {
-        let mut window = GlassWindow::new(gfx, w!("ImDock.Dock"), Some(dock_proc))?;
+        let mut window = GlassWindow::new(gfx, w!("Lumidock.Dock"), Some(dock_proc))?;
         let row = gfx.compositor.CreateContainerVisual()?;
         let label = gfx.compositor.CreateSpriteVisual()?;
         label.SetIsVisible(false)?;
@@ -849,7 +849,7 @@ impl Dock {
             return (themed, false);
         }
         // Our own Settings window has no icon in the program file: we draw one.
-        if entry.kind == Kind::App && self.exe_name(index).as_deref() == Some("im-dock") {
+        if entry.kind == Kind::App && self.exe_name(index).as_deref() == Some("lumidock") {
             return (SETTINGS_ICON.to_string(), false);
         }
         match entry.kind {
@@ -2020,7 +2020,12 @@ impl Dock {
             menu.item("Settings…", Action::EditConfig);
             menu.item("Pinned Items (dock.toml)", Action::EditPins);
             menu.separator();
-            menu.item_with("Quit im-dock", "Ctrl+Alt+Shift+Q", true, Some(Action::Quit));
+            menu.item_with(
+                "Quit lumidock",
+                "Ctrl+Alt+Shift+Q",
+                true,
+                Some(Action::Quit),
+            );
             return menu;
         };
         match entry.kind {

@@ -255,7 +255,7 @@ pub fn rows(page: Page, config: &Config, autostart: bool, themes: &[String]) -> 
             row(
                 Setting::HideTaskbar,
                 "Hide the Windows taskbar",
-                "While im-dock is running",
+                "While lumidock is running",
                 Toggle(config.general.hide_taskbar),
             ),
             row(

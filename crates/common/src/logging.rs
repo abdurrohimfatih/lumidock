@@ -46,10 +46,10 @@ impl log::Log for FileLogger {
 
 pub fn init(directory: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(directory)?;
-    let path = directory.join("im-dock.log");
+    let path = directory.join("lumidock.log");
     if std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX_BYTES) {
         // Fails harmlessly if another process (the watchdog) holds the file.
-        let _ = std::fs::rename(&path, directory.join("im-dock.old.log"));
+        let _ = std::fs::rename(&path, directory.join("lumidock.old.log"));
     }
     let file = OpenOptions::new().create(true).append(true).open(path)?;
     if log::set_boxed_logger(Box::new(FileLogger(Mutex::new(file)))).is_ok() {

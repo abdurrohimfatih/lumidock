@@ -9,12 +9,12 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/keep-settings.ps1"
 # Not whatever the user has switched off: the test starts from the defaults (the real
 # settings come back at the end).
-[IO.File]::WriteAllText((Join-Path $env:APPDATA 'im-dock/config.toml'), "# Sembunyikan taskbar Windows selama im-dock berjalan.`n[general]`nhide_taskbar = true`n")
-$env:IMDOCK_HOOK_ONLY = '0'
-$exe = Join-Path $PSScriptRoot '..\target\release\im-dock.exe'
-$configFile = Join-Path $env:APPDATA 'im-dock\config.toml'
-$logFile = Join-Path $env:LOCALAPPDATA 'im-dock\im-dock.log'
-$dumps = Join-Path $env:LOCALAPPDATA 'im-dock\crash'
+[IO.File]::WriteAllText((Join-Path $env:APPDATA 'lumidock/config.toml'), "# Sembunyikan taskbar Windows selama lumidock berjalan.`n[general]`nhide_taskbar = true`n")
+$env:LUMIDOCK_HOOK_ONLY = '0'
+$exe = Join-Path $PSScriptRoot '..\target\release\lumidock.exe'
+$configFile = Join-Path $env:APPDATA 'lumidock\config.toml'
+$logFile = Join-Path $env:LOCALAPPDATA 'lumidock\lumidock.log'
+$dumps = Join-Path $env:LOCALAPPDATA 'lumidock\crash'
 
 Add-Type @'
 using System;
@@ -51,7 +51,7 @@ function Get-Sample($process) {
 }
 function Get-Median($values) { $sorted = @($values | Sort-Object); $sorted[[int][math]::Floor($sorted.Count / 2)] }
 
-if (Get-Process im-dock -ErrorAction SilentlyContinue) { throw 'im-dock is already running; quit it first' }
+if (Get-Process lumidock -ErrorAction SilentlyContinue) { throw 'lumidock is already running; quit it first' }
 if (Get-Process dock_64 -ErrorAction SilentlyContinue) { throw 'Another dock is running; quit it first' }
 $logStart = if (Test-Path $logFile) { @(Get-Content $logFile).Count } else { 0 }
 $dumpsBefore = @(Get-ChildItem $dumps -ErrorAction SilentlyContinue).Count
@@ -60,13 +60,13 @@ $samples = @()
 $problems = @()
 try {
     $tests = @(
-        (Start-TestWindow "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" 'im-dock soak 64' 150),
-        (Start-TestWindow "$env:WINDIR\SysWOW64\WindowsPowerShell\v1.0\powershell.exe" 'im-dock soak 32' 700)
+        (Start-TestWindow "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" 'lumidock soak 64' 150),
+        (Start-TestWindow "$env:WINDIR\SysWOW64\WindowsPowerShell\v1.0\powershell.exe" 'lumidock soak 32' 700)
     )
-    $env:IMDOCK_HOOK_ONLY = ($tests | ForEach-Object { $_.Process.Id }) -join ','
+    $env:LUMIDOCK_HOOK_ONLY = ($tests | ForEach-Object { $_.Process.Id }) -join ','
     Start-Process $exe
     Start-Sleep -Seconds 5
-    $main = Get-Process im-dock | Sort-Object { $_.PrivateMemorySize64 } -Descending | Select-Object -First 1
+    $main = Get-Process lumidock | Sort-Object { $_.PrivateMemorySize64 } -Descending | Select-Object -First 1
     $started = Get-Date
     $cycle = 0
     $plain = [IO.File]::ReadAllText($configFile)
@@ -80,7 +80,7 @@ try {
         Start-Process $exe -ArgumentList '--launchpad' -Wait; Start-Sleep -Milliseconds 600
         if ($cycle % 3 -eq 0) {
             Start-Process $exe -ArgumentList '--settings' -Wait; Start-Sleep -Milliseconds 900
-            [void][Win]::PostMessage([Win]::FindWindow('ImDock.Settings', [NullString]::Value), 0x100, [IntPtr]0x1B, [IntPtr]::Zero)
+            [void][Win]::PostMessage([Win]::FindWindow('Lumidock.Settings', [NullString]::Value), 0x100, [IntPtr]0x1B, [IntPtr]::Zero)
         }
         if ($cycle % 4 -eq 0) {
             $size = if ($cycle % 8 -eq 0) { 52 } else { 56 }
@@ -88,10 +88,10 @@ try {
             Start-Sleep -Milliseconds 800
         }
         if ($cycle % 5 -eq 0) {
-            [void][Win]::PostMessage([Win]::FindWindow('ImDock.Controller', [NullString]::Value), 0x7E, [IntPtr]32, [IntPtr]((1080 -shl 16) -bor 1920))
+            [void][Win]::PostMessage([Win]::FindWindow('Lumidock.Controller', [NullString]::Value), 0x7E, [IntPtr]32, [IntPtr]((1080 -shl 16) -bor 1920))
         }
         Start-Sleep -Seconds 1
-        if ($main.HasExited) { $problems += 'im-dock stopped'; break }
+        if ($main.HasExited) { $problems += 'lumidock stopped'; break }
         $sample = Get-Sample $main
         $samples += $sample
         if ($cycle -eq 1 -or $cycle % 5 -eq 0) { "{0,6} min  private {1,6} MB  handles {2,4}  gdi {3,3}  user {4,3}  threads {5,2}" -f $sample.Minute, $sample.Private, $sample.Handles, $sample.Gdi, $sample.User, $sample.Threads }
@@ -119,8 +119,8 @@ try {
     else { $problems += 'too short to judge (run at least 3 minutes)' }
 }
 finally {
-    Remove-Item Env:\IMDOCK_HOOK_ONLY -ErrorAction SilentlyContinue
-    if (Get-Process im-dock -ErrorAction SilentlyContinue) { Start-Process $exe -ArgumentList '--quit' -Wait; Start-Sleep -Seconds 2 }
+    Remove-Item Env:\LUMIDOCK_HOOK_ONLY -ErrorAction SilentlyContinue
+    if (Get-Process lumidock -ErrorAction SilentlyContinue) { Start-Process $exe -ArgumentList '--quit' -Wait; Start-Sleep -Seconds 2 }
     foreach ($test in $tests) { Stop-Process -Id $test.Process.Id -Force -ErrorAction SilentlyContinue }
     Restore-Settings
 }

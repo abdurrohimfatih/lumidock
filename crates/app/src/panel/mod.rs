@@ -181,7 +181,7 @@ pub struct Panel {
 
 impl Panel {
     pub fn new(gfx: &Gfx, owner: HWND, theme: Theme, notify: Notify) -> Result<Self> {
-        let window = GlassWindow::new_focusable(gfx, w!("ImDock.Panel"), Some(panel_proc))?;
+        let window = GlassWindow::new_focusable(gfx, w!("Lumidock.Panel"), Some(panel_proc))?;
         let c = &gfx.compositor;
         let background = c.CreateSpriteVisual()?;
         let canvas = c.CreateContainerVisual()?;
@@ -252,7 +252,7 @@ impl Panel {
         self.screen = screen;
         self.corner = corner;
         self.page = page;
-        self.state.redact = std::env::var_os("IMDOCK_REDACT").is_some();
+        self.state.redact = std::env::var_os("LUMIDOCK_REDACT").is_some();
         self.read_local(speaker);
         self.pressed = None;
         self.dragging = None;

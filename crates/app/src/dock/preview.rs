@@ -194,7 +194,7 @@ pub struct Preview {
 
 impl Preview {
     pub fn new(gfx: &Gfx) -> Result<Self> {
-        let window = GlassWindow::new(gfx, w!("ImDock.Preview"), Some(preview_proc))?;
+        let window = GlassWindow::new(gfx, w!("Lumidock.Preview"), Some(preview_proc))?;
         let c = &gfx.compositor;
         let background = c.CreateSpriteVisual()?;
         let highlight = c.CreateSpriteVisual()?;

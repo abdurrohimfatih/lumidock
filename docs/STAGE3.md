@@ -6,7 +6,7 @@
   Kunci, Keluar akun (tiga terakhir yang berbahaya meminta konfirmasi)
 - Nama aplikasi aktif beserta menunya. Isi menu adalah shortcut yang diketikkan ke jendela
   aktif; profil bawaan untuk browser, Explorer, dan umum; bisa diganti lewat
-  `%APPDATA%\im-dock\menus.toml` (format: `crates\app\src\menubar\menus.toml`)
+  `%APPDATA%\lumidock\menus.toml` (format: `crates\app\src\menubar\menus.toml`)
 - Jam/tanggal, baterai, volume (scroll: atur, klik kanan: mute), jaringan, Bluetooth,
   bahasa input (kalau lebih dari satu), pencarian
 - Ikon tray: klik kiri, kanan, tengah, ganda; tooltip; `hidden_tray` untuk menyembunyikan
@@ -28,7 +28,7 @@ Belum ada: indikator media/lirik di bar.
 `shell::tray` membuat jendela `Shell_TrayWnd` di thread sendiri, mencatat panggilan
 `Shell_NotifyIcon`, lalu meneruskan semua pesan ke taskbar asli. Tanpa injeksi.
 
-Karena jendela itu berada di depan explorer, pesan **AppBar** (milik im-dock maupun
+Karena jendela itu berada di depan explorer, pesan **AppBar** (milik lumidock maupun
 aplikasi lain) juga lewat sini. Windows menaruh jawabannya di shared memory milik proses
 pemilik jendela tersebut, yang tidak bisa dibuka explorer; tanpa terjemahan, pemesanan
 ruang layar gagal diam-diam. `forward_appbar` menyalinnya ke memori explorer dan kembali.

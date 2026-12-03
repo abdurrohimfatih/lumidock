@@ -6,12 +6,12 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/keep-settings.ps1"
 # Not whatever the user has switched off: the test starts from the defaults (the real
 # settings come back at the end).
-[IO.File]::WriteAllText((Join-Path $env:APPDATA 'im-dock/config.toml'), "# Sembunyikan taskbar Windows selama im-dock berjalan.`n[general]`nhide_taskbar = true`n")
+[IO.File]::WriteAllText((Join-Path $env:APPDATA 'lumidock/config.toml'), "# Sembunyikan taskbar Windows selama lumidock berjalan.`n[general]`nhide_taskbar = true`n")
 # Never load the hook DLL into the programs of whoever runs this.
-$env:IMDOCK_HOOK_ONLY = '0'
-$exe = Join-Path $PSScriptRoot '..\target\release\im-dock.exe'
-$configFile = Join-Path $env:APPDATA 'im-dock\config.toml'
-$logFile = Join-Path $env:LOCALAPPDATA 'im-dock\im-dock.log'
+$env:LUMIDOCK_HOOK_ONLY = '0'
+$exe = Join-Path $PSScriptRoot '..\target\release\lumidock.exe'
+$configFile = Join-Path $env:APPDATA 'lumidock\config.toml'
+$logFile = Join-Path $env:LOCALAPPDATA 'lumidock\lumidock.log'
 
 Add-Type @'
 using System;
@@ -40,7 +40,7 @@ function Get-Window([string]$class) { [Win]::FindWindow($class, [NullString]::Va
 function Test-Visible([string]$class) { $h = Get-Window $class; $h -ne [IntPtr]::Zero -and [Win]::IsWindowVisible($h) }
 # Logical coordinates inside the settings window (480 wide).
 function Click-Settings([double]$x, [double]$y) {
-    $h = Get-Window 'ImDock.Settings'
+    $h = Get-Window 'Lumidock.Settings'
     $scale = [Win]::GetDpiForWindow($h) / 96
     $at = [IntPtr](([int]($y * $scale) -shl 16) -bor [int]($x * $scale))
     [void][Win]::PostMessage($h, 0x201, [IntPtr]1, $at)
@@ -64,12 +64,12 @@ function Set-Front([IntPtr]$window) {
     [Win]::keybd_event(0x11, 0, 0, [IntPtr]::Zero); [void][Win]::SetForegroundWindow($window); [Win]::keybd_event(0x11, 0, 2, [IntPtr]::Zero)
 }
 
-if (Get-Process im-dock -ErrorAction SilentlyContinue) { throw 'im-dock is already running; quit it first' }
+if (Get-Process lumidock -ErrorAction SilentlyContinue) { throw 'lumidock is already running; quit it first' }
 if (Get-Process dock_64 -ErrorAction SilentlyContinue) { throw 'Another dock is running; quit it first' }
 $script:logStart = if (Test-Path $logFile) { @(Get-Content $logFile).Count } else { 0 }
 $full = $null
 # An icon theme for the "Icon theme" row. The "!" sorts it first among the user's own themes.
-$themesDir = Join-Path $env:APPDATA 'im-dock\themes'
+$themesDir = Join-Path $env:APPDATA 'lumidock\themes'
 $themeCount = @(Get-ChildItem $themesDir -Directory -ErrorAction SilentlyContinue).Count
 $testTheme = Join-Path $themesDir '!E2E'
 New-Item -ItemType Directory -Force (Join-Path $testTheme 'icons') | Out-Null
@@ -82,8 +82,8 @@ try {
     [Win]::keybd_event(0x11, 0, 0, [IntPtr]::Zero); [Win]::keybd_event(0x11, 0, 2, [IntPtr]::Zero)
     Start-Process $exe -ArgumentList '--settings' -Wait
     Start-Sleep -Milliseconds 1500
-    Assert-That 'opens from the command line' (Test-Visible 'ImDock.Settings')
-    Assert-That 'the dock lists it as a running app' ([bool](Get-NewLog | Where-Object { $_ -match 'dock: .* im-dock\(1\)' }))
+    Assert-That 'opens from the command line' (Test-Visible 'Lumidock.Settings')
+    Assert-That 'the dock lists it as a running app' ([bool](Get-NewLog | Where-Object { $_ -match 'dock: .* lumidock\(1\)' }))
     # The "Glass" tab (fifth of five): "Dock color" (fifth row) set to Blue, "Menu bar color"
     # (sixth row) to Purple.
     Click-Settings 416 59
@@ -127,46 +127,46 @@ try {
     Start-Sleep -Milliseconds 1500
     Assert-That 'the icon theme choice is written' ([IO.File]::ReadAllText($configFile) -match '(?m)^icon_theme = "!E2E"')
     Assert-That 'and the program looks for the theme' ([bool](Get-NewLog | Where-Object { $_ -match 'icon theme' }))
-    [void][Win]::PostMessage((Get-Window 'ImDock.Settings'), 0x100, [IntPtr]0x1B, [IntPtr]::Zero)
+    [void][Win]::PostMessage((Get-Window 'Lumidock.Settings'), 0x100, [IntPtr]0x1B, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 500
-    Assert-That 'Escape closes it' (-not (Test-Visible 'ImDock.Settings'))
+    Assert-That 'Escape closes it' (-not (Test-Visible 'Lumidock.Settings'))
     Start-Sleep -Milliseconds 1000
     $last = Get-NewLog | Where-Object { $_ -match 'INFO .*dock: Launchpad' } | Select-Object -Last 1
-    Assert-That 'and the dock drops it again' ($last -notmatch 'im-dock\(')
+    Assert-That 'and the dock drops it again' ($last -notmatch 'lumidock\(')
     Start-Process $exe -ArgumentList '--quit' -Wait
     Start-Sleep -Seconds 2
 
     'a program in full screen'
-    $full = Start-TestWindow 'im-dock full screen' '$f.FormBorderStyle = "None"; $f.StartPosition = "Manual"; $f.Bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $f.BackColor = [Drawing.Color]::Black;'
-    $plain = Start-TestWindow 'im-dock plain window' '$f.StartPosition = "Manual"; $f.SetBounds(100, 100, 400, 300);'
-    $env:IMDOCK_HOOK_ONLY = "$($full.Process.Id),$($plain.Process.Id)"
+    $full = Start-TestWindow 'lumidock full screen' '$f.FormBorderStyle = "None"; $f.StartPosition = "Manual"; $f.Bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $f.BackColor = [Drawing.Color]::Black;'
+    $plain = Start-TestWindow 'lumidock plain window' '$f.StartPosition = "Manual"; $f.SetBounds(100, 100, 400, 300);'
+    $env:LUMIDOCK_HOOK_ONLY = "$($full.Process.Id),$($plain.Process.Id)"
     Set-Front $plain.Window
     $script:logStart = @(Get-Content $logFile).Count
     Start-Process $exe
     Start-Sleep -Seconds 4
-    Assert-That 'dock and menu bar are there' ((Test-Visible 'ImDock.Dock') -and (Test-Visible 'ImDock.MenuBar'))
+    Assert-That 'dock and menu bar are there' ((Test-Visible 'Lumidock.Dock') -and (Test-Visible 'Lumidock.MenuBar'))
     Set-Front $full.Window
     Start-Sleep -Seconds 2
     Assert-That 'the test window is in front' ([Win]::GetForegroundWindow() -eq $full.Window)
-    Assert-That 'dock and menu bar are gone' (-not (Test-Visible 'ImDock.Dock') -and -not (Test-Visible 'ImDock.MenuBar'))
+    Assert-That 'dock and menu bar are gone' (-not (Test-Visible 'Lumidock.Dock') -and -not (Test-Visible 'Lumidock.MenuBar'))
     Assert-That 'the keyboard watch is off' ((Measure-Log 'full screen: keyboard watch off') -ge 1)
     Assert-That 'the full screen program got no DLL' ((Measure-Log "hooked a window thread of (32-bit )?process $($full.Process.Id)\b") -eq 0)
     Assert-That 'the ordinary one did' ((Measure-Log "hooked a window thread of (32-bit )?process $($plain.Process.Id)\b") -eq 1)
     Stop-Process -Id $full.Process.Id -Force
     Set-Front $plain.Window
     Start-Sleep -Seconds 2
-    Assert-That 'dock and menu bar are back' ((Test-Visible 'ImDock.Dock') -and (Test-Visible 'ImDock.MenuBar'))
+    Assert-That 'dock and menu bar are back' ((Test-Visible 'Lumidock.Dock') -and (Test-Visible 'Lumidock.MenuBar'))
     Assert-That 'the keyboard watch is on again' ((Measure-Log 'full screen over: keyboard watch on') -ge 1)
 
     'the display changes'
-    [void][Win]::PostMessage((Get-Window 'ImDock.Controller'), 0x7E, [IntPtr]32, [IntPtr]((1080 -shl 16) -bor 1920))
+    [void][Win]::PostMessage((Get-Window 'Lumidock.Controller'), 0x7E, [IntPtr]32, [IntPtr]((1080 -shl 16) -bor 1920))
     Start-Sleep -Seconds 2
     Assert-That 'handled' ((Measure-Log 'display changed') -ge 1)
-    Assert-That 'still running, dock in place' ((Test-Visible 'ImDock.Dock') -and @(Get-Process im-dock).Count -eq 2)
+    Assert-That 'still running, dock in place' ((Test-Visible 'Lumidock.Dock') -and @(Get-Process lumidock).Count -eq 2)
 }
 finally {
-    Remove-Item Env:\IMDOCK_HOOK_ONLY -ErrorAction SilentlyContinue
-    if (Get-Process im-dock -ErrorAction SilentlyContinue) { Start-Process $exe -ArgumentList '--quit' -Wait; Start-Sleep -Seconds 2 }
+    Remove-Item Env:\LUMIDOCK_HOOK_ONLY -ErrorAction SilentlyContinue
+    if (Get-Process lumidock -ErrorAction SilentlyContinue) { Start-Process $exe -ArgumentList '--quit' -Wait; Start-Sleep -Seconds 2 }
     if ($full) { Stop-Process -Id $full.Process.Id -Force -ErrorAction SilentlyContinue }
     if ($plain) { Stop-Process -Id $plain.Process.Id -Force -ErrorAction SilentlyContinue }
     Restore-Settings

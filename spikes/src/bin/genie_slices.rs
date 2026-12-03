@@ -15,7 +15,7 @@ use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, w};
 
-const CLASS: PCWSTR = w!("ImDockSpikeGenieTarget");
+const CLASS: PCWSTR = w!("LumidockSpikeGenieTarget");
 const WINDOW: RECT = RECT {
     left: 200,
     top: 120,
@@ -253,7 +253,7 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
 
     let gfx = Gfx::new()?;
     let backdrop = create_window(
-        w!("ImDockSpikeGenieBackdrop"),
+        w!("LumidockSpikeGenieBackdrop"),
         Some(plain_proc),
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
         WS_POPUP,
@@ -319,7 +319,7 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     unsafe {
         let _ = ShowWindow(backdrop, SW_SHOWNOACTIVATE);
     }
-    let overlay = GlassWindow::new(&gfx, w!("ImDockSpikeGenieOverlay"), Some(plain_proc))?;
+    let overlay = GlassWindow::new(&gfx, w!("LumidockSpikeGenieOverlay"), Some(plain_proc))?;
     overlay.set_window(RECT {
         left: 0,
         top: 0,

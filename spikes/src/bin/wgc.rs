@@ -52,7 +52,7 @@ fn hidden_mirror(
         (normal.left, normal.top)
     };
     let mirror = create_window(
-        w!("ImDockSpikeHiddenMirror"),
+        w!("LumidockSpikeHiddenMirror"),
         Some(plain),
         WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
         WS_POPUP,

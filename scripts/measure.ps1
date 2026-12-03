@@ -1,8 +1,8 @@
 # Memory, handles, threads and idle CPU of running processes.
-#   .\scripts\measure.ps1                      # im-dock
+#   .\scripts\measure.ps1                      # lumidock
 #   .\scripts\measure.ps1 -Name explorer       # any other process, for comparison
 param(
-    [string[]]$Name = @('im-dock'),
+    [string[]]$Name = @('lumidock'),
     [int]$Seconds = 10
 )
 

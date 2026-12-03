@@ -3,7 +3,7 @@
 //! pictures stay where the user has them; nothing is copied.
 //!
 //! A theme is a folder `themes\<Name>` (its pictures may be in an `icons` folder inside it)
-//! beside the program, or in `%APPDATA%\im-dock\themes`.
+//! beside the program, or in `%APPDATA%\lumidock\themes`.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -151,7 +151,7 @@ mod tests {
         use std::sync::atomic::{AtomicU32, Ordering};
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "im-dock-theme-test-{}-{}",
+            "lumidock-theme-test-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));

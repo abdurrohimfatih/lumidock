@@ -37,8 +37,8 @@ use crate::panel::{Panel, PanelEvent};
 use crate::popup::{Anchor, Entry, Menu, Outcome, Popup, PopupEvent};
 use crate::settings::{Settings, SettingsEvent};
 
-const CONTROLLER_CLASS: PCWSTR = w!("ImDock.Controller");
-const INSTANCE_MUTEX: PCWSTR = w!(r"Local\ImDock.Instance");
+const CONTROLLER_CLASS: PCWSTR = w!("Lumidock.Controller");
+const INSTANCE_MUTEX: PCWSTR = w!(r"Local\Lumidock.Instance");
 const HOTKEY_QUIT: i32 = 1;
 const HOTKEY_LAUNCHPAD: i32 = 2;
 const WM_APP_SHELL_CHANGE: u32 = WM_APP + 1;
@@ -139,7 +139,7 @@ pub fn error_box(text: &str) {
         MessageBoxW(
             None,
             PCWSTR(wide.as_ptr()),
-            w!("im-dock"),
+            w!("lumidock"),
             MB_OK | MB_ICONERROR,
         );
     }
@@ -1247,7 +1247,7 @@ fn create_controller() -> Result<HWND> {
         CreateWindowExW(
             WS_EX_TOOLWINDOW,
             CONTROLLER_CLASS,
-            w!("im-dock"),
+            w!("lumidock"),
             WS_POPUP,
             0,
             0,
@@ -1270,7 +1270,7 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
     }
     if shell::conflicts::other_dock_running() {
         log::warn!("another dock is running; exiting");
-        error_box("Another dock is still running. Quit it first, then start im-dock again.");
+        error_box("Another dock is still running. Quit it first, then start lumidock again.");
         return Ok(());
     }
     log::info!("starting {}", env!("CARGO_PKG_VERSION"));
@@ -1376,22 +1376,22 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
     app.hide_taskbar();
     app.soon(TIMER_BAR_COLOR, 600);
     // For screenshots: magnify as if the pointer were this far from the centre.
-    if let Some(offset) = std::env::var("IMDOCK_PREVIEW_POINTER")
+    if let Some(offset) = std::env::var("LUMIDOCK_PREVIEW_POINTER")
         .ok()
         .and_then(|value| value.parse().ok())
     {
         app.dock.preview_pointer(&app.gfx, offset)?;
     }
     // For the peek test: peek at the previewed window without a pointer on it.
-    if std::env::var_os("IMDOCK_PREVIEW_PEEK").is_some() {
+    if std::env::var_os("LUMIDOCK_PREVIEW_PEEK").is_some() {
         app.dock.peek_on_preview();
     }
-    if let Ok(name) = std::env::var("IMDOCK_PREVIEW_ITEM") {
+    if let Ok(name) = std::env::var("LUMIDOCK_PREVIEW_ITEM") {
         app.dock.preview_named(&app.gfx, &name)?;
     }
     // For screenshots and tests: show the question asked before a restart, shut down or
     // sign out. Nothing is confirmed by this.
-    if let Ok(name) = std::env::var("IMDOCK_PREVIEW_DIALOG") {
+    if let Ok(name) = std::env::var("LUMIDOCK_PREVIEW_DIALOG") {
         use shell::session::Action;
         let action = match name.as_str() {
             "shutdown" => Action::ShutDown,

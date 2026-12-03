@@ -17,7 +17,7 @@ use windows::core::{BOOL, PCWSTR, Result, w};
 use crate::capture::Dib;
 use crate::warp::{Canvas, Effect, Frame, Picture};
 
-const CLASS: PCWSTR = w!("ImDockSprite");
+const CLASS: PCWSTR = w!("LumidockSprite");
 
 extern "system" fn sprite_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe { DefWindowProcW(hwnd, msg, wp, lp) }

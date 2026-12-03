@@ -1,13 +1,13 @@
-# End-to-end safety test: the Windows taskbar must come back however im-dock ends.
+# End-to-end safety test: the Windows taskbar must come back however lumidock ends.
 # Hides and restores your real taskbar several times (about 40 seconds).
 #   cargo build --release; .\scripts\e2e-taskbar.ps1
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/keep-settings.ps1"
 # Tests never load the hook DLL into the programs of whoever runs them.
-$env:IMDOCK_HOOK_ONLY = '0'
-$exe = Join-Path $PSScriptRoot '..\target\release\im-dock.exe'
-$stateFile = Join-Path $env:LOCALAPPDATA 'im-dock\taskbar-state'
-$configFile = Join-Path $env:APPDATA 'im-dock\config.toml'
+$env:LUMIDOCK_HOOK_ONLY = '0'
+$exe = Join-Path $PSScriptRoot '..\target\release\lumidock.exe'
+$stateFile = Join-Path $env:LOCALAPPDATA 'lumidock\taskbar-state'
+$configFile = Join-Path $env:APPDATA 'lumidock\config.toml'
 
 Add-Type @"
 using System;
@@ -19,7 +19,7 @@ public static class Bar {
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
-    // im-dock hosts tray icons in a window of the same class: only Explorer's counts.
+    // lumidock hosts tray icons in a window of the same class: only Explorer's counts.
     public static bool Visible() {
         uint explorer, pid; GetWindowThreadProcessId(GetShellWindow(), out explorer);
         for (var h = FindWindowEx(IntPtr.Zero, IntPtr.Zero, "Shell_TrayWnd", null); h != IntPtr.Zero; h = FindWindowEx(IntPtr.Zero, h, "Shell_TrayWnd", null)) {
@@ -37,7 +37,7 @@ function Assert-That([string]$what, [bool]$ok) {
     if ($ok) { "  ok    $what" } else { "  FAIL  $what"; $script:failures++ }
 }
 function Get-Dock([switch]$Watchdog) {
-    Get-CimInstance Win32_Process -Filter "Name='im-dock.exe'" |
+    Get-CimInstance Win32_Process -Filter "Name='lumidock.exe'" |
         Where-Object { ($_.CommandLine -match '--watchdog') -eq [bool]$Watchdog }
 }
 function Start-Dock { Start-Process $exe; Start-Sleep -Seconds 3 }
@@ -52,7 +52,7 @@ function Test-Restored([string]$when, [int]$original) {
     Assert-That "$when : state file removed" (-not (Test-Path $stateFile))
 }
 
-if (Get-Process im-dock -ErrorAction SilentlyContinue) { throw 'im-dock is already running; quit it first' }
+if (Get-Process lumidock -ErrorAction SilentlyContinue) { throw 'lumidock is already running; quit it first' }
 if (Get-Process dock_64 -ErrorAction SilentlyContinue) { throw 'Another dock is running; quit it first' }
 $original = [Bar]::State()
 $savedConfig = if (Test-Path $configFile) { [IO.File]::ReadAllText($configFile) } else { $null }
@@ -80,14 +80,14 @@ try {
     Stop-Process -Id (Get-Dock).ProcessId -Force
     Start-Sleep -Seconds 3
     Test-Restored 'after kill' $original
-    Assert-That 'watchdog exited' (-not (Get-Process im-dock -ErrorAction SilentlyContinue))
+    Assert-That 'watchdog exited' (-not (Get-Process lumidock -ErrorAction SilentlyContinue))
 
     '4. normal quit'
     Start-Dock
     Test-Hidden 'running again'
     Stop-Dock
     Test-Restored 'after --quit' $original
-    Assert-That 'all processes exited' (-not (Get-Process im-dock -ErrorAction SilentlyContinue))
+    Assert-That 'all processes exited' (-not (Get-Process lumidock -ErrorAction SilentlyContinue))
 
     '5. both processes killed, then recovery'
     Start-Dock
@@ -109,8 +109,8 @@ try {
     Test-Restored 'original setting not lost' $original
 }
 finally {
-    Remove-Item Env:IMDOCK_HOOK_ONLY -ErrorAction SilentlyContinue
-    if (Get-Process im-dock -ErrorAction SilentlyContinue) { Stop-Process -Name im-dock -Force; Start-Sleep -Seconds 1 }
+    Remove-Item Env:LUMIDOCK_HOOK_ONLY -ErrorAction SilentlyContinue
+    if (Get-Process lumidock -ErrorAction SilentlyContinue) { Stop-Process -Name lumidock -Force; Start-Sleep -Seconds 1 }
     Start-Process $exe -ArgumentList '--restore-taskbar' -Wait
     if ($null -ne $savedConfig) { [IO.File]::WriteAllText($configFile, $savedConfig) }
     elseif (Test-Path $configFile) { Remove-Item $configFile }

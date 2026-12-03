@@ -1,4 +1,4 @@
-//! Windows' own animations of other programs' windows, switched off while im-dock draws
+//! Windows' own animations of other programs' windows, switched off while lumidock draws
 //! its own. Each window switched off carries a mark, so that any later run, or the
 //! watchdog, can switch them back on even if this one was killed.
 
@@ -9,7 +9,7 @@ use windows::core::{BOOL, PCWSTR, w};
 
 use crate::tasks::handle;
 
-const MARK: PCWSTR = w!("ImDock.NoTransitions");
+const MARK: PCWSTR = w!("Lumidock.NoTransitions");
 
 fn set(window: HWND, disabled: bool) {
     let value = BOOL::from(disabled);
@@ -53,7 +53,7 @@ unsafe extern "system" fn each(window: HWND, _: LPARAM) -> BOOL {
     true.into()
 }
 
-/// Restores every window any run of im-dock switched off.
+/// Restores every window any run of lumidock switched off.
 pub fn restore_all() {
     unsafe {
         let _ = EnumWindows(Some(each), LPARAM(0));

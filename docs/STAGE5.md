@@ -16,14 +16,14 @@
 - Peek memakai ekspor `dwmapi.dll` nomor 113 yang **tidak didokumentasikan**
   (`shell\peek.rs`). Peek tetap aktif walau proses pembuatnya mati, jadi dimatikan juga oleh
   watchdog, `--restore-taskbar`, dan saat app dijalankan lagi. Dijaga `scripts\e2e-peek.ps1`
-- Semua jendela im-dock dikecualikan dari peek
+- Semua jendela lumidock dikecualikan dari peek
 - Setelah ikon diklik, preview-nya diam sampai kursor pindah ke ikon lain atau keluar Dock
 - Pengaturan: `[dock] previews`, `preview_delay_ms`
 
 ## Launchpad
 
 - Dibuka dari ikon paling kiri di Dock, menu logo, `Ctrl+Alt+Space`, atau
-  `im-dock.exe --launchpad`
+  `lumidock.exe --launchpad`
 - Aplikasi dari `shell:AppsFolder` (Start menu), tautan web dan uninstaller disaring
 - Ketik untuk mencari (awalan, awal kata, tengah, inisial seperti "vsc"), Enter meluncurkan
 - Panah untuk memilih, PageUp/PageDown, roda mouse, atau geser dua jari (mendatar maupun

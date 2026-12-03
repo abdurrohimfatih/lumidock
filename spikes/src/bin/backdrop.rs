@@ -67,7 +67,7 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         bottom: top + 240,
     };
     let pattern = create_window(
-        w!("ImDockSpikeBackdrop"),
+        w!("LumidockSpikeBackdrop"),
         Some(pattern_proc),
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
         WS_POPUP,
@@ -77,7 +77,7 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         let _ = ShowWindow(pattern, SW_SHOWNOACTIVATE);
     }
 
-    let glass = GlassWindow::new(&gfx, w!("ImDockSpikeGlassWindow"), Some(glass_proc))?;
+    let glass = GlassWindow::new(&gfx, w!("LumidockSpikeGlassWindow"), Some(glass_proc))?;
     let (left, width) = if has("wide") { (0, 1920) } else { (600, 720) };
     glass.set_window(RECT {
         left,

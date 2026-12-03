@@ -36,7 +36,7 @@ Esc kembali ke halaman utama, lalu menutup. Klik di luar menutup.
 Idle setelah panel dipakai: 31,8 MB private, CPU 0,007%, 776 handle (dua proses).
 
 Catatan: `IPolicyConfig` (pilih output) tidak didokumentasikan Microsoft; bisa rusak setelah
-update Windows. Set `IMDOCK_REDACT=1` untuk menyamarkan nama jaringan/perangkat saat
+update Windows. Set `LUMIDOCK_REDACT=1` untuk menyamarkan nama jaringan/perangkat saat
 membuat screenshot.
 
 ## Bug yang diperbaiki di tahap ini

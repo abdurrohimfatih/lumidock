@@ -142,7 +142,7 @@ fn with_alpha(color: Color, alpha: u8) -> Color {
 
 impl Dialog {
     pub fn new(gfx: &Gfx) -> Result<Self> {
-        let window = GlassWindow::new_focusable(gfx, w!("ImDock.Dialog"), Some(dialog_proc))?;
+        let window = GlassWindow::new_focusable(gfx, w!("Lumidock.Dialog"), Some(dialog_proc))?;
         let background = gfx.compositor.CreateSpriteVisual()?;
         let layers = gfx.compositor.CreateContainerVisual()?;
         let children = window.content().Children()?;

@@ -335,7 +335,7 @@ mod tests {
     impl TempFile {
         fn new(name: &str) -> Self {
             let path =
-                std::env::temp_dir().join(format!("im-dock-test-{}-{name}", std::process::id()));
+                std::env::temp_dir().join(format!("lumidock-test-{}-{name}", std::process::id()));
             let _ = std::fs::remove_file(&path);
             Self(path)
         }

@@ -150,7 +150,8 @@ pub struct Launchpad {
 
 impl Launchpad {
     pub fn new(gfx: &Gfx, owner: HWND, theme: Theme, notify: Notify) -> Result<Self> {
-        let window = GlassWindow::new_focusable(gfx, w!("ImDock.Launchpad"), Some(launchpad_proc))?;
+        let window =
+            GlassWindow::new_focusable(gfx, w!("Lumidock.Launchpad"), Some(launchpad_proc))?;
         window.set_edge_visible(false)?;
         let c = &gfx.compositor;
         let shade = c.CreateSpriteVisual()?;
@@ -557,7 +558,7 @@ impl Launchpad {
             }
         };
         // Names are replaced for screenshots.
-        let redact = std::env::var_os("IMDOCK_REDACT").is_some();
+        let redact = std::env::var_os("LUMIDOCK_REDACT").is_some();
         for (index, app) in on_page.into_iter().enumerate() {
             let shown_name = if redact {
                 format!("App {}", start + index + 1)

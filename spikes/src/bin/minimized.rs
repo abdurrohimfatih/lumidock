@@ -14,7 +14,7 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, w};
 
-const CLASS: PCWSTR = w!("ImDockSpikeMinimized");
+const CLASS: PCWSTR = w!("LumidockSpikeMinimized");
 
 extern "system" fn source_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
@@ -78,7 +78,7 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     pump_for(Duration::from_millis(1500));
     let source = unsafe { FindWindowW(CLASS, None)? };
 
-    let glass = GlassWindow::new(&gfx, w!("ImDockSpikeMinimizedGlass"), Some(glass_proc))?;
+    let glass = GlassWindow::new(&gfx, w!("LumidockSpikeMinimizedGlass"), Some(glass_proc))?;
     glass.set_window(RECT {
         left: 1100,
         top: 250,

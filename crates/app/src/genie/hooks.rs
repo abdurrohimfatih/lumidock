@@ -2,7 +2,7 @@
 //!
 //! The DLL is never installed system-wide: only on the threads of windows the dock
 //! lists, never on games or excluded programs. Windows removes the hooks by itself if
-//! im-dock dies.
+//! lumidock dies.
 
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
@@ -21,9 +21,9 @@ use windows::core::{HSTRING, PCSTR};
 
 use super::protocol;
 
-const DLL: &str = "im_dock_hook.dll";
-const DLL32: &str = "im_dock_hook32.dll";
-const HOST32: &str = "im-dock-hook32.exe";
+const DLL: &str = "lumidock_hook.dll";
+const DLL32: &str = "lumidock_hook32.dll";
+const HOST32: &str = "lumidock-hook32.exe";
 
 /// Folders of game launchers: anti-cheat systems do not like foreign DLLs.
 const NEVER: [&str; 5] = [
@@ -43,7 +43,7 @@ pub fn excluded(exe: &str, names: &[String]) -> bool {
 }
 
 /// Copies a DLL out of the program folder, so that applications still holding the old
-/// one do not block rebuilding or updating im-dock.
+/// one do not block rebuilding or updating lumidock.
 fn staged(source: &Path) -> std::io::Result<PathBuf> {
     let meta = std::fs::metadata(source)?;
     let stamp = meta
@@ -112,7 +112,7 @@ pub struct Hooks {
 
 impl Hooks {
     pub fn new() -> Result<Self, String> {
-        let source = beside_us(DLL).ok_or_else(|| format!("{DLL} is not beside im-dock"))?;
+        let source = beside_us(DLL).ok_or_else(|| format!("{DLL} is not beside lumidock"))?;
         let path = staged(&source).map_err(|e| format!("copying {DLL}: {e}"))?;
         let (module, procedure) = unsafe {
             let module = LoadLibraryW(&HSTRING::from(path.as_os_str()))
@@ -127,7 +127,7 @@ impl Hooks {
             >(address));
             (HINSTANCE::from(module), procedure)
         };
-        let only = std::env::var("IMDOCK_HOOK_ONLY").ok().map(|list| {
+        let only = std::env::var("LUMIDOCK_HOOK_ONLY").ok().map(|list| {
             list.split(',')
                 .filter_map(|p| p.trim().parse().ok())
                 .collect()
@@ -232,7 +232,7 @@ impl Hooks {
 
     fn start_helper(&mut self) -> Option<Child> {
         let (Some(host), Some(dll)) = (beside_us(HOST32), beside_us(DLL32)) else {
-            log::warn!("no 32-bit hook beside im-dock; 32-bit programs are not animated");
+            log::warn!("no 32-bit hook beside lumidock; 32-bit programs are not animated");
             return None;
         };
         let started = staged(&dll).and_then(|dll| {

@@ -1,8 +1,8 @@
-//! `im-dock-hook32.exe` (built as `im-dock-hookhost` for 32-bit): a 32-bit application can only be hooked with a 32-bit DLL,
-//! installed by a 32-bit process. im-dock starts this one and tells it which threads.
+//! `lumidock-hook32.exe` (built as `lumidock-hookhost` for 32-bit): a 32-bit application can only be hooked with a 32-bit DLL,
+//! installed by a 32-bit process. lumidock starts this one and tells it which threads.
 //!
-//! Usage: `im-dock-hook32 <dll>`, then lines on standard input: `+<thread>` hooks and
-//! `-<thread>` unhooks. It exits when the input closes (im-dock quit or died), and
+//! Usage: `lumidock-hook32 <dll>`, then lines on standard input: `+<thread>` hooks and
+//! `-<thread>` unhooks. It exits when the input closes (lumidock quit or died), and
 //! Windows removes the hooks of a process that ends.
 
 #![windows_subsystem = "windows"]
@@ -21,7 +21,7 @@ fn load(path: &str) -> Option<(HINSTANCE, HOOKPROC)> {
     unsafe {
         let module = LoadLibraryW(&HSTRING::from(path)).ok()?;
         // 32-bit exports of `extern "system"` functions may carry the stdcall name.
-        let names: [PCSTR; 2] = [s!("im_dock_cbt"), s!("_im_dock_cbt@12")];
+        let names: [PCSTR; 2] = [s!("lumidock_cbt"), s!("_lumidock_cbt@12")];
         let address = names
             .iter()
             .find_map(|&name| GetProcAddress(module, name))?;

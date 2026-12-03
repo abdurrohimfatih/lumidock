@@ -5,10 +5,10 @@
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/keep-settings.ps1"
 # Never load the hook DLL into the programs of whoever runs this.
-$env:IMDOCK_HOOK_ONLY = '0'
-$exe = Join-Path $PSScriptRoot '..\target\release\im-dock.exe'
-$configFile = Join-Path $env:APPDATA 'im-dock\config.toml'
-$logFile = Join-Path $env:LOCALAPPDATA 'im-dock\im-dock.log'
+$env:LUMIDOCK_HOOK_ONLY = '0'
+$exe = Join-Path $PSScriptRoot '..\target\release\lumidock.exe'
+$configFile = Join-Path $env:APPDATA 'lumidock\config.toml'
+$logFile = Join-Path $env:LOCALAPPDATA 'lumidock\lumidock.log'
 
 Add-Type @'
 using System;
@@ -73,7 +73,7 @@ function Start-TitledWindow([string]$title, [int]$r, [int]$g, [int]$b, [string]$
     @{ Process = $process; Window = $window }
 }
 
-if (Get-Process im-dock -ErrorAction SilentlyContinue) { throw 'im-dock is already running; quit it first' }
+if (Get-Process lumidock -ErrorAction SilentlyContinue) { throw 'lumidock is already running; quit it first' }
 if (Get-Process dock_64 -ErrorAction SilentlyContinue) { throw 'Another dock is running; quit it first' }
 $script:logStart = if (Test-Path $logFile) { @(Get-Content $logFile).Count } else { 0 }
 $red = $null
@@ -85,7 +85,7 @@ try {
     Start-Sleep -Seconds 4
 
     'a red window comes forward'
-    $red = Start-ColorWindow 'im-dock red' 200 30 60 '300, 200, 700, 400'
+    $red = Start-ColorWindow 'lumidock red' 200 30 60 '300, 200, 700, 400'
     Set-Front $red.Window
     Start-Sleep -Seconds 3
     Assert-That 'it is the active window' ([Win]::GetForegroundWindow() -eq $red.Window)
@@ -93,7 +93,7 @@ try {
     Assert-That "the bar took its colour ($($found -join ','))" (Test-Near $found 200 30 60)
 
     'a blue window comes forward'
-    $blue = Start-ColorWindow 'im-dock blue' 30 90 200 '900, 300, 700, 400'
+    $blue = Start-ColorWindow 'lumidock blue' 30 90 200 '900, 300, 700, 400'
     Set-Front $blue.Window
     Start-Sleep -Seconds 3
     $found = Get-BarColor
@@ -106,7 +106,7 @@ try {
     Assert-That "and back again ($($found -join ','))" (Test-Near $found 200 30 60)
 
     'a window with a title bar and a light body'
-    $titled = Start-TitledWindow 'im-dock titled' 176 68 196 '500, 300, 800, 400'
+    $titled = Start-TitledWindow 'lumidock titled' 176 68 196 '500, 300, 800, 400'
     Set-Front $titled.Window
     Start-Sleep -Seconds 3
     $found = Get-BarColor
@@ -122,11 +122,11 @@ try {
     Assert-That 'no warnings or errors were logged' (-not (Get-NewLog | Where-Object { $_ -match ' (WARN|ERROR) ' -and $_ -notmatch 'TOML parse|keeping the previous' }))
 }
 finally {
-    Remove-Item Env:\IMDOCK_HOOK_ONLY -ErrorAction SilentlyContinue
+    Remove-Item Env:\LUMIDOCK_HOOK_ONLY -ErrorAction SilentlyContinue
     if ($red) { Stop-Process -Id $red.Process.Id -Force -ErrorAction SilentlyContinue }
     if ($blue) { Stop-Process -Id $blue.Process.Id -Force -ErrorAction SilentlyContinue }
     if ($titled) { Stop-Process -Id $titled.Process.Id -Force -ErrorAction SilentlyContinue }
-    if (Get-Process im-dock -ErrorAction SilentlyContinue) { Start-Process $exe -ArgumentList '--quit' -Wait; Start-Sleep -Seconds 2 }
+    if (Get-Process lumidock -ErrorAction SilentlyContinue) { Start-Process $exe -ArgumentList '--quit' -Wait; Start-Sleep -Seconds 2 }
     Restore-Settings
 }
 if ($script:failures) { "$($script:failures) check(s) FAILED"; exit 1 }

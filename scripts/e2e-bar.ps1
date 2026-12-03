@@ -5,12 +5,12 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/keep-settings.ps1"
 # Not whatever the user has switched off: the test starts from the defaults (the real
 # settings come back at the end).
-[IO.File]::WriteAllText((Join-Path $env:APPDATA 'im-dock/config.toml'), "# Sembunyikan taskbar Windows selama im-dock berjalan.`n[general]`nhide_taskbar = true`n")
+[IO.File]::WriteAllText((Join-Path $env:APPDATA 'lumidock/config.toml'), "# Sembunyikan taskbar Windows selama lumidock berjalan.`n[general]`nhide_taskbar = true`n")
 # Tests never load the hook DLL into the programs of whoever runs them.
-$env:IMDOCK_HOOK_ONLY = '0'
-$exe = Join-Path $PSScriptRoot '..\target\release\im-dock.exe'
-$configFile = Join-Path $env:APPDATA 'im-dock\config.toml'
-$logFile = Join-Path $env:LOCALAPPDATA 'im-dock\im-dock.log'
+$env:LUMIDOCK_HOOK_ONLY = '0'
+$exe = Join-Path $PSScriptRoot '..\target\release\lumidock.exe'
+$configFile = Join-Path $env:APPDATA 'lumidock\config.toml'
+$logFile = Join-Path $env:LOCALAPPDATA 'lumidock\lumidock.log'
 
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"
@@ -53,14 +53,14 @@ function Wait-Pumping([int]$milliseconds) {
 }
 function Get-NewLog { Get-Content $logFile | Select-Object -Skip $script:logStart }
 function Get-TrayLine { Get-NewLog | Where-Object { $_ -match '\] tray: ' } | Select-Object -Last 1 }
-function Get-Bar { [Win]::FindWindow('ImDock.MenuBar', [NullString]::Value) }
-# Window messages, sent only to im-dock's own windows.
+function Get-Bar { [Win]::FindWindow('Lumidock.MenuBar', [NullString]::Value) }
+# Window messages, sent only to lumidock's own windows.
 function Send-Click([int]$x, [uint32]$message) {
     $at = [IntPtr]((17 -shl 16) -bor $x)
     [void][Win]::PostMessage((Get-Bar), $message, [IntPtr]::Zero, $at)
 }
 
-if (Get-Process im-dock -ErrorAction SilentlyContinue) { throw 'im-dock is already running; quit it first' }
+if (Get-Process lumidock -ErrorAction SilentlyContinue) { throw 'lumidock is already running; quit it first' }
 if (Get-Process dock_64 -ErrorAction SilentlyContinue) { throw 'Another dock is running; quit it first' }
 $savedConfig = if (Test-Path $configFile) { [IO.File]::ReadAllText($configFile) } else { $null }
 $script:logStart = if (Test-Path $logFile) { @(Get-Content $logFile).Count } else { 0 }
@@ -71,18 +71,18 @@ $icon = $null
 try {
     Start-Process $exe
     Wait-Pumping 4000
-    $dock = (Get-CimInstance Win32_Process -Filter "Name='im-dock.exe'" | Where-Object { $_.CommandLine -notmatch '--watchdog' }).ProcessId
+    $dock = (Get-CimInstance Win32_Process -Filter "Name='lumidock.exe'" | Where-Object { $_.CommandLine -notmatch '--watchdog' }).ProcessId
 
     '1. space at the top'
     Assert-That 'work area starts below the bar' ([Win]::WorkTop() -gt $topBefore + 20)
-    Assert-That 'tray messages come to im-dock first' ([Win]::OwnerOf('Shell_TrayWnd') -eq $dock)
+    Assert-That 'tray messages come to lumidock first' ([Win]::OwnerOf('Shell_TrayWnd') -eq $dock)
     Assert-That 'bar window found' ([Win]::Found((Get-Bar)))
 
     '2. a new tray icon appears and receives clicks'
     $script:clicks = @()
     $icon = New-Object System.Windows.Forms.NotifyIcon
     $icon.Icon = [System.Drawing.SystemIcons]::Information
-    $icon.Text = 'im-dock test icon'
+    $icon.Text = 'lumidock test icon'
     $icon.add_MouseClick({ param($s, $e) $script:clicks += "click:$($e.Button)" })
     $icon.add_MouseDoubleClick({ param($s, $e) $script:clicks += "double:$($e.Button)" })
     $icon.Visible = $true
@@ -110,12 +110,12 @@ try {
     '3. system menu opens and closes'
     # A program must be active: on the desktop the name is only a label.
     $front = New-Object System.Windows.Forms.Form
-    $front.Text = 'im-dock bar test'
+    $front.Text = 'lumidock bar test'
     $front.Show(); $front.Activate()
     Wait-Pumping 1500
     Send-Click 25 0x202
     Wait-Pumping 1200
-    $popup = [Win]::FindWindow('ImDock.Popup', [NullString]::Value)
+    $popup = [Win]::FindWindow('Lumidock.Popup', [NullString]::Value)
     Assert-That 'menu is open' ([Win]::IsWindowVisible($popup))
     # The program name starts right after the logo. Switching used to close the new menu.
     Send-Click 60 0x202
@@ -156,14 +156,14 @@ try {
     '6. quit'
     Start-Process $exe -ArgumentList '--quit' -Wait
     Wait-Pumping 2000
-    Assert-That 'processes exited' (-not (Get-Process im-dock -ErrorAction SilentlyContinue))
+    Assert-That 'processes exited' (-not (Get-Process lumidock -ErrorAction SilentlyContinue))
     Assert-That 'work area restored' ([Win]::WorkTop() -eq $topBefore)
     Assert-That 'tray handed back to Explorer' ([Win]::OwnerOf('Shell_TrayWnd') -eq $explorer)
 }
 finally {
-    Remove-Item Env:IMDOCK_HOOK_ONLY -ErrorAction SilentlyContinue
+    Remove-Item Env:LUMIDOCK_HOOK_ONLY -ErrorAction SilentlyContinue
     if ($icon) { $icon.Visible = $false; $icon.Dispose() }
-    if (Get-Process im-dock -ErrorAction SilentlyContinue) { Stop-Process -Name im-dock -Force; Start-Sleep -Seconds 2 }
+    if (Get-Process lumidock -ErrorAction SilentlyContinue) { Stop-Process -Name lumidock -Force; Start-Sleep -Seconds 2 }
     Start-Process $exe -ArgumentList '--restore-taskbar' -Wait
     if ($null -ne $savedConfig) { [IO.File]::WriteAllText($configFile, $savedConfig) }
     Restore-Settings

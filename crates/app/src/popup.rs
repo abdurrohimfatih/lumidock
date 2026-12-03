@@ -176,7 +176,7 @@ fn with_alpha(color: Color, alpha: u8) -> Color {
 
 impl Popup {
     pub fn new(gfx: &Gfx) -> Result<Self> {
-        let window = GlassWindow::new_focusable(gfx, w!("ImDock.Popup"), Some(popup_proc))?;
+        let window = GlassWindow::new_focusable(gfx, w!("Lumidock.Popup"), Some(popup_proc))?;
         let c = &gfx.compositor;
         let background = c.CreateSpriteVisual()?;
         let highlight = c.CreateSpriteVisual()?;

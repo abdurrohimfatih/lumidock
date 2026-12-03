@@ -1,4 +1,4 @@
-# Built-in menus. Override them in %APPDATA%\im-dock\menus.toml using the same format.
+# Built-in menus. Override them in %APPDATA%\lumidock\menus.toml using the same format.
 
 # ----- browsers -----
 [[profile]]

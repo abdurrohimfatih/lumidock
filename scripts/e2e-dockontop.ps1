@@ -5,9 +5,9 @@
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/keep-settings.ps1"
 # Never load the hook DLL into the programs of whoever runs this.
-$env:IMDOCK_HOOK_ONLY = '0'
-$exe = Join-Path $PSScriptRoot '..\target\release\im-dock.exe'
-$configFile = Join-Path $env:APPDATA 'im-dock\config.toml'
+$env:LUMIDOCK_HOOK_ONLY = '0'
+$exe = Join-Path $PSScriptRoot '..\target\release\lumidock.exe'
+$configFile = Join-Path $env:APPDATA 'lumidock\config.toml'
 
 Add-Type @'
 using System;
@@ -36,7 +36,7 @@ function Assert-That([string]$what, [bool]$ok) {
 }
 $width = [Win]::GetSystemMetrics(0)
 $height = [Win]::GetSystemMetrics(1)
-function Test-DockReachable { [Win]::At([int]($width / 2), $height - 1) -eq [Win]::FindWindow('ImDock.Dock', [NullString]::Value) }
+function Test-DockReachable { [Win]::At([int]($width / 2), $height - 1) -eq [Win]::FindWindow('Lumidock.Dock', [NullString]::Value) }
 # A background process may take the foreground right after a key press.
 function Set-Front([IntPtr]$window) {
     [Win]::keybd_event(0x11, 0, 0, [IntPtr]::Zero); [void][Win]::SetForegroundWindow($window); [Win]::keybd_event(0x11, 0, 2, [IntPtr]::Zero)
@@ -66,7 +66,7 @@ Add-Type 'using System.Runtime.InteropServices; public static class P { [DllImpo
     @{ Process = $process; Window = $window }
 }
 
-if (Get-Process im-dock -ErrorAction SilentlyContinue) { throw 'im-dock is already running; quit it first' }
+if (Get-Process lumidock -ErrorAction SilentlyContinue) { throw 'lumidock is already running; quit it first' }
 if (Get-Process dock_64 -ErrorAction SilentlyContinue) { throw 'Another dock is running; quit it first' }
 $large = $null
 $small = $null
@@ -76,7 +76,7 @@ try {
     Start-Sleep -Seconds 4
 
     'a large window that is always on top'
-    $large = Start-OnTopWindow 'im-dock on top' "0, 100, $width, $($height - 100)"
+    $large = Start-OnTopWindow 'lumidock on top' "0, 100, $width, $($height - 100)"
     Assert-That 'it really is always on top' ([bool]([Win]::GetWindowLong($large.Window, -20) -band 8))
     Set-Front $large.Window
     Start-Sleep -Seconds 2
@@ -89,10 +89,10 @@ try {
     'a window that becomes always on top while already active'
     # It pins itself a few seconds after opening, with no other change at all.
     $pin = '$t = New-Object Windows.Forms.Timer; $t.Interval = 5000; $t.add_Tick({ $t.Stop(); [void][P]::SetWindowPos($f.Handle, [IntPtr](-1), 0, 0, 0, 0, 0x13) }); $t.Start();'
-    $code = "Add-Type -AssemblyName System.Windows.Forms; Add-Type 'using System; using System.Runtime.InteropServices; public static class P { [DllImport(`"user32.dll`")] public static extern bool SetProcessDPIAware(); [DllImport(`"user32.dll`")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int cx, int cy, uint f); }'; [void][P]::SetProcessDPIAware(); `$f = New-Object Windows.Forms.Form; `$f.Text = 'im-dock pins later'; `$f.StartPosition = 'Manual'; `$f.SetBounds(0, 100, $width, $($height - 100)); $pin [Windows.Forms.Application]::Run(`$f)"
+    $code = "Add-Type -AssemblyName System.Windows.Forms; Add-Type 'using System; using System.Runtime.InteropServices; public static class P { [DllImport(`"user32.dll`")] public static extern bool SetProcessDPIAware(); [DllImport(`"user32.dll`")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int cx, int cy, uint f); }'; [void][P]::SetProcessDPIAware(); `$f = New-Object Windows.Forms.Form; `$f.Text = 'lumidock pins later'; `$f.StartPosition = 'Manual'; `$f.SetBounds(0, 100, $width, $($height - 100)); $pin [Windows.Forms.Application]::Run(`$f)"
     $process = Start-Process powershell -ArgumentList '-NoProfile', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))) -WindowStyle Hidden -PassThru
     $large = @{ Process = $process; Window = [IntPtr]::Zero }
-    for ($i = 0; $i -lt 100 -and $large.Window -eq [IntPtr]::Zero; $i++) { Start-Sleep -Milliseconds 100; $large.Window = [Win]::FindWindow([NullString]::Value, 'im-dock pins later') }
+    for ($i = 0; $i -lt 100 -and $large.Window -eq [IntPtr]::Zero; $i++) { Start-Sleep -Milliseconds 100; $large.Window = [Win]::FindWindow([NullString]::Value, 'lumidock pins later') }
     [void][Win]::ShowWindowAsync($large.Window, 5)
     Start-Sleep -Milliseconds 500
     Set-Front $large.Window
@@ -106,16 +106,16 @@ try {
     Start-Sleep -Seconds 1
 
     'a small window that is always on top (a gadget) is left in front'
-    $small = Start-OnTopWindow 'im-dock gadget' "$([int]($width / 2) - 150), $($height - 200), 300, 200"
+    $small = Start-OnTopWindow 'lumidock gadget' "$([int]($width / 2) - 150), $($height - 200), 300, 200"
     Set-Front $small.Window
     Start-Sleep -Seconds 2
     Assert-That 'the dock does not push itself over it' (-not (Test-DockReachable))
 }
 finally {
-    Remove-Item Env:\IMDOCK_HOOK_ONLY -ErrorAction SilentlyContinue
+    Remove-Item Env:\LUMIDOCK_HOOK_ONLY -ErrorAction SilentlyContinue
     if ($large) { Stop-Process -Id $large.Process.Id -Force -ErrorAction SilentlyContinue }
     if ($small) { Stop-Process -Id $small.Process.Id -Force -ErrorAction SilentlyContinue }
-    if (Get-Process im-dock -ErrorAction SilentlyContinue) { Start-Process $exe -ArgumentList '--quit' -Wait; Start-Sleep -Seconds 2 }
+    if (Get-Process lumidock -ErrorAction SilentlyContinue) { Start-Process $exe -ArgumentList '--quit' -Wait; Start-Sleep -Seconds 2 }
     Restore-Settings
 }
 if ($script:failures) { "$($script:failures) check(s) FAILED"; exit 1 }

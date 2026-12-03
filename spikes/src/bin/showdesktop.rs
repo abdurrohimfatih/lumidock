@@ -113,7 +113,7 @@ fn report(hwnd: HWND, what: &str) {
 fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let _queue = init()?;
     let hwnd = create_window(
-        w!("ImDockSpikeShowDesktop"),
+        w!("LumidockSpikeShowDesktop"),
         Some(window_proc),
         WINDOW_EX_STYLE(0),
         WS_OVERLAPPEDWINDOW,

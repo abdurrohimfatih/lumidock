@@ -11,7 +11,7 @@ $browser = @(
 ) | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $browser) { throw 'Edge or Chrome is needed to draw the pictures' }
 New-Item -ItemType Directory -Force $icons | Out-Null
-$userData = Join-Path ([IO.Path]::GetTempPath()) 'im-dock-render'
+$userData = Join-Path ([IO.Path]::GetTempPath()) 'lumidock-render'
 
 foreach ($svg in Get-ChildItem $source -Filter *.svg) {
     $png = Join-Path $icons ($svg.BaseName + '.png')

@@ -2,7 +2,7 @@
 # just in memory: a test that is interrupted (closed window, Ctrl+C, a pipe that stops
 # reading) never reaches its clean-up, and the next test run puts the originals back.
 $script:settingsFiles = 'config.toml', 'dock.toml' |
-    ForEach-Object { Join-Path $env:APPDATA "im-dock\$_" }
+    ForEach-Object { Join-Path $env:APPDATA "lumidock\$_" }
 
 # Puts back what the last backup holds, and removes the backup.
 function Restore-Settings {

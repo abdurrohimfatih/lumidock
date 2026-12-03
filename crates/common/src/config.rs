@@ -5,10 +5,10 @@ use std::path::Path;
 use serde::Deserialize;
 
 /// Written on first run. Comments are for the user, so it is text rather than serialized.
-pub const TEMPLATE: &str = r##"# im-dock. Perubahan langsung berlaku setelah file disimpan.
+pub const TEMPLATE: &str = r##"# lumidock. Perubahan langsung berlaku setelah file disimpan.
 
 [general]
-# Sembunyikan taskbar Windows selama im-dock berjalan.
+# Sembunyikan taskbar Windows selama lumidock berjalan.
 hide_taskbar = true
 
 [appearance]
@@ -38,8 +38,8 @@ preview_delay_ms = 450
 # Sorot thumbnail untuk melihat jendelanya di layar
 peek = true
 peek_delay_ms = 400
-# Tema ikon: kosong (mati), nama folder di dalam folder themes (di samping im-dock.exe atau di
-# %APPDATA%\im-dock\themes), atau path folder berisi PNG bernama sesuai program (explorer.png)
+# Tema ikon: kosong (mati), nama folder di dalam folder themes (di samping lumidock.exe atau di
+# %APPDATA%\lumidock\themes), atau path folder berisi PNG bernama sesuai program (explorer.png)
 icon_theme = ""
 # Warna kaca Dock, mis. "#1E64E6"; kosong = warna tema. Pekat/beningnya tetap
 # mengikuti transparency
@@ -81,7 +81,7 @@ hidden = []
 # Animasi minimize/restore: "genie", "scale", atau "system" (bawaan Windows, tanpa DLL)
 minimize_effect = "genie"
 minimize_ms = 420
-# Genie juga untuk Win+D dan Win+M (jendela paling depan). Untuk itu im-dock memantau
+# Genie juga untuk Win+D dan Win+M (jendela paling depan). Untuk itu lumidock memantau
 # keyboard: semua ketikan dilewatkan pemantaunya, yang hanya memeriksa Win+D dan Win+M
 # dan tidak menyimpan apa pun. false = tanpa pemantau, Win+D memakai animasi Windows
 animate_show_desktop = true

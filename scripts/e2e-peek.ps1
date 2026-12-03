@@ -5,10 +5,10 @@
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/keep-settings.ps1"
 # Tests never load the hook DLL into the programs of whoever runs them.
-$env:IMDOCK_HOOK_ONLY = '0'
-$exe = Join-Path $PSScriptRoot '..\target\release\im-dock.exe'
-$configFile = Join-Path $env:APPDATA 'im-dock\config.toml'
-$logFile = Join-Path $env:LOCALAPPDATA 'im-dock\im-dock.log'
+$env:LUMIDOCK_HOOK_ONLY = '0'
+$exe = Join-Path $PSScriptRoot '..\target\release\lumidock.exe'
+$configFile = Join-Path $env:APPDATA 'lumidock\config.toml'
+$logFile = Join-Path $env:LOCALAPPDATA 'lumidock\lumidock.log'
 
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type 'using System.Runtime.InteropServices; public static class Dpi { [DllImport("user32.dll")] public static extern bool SetProcessDPIAware(); }'
@@ -40,7 +40,7 @@ function Get-Seen {
     if ($c.G -gt 100 -and $c.R -lt 100) { 'target' } elseif ($c.R -gt 200 -and $c.G -lt 60) { 'cover' } else { 'something else' }
 }
 
-if (Get-Process im-dock -ErrorAction SilentlyContinue) { throw 'im-dock is already running; quit it first' }
+if (Get-Process lumidock -ErrorAction SilentlyContinue) { throw 'lumidock is already running; quit it first' }
 if (Get-Process dock_64 -ErrorAction SilentlyContinue) { throw 'Another dock is running; quit it first' }
 $script:logStart = if (Test-Path $logFile) { @(Get-Content $logFile).Count } else { 0 }
 $savedConfig = [IO.File]::ReadAllBytes($configFile)
@@ -51,7 +51,7 @@ try {
     # A small dock stays clear of a pointer resting near the bottom of the screen.
     [IO.File]::WriteAllText($configFile, "[dock]`nicon_size = 32`nmagnification = false`n")
     $target = New-Window ([System.Drawing.Color]::SeaGreen)
-    $target.Text = 'im-dock test'
+    $target.Text = 'lumidock test'
     $target.Show()
     $cover = New-Window ([System.Drawing.Color]::Red)
     $cover.FormBorderStyle = 'None'
@@ -61,8 +61,8 @@ try {
     Wait-Pumping 800
     Assert-That 'the test window starts out covered' ((Get-Seen) -eq 'cover')
 
-    $env:IMDOCK_PREVIEW_ITEM = 'PowerShell'
-    $env:IMDOCK_PREVIEW_PEEK = '1'
+    $env:LUMIDOCK_PREVIEW_ITEM = 'PowerShell'
+    $env:LUMIDOCK_PREVIEW_PEEK = '1'
 
     '1. peek, then a normal exit'
     Start-Process $exe
@@ -79,16 +79,16 @@ try {
     Start-Process $exe
     Wait-Pumping 4000
     Assert-That "peeking (sees: $(Get-Seen))" ((Get-Seen) -eq 'target')
-    $main = Get-CimInstance Win32_Process -Filter "Name='im-dock.exe'" | Where-Object { $_.CommandLine -notmatch '--watchdog' }
+    $main = Get-CimInstance Win32_Process -Filter "Name='lumidock.exe'" | Where-Object { $_.CommandLine -notmatch '--watchdog' }
     Stop-Process -Id $main.ProcessId -Force
     Wait-Pumping 3000
     Assert-That "watchdog brought the desktop back (sees: $(Get-Seen))" ((Get-Seen) -eq 'cover')
 }
 finally {
-    Remove-Item Env:IMDOCK_HOOK_ONLY -ErrorAction SilentlyContinue
-    Remove-Item Env:\IMDOCK_PREVIEW_ITEM, Env:\IMDOCK_PREVIEW_PEEK -ErrorAction SilentlyContinue
-    if (Get-Process im-dock -ErrorAction SilentlyContinue) { Start-Process $exe -ArgumentList '--quit' -Wait; Start-Sleep -Seconds 2 }
-    if (Get-Process im-dock -ErrorAction SilentlyContinue) { Stop-Process -Name im-dock -Force; Start-Sleep -Seconds 2 }
+    Remove-Item Env:LUMIDOCK_HOOK_ONLY -ErrorAction SilentlyContinue
+    Remove-Item Env:\LUMIDOCK_PREVIEW_ITEM, Env:\LUMIDOCK_PREVIEW_PEEK -ErrorAction SilentlyContinue
+    if (Get-Process lumidock -ErrorAction SilentlyContinue) { Start-Process $exe -ArgumentList '--quit' -Wait; Start-Sleep -Seconds 2 }
+    if (Get-Process lumidock -ErrorAction SilentlyContinue) { Stop-Process -Name lumidock -Force; Start-Sleep -Seconds 2 }
     # Whatever happened: no peek left behind, taskbar back.
     Start-Process $exe -ArgumentList '--restore-taskbar' -Wait
     [IO.File]::WriteAllBytes($configFile, $savedConfig)

@@ -7,8 +7,8 @@ Animasi saat jendela di-minimize dan di-restore: `genie` (bawaan), `scale`, atau
 
 | Bagian | Isi |
 |---|---|
-| `crates\hook` (`im_dock_hook.dll`) | masuk ke aplikasi lain; hanya mengirim "jendela ini mau di-minimize/restore" lalu menunggu paling lama 1,5 detik |
-| `crates\hook-host32` | memasang DLL 32-bit untuk aplikasi 32-bit; mati sendiri saat im-dock mati |
+| `crates\hook` (`lumidock_hook.dll`) | masuk ke aplikasi lain; hanya mengirim "jendela ini mau di-minimize/restore" lalu menunggu paling lama 1,5 detik |
+| `crates\hook-host32` | memasang DLL 32-bit untuk aplikasi 32-bit; mati sendiri saat lumidock mati |
 | `app\genie\server.rs` | thread tersendiri: menangkap jendela, mematikan animasi bawaan sesaat, menggambar animasi |
 | `app\genie\hooks.rs` | memilih thread mana yang diberi DLL |
 | `app\genie\store.rs` | gambar jendela yang di-minimize (setengah resolusi untuk jendela besar, terkompresi, maks. 12 MB) untuk animasi restore |
@@ -18,7 +18,7 @@ Animasi saat jendela di-minimize dan di-restore: `genie` (bawaan), `scale`, atau
 
 Aplikasinya tidak diminta menggambar, dan tidak ada apa pun yang tampil di layar:
 
-1. DWM menggambar thumbnail jendela di jendela milik im-dock yang berada jauh di luar layar
+1. DWM menggambar thumbnail jendela di jendela milik lumidock yang berada jauh di luar layar
 2. Windows.Graphics.Capture (device Direct3D software) membaca jendela tersembunyi itu
 
 Waktunya sekitar 90-130 ms (`ui\capture.rs`). Yang tidak dipakai, dan alasannya:
@@ -37,7 +37,7 @@ Sudah diperiksa utuh pada Kalkulator dan Brave,.
 |---|---|
 | Minimize lewat tombol atau Dock | DLL, `WH_CBT` / `HCBT_MINMAX` (sebelum ada yang bergerak) |
 | Restore (termasuk lewat `Win+D` kedua) | DLL, `WH_CBT` / `HCBT_MINMAX` |
-| `Win+D`, `Win+M` | pemantau keyboard di im-dock (`app\genie\keys.rs`) |
+| `Win+D`, `Win+M` | pemantau keyboard di lumidock (`app\genie\keys.rs`) |
 
 Beberapa jendela bisa beranimasi bersamaan (maksimal 6). Restore di tengah minimize membalik
 animasinya. Selama ada animasi, Dock ditampilkan walaupun auto-hide, supaya jendela terlihat
@@ -47,7 +47,7 @@ masuk ke ikonnya.
 
 `Win+D` tidak memberi tahu jendela sebelum bertindak: begitu kabarnya sampai, jendela sudah
 dianggap minimized, aplikasi Store menampilkan splash screen, dan File Explorer menggambar
-ulang. Karena itu im-dock memasang **low-level keyboard hook**: saat `Win+D` atau `Win+M`
+ulang. Karena itu lumidock memasang **low-level keyboard hook**: saat `Win+D` atau `Win+M`
 ditekan, jendela paling depan dipotret dan ditutupi potretnya, baru tombolnya diteruskan ke
 Windows. Hanya jendela depan yang dianimasikan.
 
@@ -68,8 +68,8 @@ Geser tiga jari di touchpad tidak lewat keyboard, jadi memakai animasi Windows.
 - Hanya dipasang pada thread jendela yang ada di Dock, tidak pernah global
 - Tidak pernah: game (folder Steam, Epic, Riot, Xbox), program di `[windows] exclude`,
   program Administrator
-- im-dock macet: aplikasi tetap minimize/restore setelah sekitar 1,5 detik
-- im-dock mati: Windows melepas hook sendiri, aplikasi langsung normal
+- lumidock macet: aplikasi tetap minimize/restore setelah sekitar 1,5 detik
+- lumidock mati: Windows melepas hook sendiri, aplikasi langsung normal
 - Dikecualikan dari animasi: layar penuh dan jendela yang menolak ditangkap
 
 ## Keputusan yang berbeda dari rencana
@@ -78,7 +78,7 @@ Geser tiga jari di touchpad tidak lewat keyboard, jadi memakai animasi Windows.
   tepi halus, tanpa menunggu device GPU dan tanpa memori GPU. Dibagi ke maksimal 4 core
 - **Tanpa injeksi tidak memadai.** Menggerakkan irisan thumbnail DWM menghasilkan tepi
   bergerigi sekitar 32 fps (`spikes\src\bin\genie_slices.rs`)
-- Animasi bawaan dimatikan dari proses im-dock, bukan dari dalam aplikasi
+- Animasi bawaan dimatikan dari proses lumidock, bukan dari dalam aplikasi
 
 ## Kalau animasi tidak muncul
 
@@ -86,7 +86,7 @@ Alasannya tercatat di log: `no animation for <program>: <alasan>`.
 
 | Alasan | Arti |
 |---|---|
-| `no picture from when it was minimized` | di-minimize sebelum im-dock jalan, atau minimize-nya tanpa animasi |
+| `no picture from when it was minimized` | di-minimize sebelum lumidock jalan, atau minimize-nya tanpa animasi |
 | `full screen or protected` | layar penuh, atau jendela menolak ditangkap |
 | `it has no dock icon` | dialog atau jendela alat |
 | `too many at once` | sudah ada 6 animasi berjalan |
@@ -116,8 +116,8 @@ memperbarui bagian 32-bit.
 ## Verifikasi
 
 `scripts\e2e-genie.ps1`, hanya pada jendela uji (64-bit dan 32-bit, lewat
-`IMDOCK_HOOK_ONLY`): minimize/restore, maximized, dua jendela bersamaan, restore di tengah
-minimize, im-dock dibekukan, dimatikan lewat config, dan dibunuh paksa. Dengan
+`LUMIDOCK_HOOK_ONLY`): minimize/restore, maximized, dua jendela bersamaan, restore di tengah
+minimize, lumidock dibekukan, dimatikan lewat config, dan dibunuh paksa. Dengan
 `-ShowDesktop` juga `Win+D` sungguhan (memastikan hanya Windows yang menganimasikannya).
 `scripts\e2e-flicker.ps1` mencuplik layar untuk memastikan tidak ada kedipan. Uji lain tidak
 memuat DLL ke program apa pun.

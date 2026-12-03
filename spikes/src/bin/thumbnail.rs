@@ -50,7 +50,7 @@ extern "system" fn glass_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> L
 fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let gfx = Gfx::new()?;
     let source = create_window(
-        w!("ImDockSpikeThumbSource"),
+        w!("LumidockSpikeThumbSource"),
         Some(source_proc),
         WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
         WS_POPUP,
@@ -65,7 +65,7 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         let _ = ShowWindow(source, SW_SHOWNOACTIVATE);
     }
 
-    let glass = GlassWindow::new(&gfx, w!("ImDockSpikeThumbGlass"), Some(glass_proc))?;
+    let glass = GlassWindow::new(&gfx, w!("LumidockSpikeThumbGlass"), Some(glass_proc))?;
     glass.set_window(RECT {
         left: 900,
         top: 250,

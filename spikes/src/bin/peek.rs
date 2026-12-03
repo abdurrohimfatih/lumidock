@@ -82,7 +82,7 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     {
         let target = HWND(target.parse::<isize>()? as *mut _);
         let own = window(
-            w!("ImDockSpikePeekOwner"),
+            w!("LumidockSpikePeekOwner"),
             0x00808080,
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
             WS_POPUP,
@@ -108,14 +108,14 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     };
     // Target underneath, a topmost cover over the same area.
     let target = window(
-        w!("ImDockSpikePeekTarget"),
+        w!("LumidockSpikePeekTarget"),
         0x0000C800,
         WINDOW_EX_STYLE(0),
         WS_OVERLAPPEDWINDOW,
         area,
     )?;
     let cover = window(
-        w!("ImDockSpikePeekCover"),
+        w!("LumidockSpikePeekCover"),
         0x000000D0,
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
         WS_POPUP,
@@ -129,7 +129,7 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         bottom: 800,
     };
     let keep = window(
-        w!("ImDockSpikePeekKeep"),
+        w!("LumidockSpikePeekKeep"),
         0x00C800C8,
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
         WS_POPUP,

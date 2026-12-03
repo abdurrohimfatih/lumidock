@@ -83,7 +83,7 @@ mod tests {
 
     #[test]
     fn survives_a_round_trip() {
-        let path = std::env::temp_dir().join(format!("im-dock-test-{}.toml", std::process::id()));
+        let path = std::env::temp_dir().join(format!("lumidock-test-{}.toml", std::process::id()));
         save(&path, &sample()).unwrap();
         let loaded = load(&path);
         std::fs::remove_file(&path).unwrap();

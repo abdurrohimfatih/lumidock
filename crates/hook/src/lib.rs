@@ -1,10 +1,10 @@
-//! `im_dock_hook.dll`: loaded by Windows into the applications whose window threads
-//! im-dock hooks. It does one thing: before a window is minimized or restored, tell
-//! im-dock and wait (briefly) until it is ready.
+//! `lumidock_hook.dll`: loaded by Windows into the applications whose window threads
+//! lumidock hooks. It does one thing: before a window is minimized or restored, tell
+//! lumidock and wait (briefly) until it is ready.
 //!
 //! This code runs inside other people's programs. It must never panic, start threads or
 //! touch anything beyond the one message. The pictures, the animation and every setting
-//! stay in im-dock.
+//! stay in lumidock.
 
 mod protocol;
 
@@ -19,7 +19,7 @@ use windows::core::PCWSTR;
 /// minimized by `ShowWindow` (a caption button, the dock). That is before Windows starts
 /// moving anything, so its own animation can still be stopped.
 #[unsafe(no_mangle)]
-pub extern "system" fn im_dock_cbt(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+pub extern "system" fn lumidock_cbt(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code == HCBT_MINMAX as i32 {
         let window = HWND(wparam.0 as *mut _);
         // The low word of `lparam` is the show command.

@@ -140,7 +140,8 @@ mod tests {
 
     #[test]
     fn a_choice_is_found_under_any_of_its_names() {
-        let picture = std::env::temp_dir().join(format!("im-dock-icon-{}.png", std::process::id()));
+        let picture =
+            std::env::temp_dir().join(format!("lumidock-icon-{}.png", std::process::id()));
         std::fs::write(&picture, b"x").unwrap();
         let picture_name = picture.to_string_lossy().into_owned();
         let mut icons = CustomIcons::default();
@@ -165,7 +166,7 @@ mod tests {
 
     #[test]
     fn survives_a_round_trip() {
-        let path = std::env::temp_dir().join(format!("im-dock-icons-{}.toml", std::process::id()));
+        let path = std::env::temp_dir().join(format!("lumidock-icons-{}.toml", std::process::id()));
         let mut icons = CustomIcons::default();
         icons.set(&names(&[r"c:\a b\a.exe", "a.id"]), r"C:\pics\a.png");
         save(&path, &icons).unwrap();

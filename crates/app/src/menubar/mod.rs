@@ -341,7 +341,7 @@ impl MenuBar {
         settings: config::MenuBar,
         theme: Theme,
     ) -> Result<Self> {
-        let window = GlassWindow::new(gfx, w!("ImDock.MenuBar"), Some(bar_proc))?;
+        let window = GlassWindow::new(gfx, w!("Lumidock.MenuBar"), Some(bar_proc))?;
         window.set_edge_visible(false)?;
         let c = &gfx.compositor;
         let highlight = c.CreateSpriteVisual()?;
@@ -1143,8 +1143,13 @@ impl MenuBar {
         );
         menu.item("Sign Out…", Action::Session(Session::SignOut));
         menu.separator();
-        menu.item("im-dock Settings…", Action::EditConfig);
-        menu.item_with("Quit im-dock", "Ctrl+Alt+Shift+Q", true, Some(Action::Quit));
+        menu.item("lumidock Settings…", Action::EditConfig);
+        menu.item_with(
+            "Quit lumidock",
+            "Ctrl+Alt+Shift+Q",
+            true,
+            Some(Action::Quit),
+        );
         menu
     }
 

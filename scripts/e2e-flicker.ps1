@@ -6,8 +6,8 @@
 param([switch]$ShowDesktop)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/keep-settings.ps1"
-$exe = Join-Path $PSScriptRoot '..\target\release\im-dock.exe'
-$configFile = Join-Path $env:APPDATA 'im-dock\config.toml'
+$exe = Join-Path $PSScriptRoot '..\target\release\lumidock.exe'
+$configFile = Join-Path $env:APPDATA 'lumidock\config.toml'
 
 Add-Type -AssemblyName System.Drawing
 Add-Type -ReferencedAssemblies System.Drawing @'
@@ -96,16 +96,16 @@ function Reset-Windows {
     }
 }
 
-if (Get-Process im-dock -ErrorAction SilentlyContinue) { throw 'im-dock is already running; quit it first' }
+if (Get-Process lumidock -ErrorAction SilentlyContinue) { throw 'lumidock is already running; quit it first' }
 if (Get-Process dock_64 -ErrorAction SilentlyContinue) { throw 'Another dock is running; quit it first' }
 $savedConfig = [IO.File]::ReadAllBytes($configFile)
 $back = $null
 $front = $null
 try {
     [IO.File]::WriteAllText($configFile, "[dock]`nicon_size = 32`nmagnification = false`n[windows]`nminimize_ms = 600`n")
-    $back = Start-TestWindow 'im-dock flicker back' '220, 0, 0'
-    $front = Start-TestWindow 'im-dock flicker front' '0, 200, 0'
-    $env:IMDOCK_HOOK_ONLY = "$($back.Process.Id),$($front.Process.Id)"
+    $back = Start-TestWindow 'lumidock flicker back' '220, 0, 0'
+    $front = Start-TestWindow 'lumidock flicker front' '0, 200, 0'
+    $env:LUMIDOCK_HOOK_ONLY = "$($back.Process.Id),$($front.Process.Id)"
     Start-Process $exe
     Start-Sleep -Seconds 4
 
@@ -135,8 +135,8 @@ try {
     }
 }
 finally {
-    Remove-Item Env:\IMDOCK_HOOK_ONLY -ErrorAction SilentlyContinue
-    if (Get-Process im-dock -ErrorAction SilentlyContinue) { Start-Process $exe -ArgumentList '--quit' -Wait; Start-Sleep -Seconds 2 }
+    Remove-Item Env:\LUMIDOCK_HOOK_ONLY -ErrorAction SilentlyContinue
+    if (Get-Process lumidock -ErrorAction SilentlyContinue) { Start-Process $exe -ArgumentList '--quit' -Wait; Start-Sleep -Seconds 2 }
     [IO.File]::WriteAllBytes($configFile, $savedConfig)
     Restore-Settings
     foreach ($w in $back, $front) { if ($w) { Stop-Process -Id $w.Process.Id -Force -ErrorAction SilentlyContinue } }

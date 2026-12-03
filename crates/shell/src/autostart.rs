@@ -1,7 +1,7 @@
 //! Starting with Windows, as a Task Scheduler task for this user: no administrator
 //! rights, and no waiting in Explorer's queue of startup programs.
 //!
-//! `IMDOCK_TASK_NAME` replaces the task's name, for tests.
+//! `LUMIDOCK_TASK_NAME` replaces the task's name, for tests.
 
 use windows::Win32::Foundation::VARIANT_BOOL;
 use windows::Win32::System::Com::{
@@ -15,12 +15,12 @@ use windows::Win32::System::TaskScheduler::{
 use windows::Win32::System::Variant::VARIANT;
 use windows::core::{BSTR, Interface, Result};
 
-const NAME: &str = "im-dock";
+const NAME: &str = "lumidock";
 /// What the task passes, so that the program waits for Explorer first.
 pub const STARTUP_ARGUMENT: &str = "--startup";
 
 fn name() -> String {
-    std::env::var("IMDOCK_TASK_NAME").unwrap_or_else(|_| NAME.into())
+    std::env::var("LUMIDOCK_TASK_NAME").unwrap_or_else(|_| NAME.into())
 }
 
 fn root() -> Result<(ITaskService, ITaskFolder)> {
@@ -56,7 +56,7 @@ fn register(program: &std::path::Path) -> Result<()> {
     unsafe {
         let task = service.NewTask(0)?;
         task.RegistrationInfo()?
-            .SetDescription(&BSTR::from("Starts im-dock when you sign in to Windows"))?;
+            .SetDescription(&BSTR::from("Starts lumidock when you sign in to Windows"))?;
 
         let principal = task.Principal()?;
         principal.SetUserId(&user)?;
@@ -94,6 +94,33 @@ fn register(program: &std::path::Path) -> Result<()> {
         )?;
     }
     Ok(())
+}
+
+/// The task's name before the program was called lumidock.
+const LEGACY_NAME: &str = "im-dock";
+
+/// Replaces the task of the old name, which starts a program that no longer exists, by one
+/// of the current name for this program, if it was switched on. Does nothing without it.
+pub fn migrate_legacy() {
+    if std::env::var_os("LUMIDOCK_TASK_NAME").is_some() {
+        return;
+    }
+    let Ok((_, folder)) = root() else {
+        return;
+    };
+    let old = BSTR::from(LEGACY_NAME);
+    let Ok(task) = (unsafe { folder.GetTask(&old) }) else {
+        return;
+    };
+    let was_on = unsafe { task.Enabled() }.is_ok_and(|enabled| enabled.as_bool());
+    let _ = unsafe { folder.DeleteTask(&old, 0) };
+    log::info!(
+        "autostart: task {LEGACY_NAME} replaced (it was {})",
+        if was_on { "on" } else { "off" }
+    );
+    if was_on && let Err(e) = set(true) {
+        log::warn!("autostart: cannot start with Windows under the new name: {e}");
+    }
 }
 
 /// Turns starting with Windows on (for the program running now) or off.

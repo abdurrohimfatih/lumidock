@@ -1,14 +1,14 @@
-# End-to-end test of dock behaviour that needs no mouse input. Starts im-dock, opens a
+# End-to-end test of dock behaviour that needs no mouse input. Starts lumidock, opens a
 # test window of its own, edits config.toml and dock.toml (restored afterwards).
 #   cargo build --release; .\scripts\e2e-dock.ps1
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/keep-settings.ps1"
 # Tests never load the hook DLL into the programs of whoever runs them.
-$env:IMDOCK_HOOK_ONLY = '0'
-$exe = Join-Path $PSScriptRoot '..\target\release\im-dock.exe'
-$configFile = Join-Path $env:APPDATA 'im-dock\config.toml'
-$dockFile = Join-Path $env:APPDATA 'im-dock\dock.toml'
-$logFile = Join-Path $env:LOCALAPPDATA 'im-dock\im-dock.log'
+$env:LUMIDOCK_HOOK_ONLY = '0'
+$exe = Join-Path $PSScriptRoot '..\target\release\lumidock.exe'
+$configFile = Join-Path $env:APPDATA 'lumidock\config.toml'
+$dockFile = Join-Path $env:APPDATA 'lumidock\dock.toml'
+$logFile = Join-Path $env:LOCALAPPDATA 'lumidock\lumidock.log'
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type @"
@@ -55,7 +55,7 @@ function Set-Dock([string]$autoHide) {
     Wait-Pumping 2500
 }
 
-if (Get-Process im-dock -ErrorAction SilentlyContinue) { throw 'im-dock is already running; quit it first' }
+if (Get-Process lumidock -ErrorAction SilentlyContinue) { throw 'lumidock is already running; quit it first' }
 if (Get-Process dock_64 -ErrorAction SilentlyContinue) { throw 'Another dock is running; quit it first' }
 $savedConfig = if (Test-Path $configFile) { [IO.File]::ReadAllText($configFile) } else { $null }
 $savedDock = if (Test-Path $dockFile) { [IO.File]::ReadAllText($dockFile) } else { $null }
@@ -72,7 +72,7 @@ try {
     $before = Get-LastRow
     Assert-That 'dock row logged' ([bool]$before)
     $form = New-Object System.Windows.Forms.Form
-    $form.Text = 'im-dock test'
+    $form.Text = 'lumidock test'
     $form.StartPosition = 'Manual'
     $form.SetBounds(40, 40, 400, 300)
     $form.Show()
@@ -85,23 +85,23 @@ try {
 
     '2. auto_hide = always'
     Set-Dock 'always'
-    Assert-That 'tucked: dock centre passes clicks through' ([Win]::ClassAt($middle, $screen.Height - 40) -ne 'ImDock.Dock')
-    Assert-That 'tucked: screen edge still belongs to the dock' ([Win]::ClassAt($middle, $screen.Height - 1) -eq 'ImDock.Dock')
+    Assert-That 'tucked: dock centre passes clicks through' ([Win]::ClassAt($middle, $screen.Height - 40) -ne 'Lumidock.Dock')
+    Assert-That 'tucked: screen edge still belongs to the dock' ([Win]::ClassAt($middle, $screen.Height - 1) -eq 'Lumidock.Dock')
 
     '3. auto_hide = never'
     Set-Dock 'never'
     Assert-That 'space reserved for the dock' ([Win]::WorkBottom() -lt $screen.Height - 40)
-    Assert-That 'dock takes clicks at its centre' ([Win]::ClassAt($middle, $screen.Height - 40) -eq 'ImDock.Dock')
-    Assert-That 'screen corner is not the dock' ([Win]::ClassAt(10, $screen.Height - 40) -ne 'ImDock.Dock')
-    Assert-That 'area high above the dock is not the dock' ([Win]::ClassAt($middle, $screen.Height - 200) -ne 'ImDock.Dock')
+    Assert-That 'dock takes clicks at its centre' ([Win]::ClassAt($middle, $screen.Height - 40) -eq 'Lumidock.Dock')
+    Assert-That 'screen corner is not the dock' ([Win]::ClassAt(10, $screen.Height - 40) -ne 'Lumidock.Dock')
+    Assert-That 'area high above the dock is not the dock' ([Win]::ClassAt($middle, $screen.Height - 200) -ne 'Lumidock.Dock')
 
     '4. right click opens the dock menu'
     # Sent to the dock's own window; nothing in the menu is ever chosen.
-    $dockWindow = [Win]::FindWindow('ImDock.Dock', [NullString]::Value)
+    $dockWindow = [Win]::FindWindow('Lumidock.Dock', [NullString]::Value)
     $at = [IntPtr]((([Win]::HeightOf($dockWindow) - 40) -shl 16) -bor $middle)
     [void][Win]::PostMessage($dockWindow, 0x205, [IntPtr]::Zero, $at)
     Wait-Pumping 1200
-    $popup = [Win]::FindWindow('ImDock.Popup', [NullString]::Value)
+    $popup = [Win]::FindWindow('Lumidock.Popup', [NullString]::Value)
     Assert-That 'menu is open' ([Win]::IsWindowVisible($popup))
     [void][Win]::PostMessage($popup, 0x100, [IntPtr]0x1B, [IntPtr]::Zero)
     Wait-Pumping 800
@@ -111,12 +111,12 @@ try {
     Set-Dock 'smart'
     Assert-That 'reservation released' ([Win]::WorkBottom() -ge $screen.Height - 2)
     $form = New-Object System.Windows.Forms.Form
-    $form.Text = 'im-dock test'
+    $form.Text = 'lumidock test'
     $form.WindowState = 'Maximized'
     $form.Show(); $form.Activate()
     Wait-Pumping 2000
     if ([Win]::GetForegroundWindow() -eq $form.Handle) {
-        Assert-That 'dock tucks away' ([Win]::ClassAt($middle, $screen.Height - 40) -ne 'ImDock.Dock')
+        Assert-That 'dock tucks away' ([Win]::ClassAt($middle, $screen.Height - 40) -ne 'Lumidock.Dock')
     } else {
         '  skip  Windows did not give the test window the focus'
     }
@@ -129,20 +129,20 @@ try {
     Assert-That 'edit picked up' ([bool](Get-NewLog | Where-Object { $_ -match 'dock\.toml reloaded' }))
     [IO.File]::WriteAllText($dockFile, 'not toml [')
     Wait-Pumping 1500
-    Assert-That 'broken dock.toml does not stop the app' (@(Get-Process im-dock).Count -eq 2)
+    Assert-That 'broken dock.toml does not stop the app' (@(Get-Process lumidock).Count -eq 2)
     [IO.File]::WriteAllText($dockFile, $savedDock)
     Wait-Pumping 1500
 
     '7. quit'
     Start-Process $exe -ArgumentList '--quit' -Wait
     Wait-Pumping 2000
-    Assert-That 'processes exited' (-not (Get-Process im-dock -ErrorAction SilentlyContinue))
+    Assert-That 'processes exited' (-not (Get-Process lumidock -ErrorAction SilentlyContinue))
     Assert-That 'work area restored' ([Win]::WorkBottom() -eq $workBefore)
 }
 finally {
-    Remove-Item Env:IMDOCK_HOOK_ONLY -ErrorAction SilentlyContinue
+    Remove-Item Env:LUMIDOCK_HOOK_ONLY -ErrorAction SilentlyContinue
     if ($form) { $form.Close() }
-    if (Get-Process im-dock -ErrorAction SilentlyContinue) { Stop-Process -Name im-dock -Force; Start-Sleep -Seconds 2 }
+    if (Get-Process lumidock -ErrorAction SilentlyContinue) { Stop-Process -Name lumidock -Force; Start-Sleep -Seconds 2 }
     Start-Process $exe -ArgumentList '--restore-taskbar' -Wait
     if ($null -ne $savedConfig) { [IO.File]::WriteAllText($configFile, $savedConfig) }
     if ($null -ne $savedDock) { [IO.File]::WriteAllText($dockFile, $savedDock) }

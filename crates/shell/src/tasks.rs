@@ -48,7 +48,7 @@ const SHELL_CLASSES: [&str; 5] = [
 ];
 
 /// Windows of this program that are listed like those of any application.
-const LISTED_OWN_CLASSES: [&str; 1] = ["ImDock.Settings"];
+const LISTED_OWN_CLASSES: [&str; 1] = ["Lumidock.Settings"];
 
 /// The rules the Windows taskbar follows.
 pub fn is_app_window(facts: &WindowFacts) -> bool {
@@ -592,7 +592,7 @@ mod tests {
         ] {
             assert!(is_shell_surface(class), "{class}");
         }
-        for class in ["Notepad", "ImDock.Dock", "Windows.UI.Core.CoreWindow", ""] {
+        for class in ["Notepad", "Lumidock.Dock", "Windows.UI.Core.CoreWindow", ""] {
             assert!(!is_shell_surface(class), "{class}");
         }
         // No window at all counts as the desktop.

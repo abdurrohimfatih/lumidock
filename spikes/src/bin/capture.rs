@@ -16,7 +16,7 @@ use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemIntero
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
-const CLASS: PCWSTR = w!("ImDockSpikeCaptureTarget");
+const CLASS: PCWSTR = w!("LumidockSpikeCaptureTarget");
 
 extern "system" fn target_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {

@@ -1,5 +1,5 @@
 # Screenshots the dock over a plain backdrop of our own, so nothing else on the
-# desktop ends up in the picture. Starts and stops im-dock.
+# desktop ends up in the picture. Starts and stops lumidock.
 #   .\scripts\screenshot.ps1 -Out dock.png
 #   .\scripts\screenshot.ps1 -Out magnified.png -Pointer -150
 param(
@@ -28,9 +28,9 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 # Tests never load the hook DLL into the programs of whoever runs them.
-$env:IMDOCK_HOOK_ONLY = '0'
-$exe = Join-Path $PSScriptRoot '..\target\release\im-dock.exe'
-if (Get-Process im-dock -ErrorAction SilentlyContinue) { throw 'im-dock is already running' }
+$env:LUMIDOCK_HOOK_ONLY = '0'
+$exe = Join-Path $PSScriptRoot '..\target\release\lumidock.exe'
+if (Get-Process lumidock -ErrorAction SilentlyContinue) { throw 'lumidock is already running' }
 
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type @"
@@ -80,18 +80,18 @@ function Wait-Pumping([int]$milliseconds) {
 try {
     $backdrop.Show()
     Wait-Pumping 500
-    if ($null -ne $Pointer) { $env:IMDOCK_PREVIEW_POINTER = "$Pointer" }
-    if ($Status -or $Launchpad) { $env:IMDOCK_REDACT = '1' }
-    if ($Dialog) { $env:IMDOCK_PREVIEW_DIALOG = $Dialog }
+    if ($null -ne $Pointer) { $env:LUMIDOCK_PREVIEW_POINTER = "$Pointer" }
+    if ($Status -or $Launchpad) { $env:LUMIDOCK_REDACT = '1' }
+    if ($Dialog) { $env:LUMIDOCK_PREVIEW_DIALOG = $Dialog }
     if ($Preview) {
         # Our own window, listed by the taskbar, is what gets previewed: nothing of the user's.
         $sample = New-Object System.Windows.Forms.Form
-        $sample.Text = 'im-dock test window'
+        $sample.Text = 'lumidock test window'
         $sample.StartPosition = 'Manual'
         $sample.SetBounds(80, 80, 640, 400)
         $sample.BackColor = [System.Drawing.Color]::SeaGreen
         $label = New-Object System.Windows.Forms.Label
-        $label.Text = 'Jendela uji im-dock'
+        $label.Text = 'Jendela uji lumidock'
         $label.Font = New-Object System.Drawing.Font('Segoe UI', 28)
         $label.ForeColor = [System.Drawing.Color]::White
         $label.AutoSize = $true
@@ -100,7 +100,7 @@ try {
         $sample.Show()
         Wait-Pumping 800
         if ($Minimized) { $sample.WindowState = 'Minimized'; Wait-Pumping 800 }
-        $env:IMDOCK_PREVIEW_ITEM = 'PowerShell'
+        $env:LUMIDOCK_PREVIEW_ITEM = 'PowerShell'
     }
     Start-Process $exe
     Wait-Pumping 4000
@@ -109,20 +109,20 @@ try {
         Wait-Pumping 6000
     }
     if ($Preview) {
-        $log = Get-Content (Join-Path $env:LOCALAPPDATA 'im-dock\im-dock.log') | Where-Object { $_ -match 'previewing an item with' } | Select-Object -Last 1
+        $log = Get-Content (Join-Path $env:LOCALAPPDATA 'lumidock\lumidock.log') | Where-Object { $_ -match 'previewing an item with' } | Select-Object -Last 1
         # More than our test window would mean someone's own console is in the preview.
         if ($log -notmatch 'with 1 window') { throw "not capturing: the preview holds more than the test window ($log)" }
     }
     if ($null -ne $MenuAt) {
-        $bar = [Win]::FindWindow('ImDock.MenuBar', [NullString]::Value)
+        $bar = [Win]::FindWindow('Lumidock.MenuBar', [NullString]::Value)
         [void][Win]::PostMessage($bar, 0x202, [IntPtr]::Zero, [IntPtr]((17 -shl 16) -bor $MenuAt))
         Wait-Pumping 1200
     }
 
     if ($Status) {
-        $log = Get-Content (Join-Path $env:LOCALAPPDATA 'im-dock\im-dock.log') | Where-Object { $_ -match 'menu bar: ' } | Select-Object -Last 1
+        $log = Get-Content (Join-Path $env:LOCALAPPDATA 'lumidock\lumidock.log') | Where-Object { $_ -match 'menu bar: ' } | Select-Object -Last 1
         if ($log -notmatch "$Status@(\d+)") { throw "no $Status icon on the bar" }
-        $bar = [Win]::FindWindow('ImDock.MenuBar', [NullString]::Value)
+        $bar = [Win]::FindWindow('Lumidock.MenuBar', [NullString]::Value)
         [void][Win]::PostMessage($bar, 0x202, [IntPtr]::Zero, [IntPtr]((17 -shl 16) -bor [int]$Matches[1]))
         # Networks and devices take a few seconds to list.
         Wait-Pumping 6000
@@ -145,8 +145,8 @@ try {
     "window at bottom corner:  $([Win]::ClassAt(20, $screen.Height - 20))"
 }
 finally {
-    Remove-Item Env:IMDOCK_HOOK_ONLY -ErrorAction SilentlyContinue
-    Remove-Item Env:\IMDOCK_PREVIEW_POINTER, Env:\IMDOCK_PREVIEW_ITEM -ErrorAction SilentlyContinue
+    Remove-Item Env:LUMIDOCK_HOOK_ONLY -ErrorAction SilentlyContinue
+    Remove-Item Env:\LUMIDOCK_PREVIEW_POINTER, Env:\LUMIDOCK_PREVIEW_ITEM -ErrorAction SilentlyContinue
     Start-Process $exe -ArgumentList '--quit' -Wait
     Wait-Pumping 1500
     if ($sample) { $sample.Close() }

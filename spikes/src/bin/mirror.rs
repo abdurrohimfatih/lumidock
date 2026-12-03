@@ -31,7 +31,7 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let minimized = unsafe { IsIconic(source) }.as_bool();
 
     let mirror = create_window(
-        w!("ImDockSpikeMirror"),
+        w!("LumidockSpikeMirror"),
         Some(plain),
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
         WS_POPUP,

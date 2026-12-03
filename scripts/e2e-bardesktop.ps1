@@ -5,10 +5,10 @@
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/keep-settings.ps1"
 # Never load the hook DLL into the programs of whoever runs this.
-$env:IMDOCK_HOOK_ONLY = '0'
-$exe = Join-Path $PSScriptRoot '..\target\release\im-dock.exe'
-$configFile = Join-Path $env:APPDATA 'im-dock\config.toml'
-$logFile = Join-Path $env:LOCALAPPDATA 'im-dock\im-dock.log'
+$env:LUMIDOCK_HOOK_ONLY = '0'
+$exe = Join-Path $PSScriptRoot '..\target\release\lumidock.exe'
+$configFile = Join-Path $env:APPDATA 'lumidock\config.toml'
+$logFile = Join-Path $env:LOCALAPPDATA 'lumidock\lumidock.log'
 
 Add-Type @'
 using System;
@@ -31,11 +31,11 @@ function Assert-That([string]$what, [bool]$ok) {
 function Get-NewLog { Get-Content $logFile | Select-Object -Skip $script:logStart }
 # A click on the bar at logical x, which is what the bar itself receives.
 function Send-Click([int]$x) {
-    $bar = [Win]::FindWindow('ImDock.MenuBar', [NullString]::Value)
+    $bar = [Win]::FindWindow('Lumidock.MenuBar', [NullString]::Value)
     $at = [IntPtr]((17 -shl 16) -bor $x)
     [void][Win]::PostMessage($bar, 0x202, [IntPtr]::Zero, $at)
 }
-function Test-PopupOpen { $p = [Win]::FindWindow('ImDock.Popup', [NullString]::Value); $p -ne [IntPtr]::Zero -and [Win]::IsWindowVisible($p) }
+function Test-PopupOpen { $p = [Win]::FindWindow('Lumidock.Popup', [NullString]::Value); $p -ne [IntPtr]::Zero -and [Win]::IsWindowVisible($p) }
 # What the bar last decided: "desktop", "left the desktop" or nothing yet.
 function Get-State {
     $line = Get-NewLog | Where-Object { $_ -match 'menu bar: (desktop|left the desktop)' } | Select-Object -Last 1
@@ -58,7 +58,7 @@ function Start-TestWindow([string]$title) {
     @{ Process = $process; Window = $window }
 }
 
-if (Get-Process im-dock -ErrorAction SilentlyContinue) { throw 'im-dock is already running; quit it first' }
+if (Get-Process lumidock -ErrorAction SilentlyContinue) { throw 'lumidock is already running; quit it first' }
 if (Get-Process dock_64 -ErrorAction SilentlyContinue) { throw 'Another dock is running; quit it first' }
 $script:logStart = if (Test-Path $logFile) { @(Get-Content $logFile).Count } else { 0 }
 $test = $null
@@ -66,7 +66,7 @@ try {
     [IO.File]::WriteAllText($configFile, "[dock]`nauto_hide = `"never`"`n")
     Start-Process $exe
     Start-Sleep -Seconds 4
-    $test = Start-TestWindow 'im-dock desktop test'
+    $test = Start-TestWindow 'lumidock desktop test'
 
     'a window is active'
     Set-Front $test.Window
@@ -92,7 +92,7 @@ try {
         if (Test-PopupOpen) { $opened = $true; break }
     }
     Assert-That 'a desktop menu opens (File, View or Go)' $opened
-    $popup = [Win]::FindWindow('ImDock.Popup', [NullString]::Value)
+    $popup = [Win]::FindWindow('Lumidock.Popup', [NullString]::Value)
     [void][Win]::PostMessage($popup, 0x100, [IntPtr]0x1B, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 800
     Assert-That 'Escape closes it' (-not (Test-PopupOpen))
@@ -108,9 +108,9 @@ try {
     Assert-That 'no warnings or errors were logged' (-not (Get-NewLog | Where-Object { $_ -match ' (WARN|ERROR) ' -and $_ -notmatch 'TOML parse|keeping the previous|did not get the focus' }))
 }
 finally {
-    Remove-Item Env:\IMDOCK_HOOK_ONLY -ErrorAction SilentlyContinue
+    Remove-Item Env:\LUMIDOCK_HOOK_ONLY -ErrorAction SilentlyContinue
     if ($test) { Stop-Process -Id $test.Process.Id -Force -ErrorAction SilentlyContinue }
-    if (Get-Process im-dock -ErrorAction SilentlyContinue) { Start-Process $exe -ArgumentList '--quit' -Wait; Start-Sleep -Seconds 2 }
+    if (Get-Process lumidock -ErrorAction SilentlyContinue) { Start-Process $exe -ArgumentList '--quit' -Wait; Start-Sleep -Seconds 2 }
     Restore-Settings
 }
 if ($script:failures) { "$($script:failures) check(s) FAILED"; exit 1 }

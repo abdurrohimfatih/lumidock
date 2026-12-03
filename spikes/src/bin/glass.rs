@@ -112,7 +112,7 @@ extern "system" fn pattern_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             i += 1;
         }
         for row in 0..rc.bottom / 22 {
-            let text: Vec<u16> = "im-dock glass test  0123456789  "
+            let text: Vec<u16> = "lumidock glass test  0123456789  "
                 .repeat(5)
                 .encode_utf16()
                 .collect();
@@ -317,7 +317,7 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         bottom: 340 + H + 120,
     };
     let pattern = create_window(
-        w!("ImDockSpikePattern"),
+        w!("LumidockSpikePattern"),
         Some(pattern_proc),
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
         WS_POPUP,
@@ -328,7 +328,7 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     }
 
     let glass = create_window(
-        w!("ImDockSpikeGlass"),
+        w!("LumidockSpikeGlass"),
         Some(glass_proc),
         WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
         WS_POPUP,

@@ -70,7 +70,7 @@ extern "system" fn paint_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> L
 fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let _queue = init()?;
     let backdrop = create_window(
-        w!("ImDockSpikeGenieBackdrop"),
+        w!("LumidockSpikeGenieBackdrop"),
         Some(paint_proc),
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
         WS_POPUP,
@@ -108,7 +108,7 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     ];
     for (name, rect) in sizes {
         let target = create_window(
-            w!("ImDockSpikeGenieTarget"),
+            w!("LumidockSpikeGenieTarget"),
             Some(paint_proc),
             WS_EX_TOPMOST,
             WS_OVERLAPPEDWINDOW,

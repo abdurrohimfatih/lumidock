@@ -4,9 +4,9 @@
 #   cargo build --release; .\scripts\e2e-panel.ps1
 $ErrorActionPreference = 'Stop'
 # Tests never load the hook DLL into the programs of whoever runs them.
-$env:IMDOCK_HOOK_ONLY = '0'
-$exe = Join-Path $PSScriptRoot '..\target\release\im-dock.exe'
-$logFile = Join-Path $env:LOCALAPPDATA 'im-dock\im-dock.log'
+$env:LUMIDOCK_HOOK_ONLY = '0'
+$exe = Join-Path $PSScriptRoot '..\target\release\lumidock.exe'
+$logFile = Join-Path $env:LOCALAPPDATA 'lumidock\lumidock.log'
 
 Add-Type @"
 using System;
@@ -33,23 +33,23 @@ function Test-Opened([string]$page) {
     [bool](Get-NewLog | Where-Object { $_ -match 'panel open: ' } | Select-Object -Last 1 | Where-Object { $_ -match "panel open: $page" })
 }
 function Get-Window([string]$class) { [Win]::FindWindow($class, [NullString]::Value) }
-function Get-PanelVisible { [Win]::IsWindowVisible((Get-Window 'ImDock.Panel')) }
-function Get-PanelHeight { $r = New-Object Win+Rect; [void][Win]::GetWindowRect((Get-Window 'ImDock.Panel'), [ref]$r); $r.B - $r.T }
+function Get-PanelVisible { [Win]::IsWindowVisible((Get-Window 'Lumidock.Panel')) }
+function Get-PanelHeight { $r = New-Object Win+Rect; [void][Win]::GetWindowRect((Get-Window 'Lumidock.Panel'), [ref]$r); $r.B - $r.T }
 function Send-To([string]$class, [uint32]$message, [int]$x, [int]$y, [int]$w = 0) {
     [void][Win]::PostMessage((Get-Window $class), $message, [IntPtr]$w, [IntPtr](($y -shl 16) -bor $x))
 }
 function Click-Status([string]$name) {
-    Send-To 'ImDock.MenuBar' 0x202 $script:status[$name] 17
+    Send-To 'Lumidock.MenuBar' 0x202 $script:status[$name] 17
     Start-Sleep -Milliseconds 900
 }
-function Press-Escape { [void][Win]::PostMessage((Get-Window 'ImDock.Panel'), 0x100, [IntPtr]0x1B, [IntPtr]::Zero); Start-Sleep -Milliseconds 700 }
+function Press-Escape { [void][Win]::PostMessage((Get-Window 'Lumidock.Panel'), 0x100, [IntPtr]0x1B, [IntPtr]::Zero); Start-Sleep -Milliseconds 700 }
 function Get-Brightness { (Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness | Select-Object -First 1).CurrentBrightness }
 function Set-Brightness([int]$percent) {
     $methods = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods | Select-Object -First 1
     [void](Invoke-CimMethod -InputObject $methods -MethodName WmiSetBrightness -Arguments @{ Timeout = [uint32]1; Brightness = [byte]$percent })
 }
 
-if (Get-Process im-dock -ErrorAction SilentlyContinue) { throw 'im-dock is already running; quit it first' }
+if (Get-Process lumidock -ErrorAction SilentlyContinue) { throw 'lumidock is already running; quit it first' }
 if (Get-Process dock_64 -ErrorAction SilentlyContinue) { throw 'Another dock is running; quit it first' }
 $script:logStart = if (Test-Path $logFile) { @(Get-Content $logFile).Count } else { 0 }
 $brightness = try { Get-Brightness } catch { $null }
@@ -83,7 +83,7 @@ try {
     } else {
         Click-Status 'Controls'
         Start-Sleep -Seconds 5
-        $scale = [Win]::GetDpiForWindow((Get-Window 'ImDock.Panel')) / 96
+        $scale = [Win]::GetDpiForWindow((Get-Window 'Lumidock.Panel')) / 96
         function Px([double]$v) { [int][math]::Round($v * $scale, [MidpointRounding]::AwayFromZero) }
         # Same arithmetic as panel\widgets.rs: tiles, round buttons, then the slider card.
         $card = (Px 12) + (Px 56) + (Px 10) + (Px 64) + (Px 10)
@@ -92,8 +92,8 @@ try {
         $to = (Px 12) + (Px 320) - 2 * (Px 12) - (Px 10) - (Px 22) / 2
         $target = if ($brightness -gt 50) { 40 } else { 60 }
         $x = [int]($from + ($target / 100) * ($to - $from))
-        Send-To 'ImDock.Panel' 0x201 $x $y 1
-        Send-To 'ImDock.Panel' 0x202 $x $y
+        Send-To 'Lumidock.Panel' 0x201 $x $y 1
+        Send-To 'Lumidock.Panel' 0x202 $x $y
         Start-Sleep -Seconds 2
         $now = Get-Brightness
         Assert-That "asked for $target %, Windows reports $now %" ([math]::Abs($now - $target) -le 2)
@@ -107,11 +107,11 @@ try {
     Click-Status 'Controls'
     Start-Process $exe -ArgumentList '--quit' -Wait
     Start-Sleep -Seconds 2
-    Assert-That 'processes exited' (-not (Get-Process im-dock -ErrorAction SilentlyContinue))
+    Assert-That 'processes exited' (-not (Get-Process lumidock -ErrorAction SilentlyContinue))
 }
 finally {
-    Remove-Item Env:IMDOCK_HOOK_ONLY -ErrorAction SilentlyContinue
-    if (Get-Process im-dock -ErrorAction SilentlyContinue) { Stop-Process -Name im-dock -Force; Start-Sleep -Seconds 2 }
+    Remove-Item Env:LUMIDOCK_HOOK_ONLY -ErrorAction SilentlyContinue
+    if (Get-Process lumidock -ErrorAction SilentlyContinue) { Stop-Process -Name lumidock -Force; Start-Sleep -Seconds 2 }
     Start-Process $exe -ArgumentList '--restore-taskbar' -Wait
     if ($null -ne $brightness -and (Get-Brightness) -ne $brightness) { Set-Brightness $brightness }
 }

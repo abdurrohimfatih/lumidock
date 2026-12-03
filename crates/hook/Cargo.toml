@@ -5,7 +5,7 @@ version.workspace = true
 publish = false
 
 [lib]
-name = "im_dock_hook"
+name = "lumidock_hook"
 path = "src/lib.rs"
 crate-type = ["cdylib"]
 

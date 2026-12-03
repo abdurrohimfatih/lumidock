@@ -145,7 +145,7 @@ pub struct Overflow {
 
 impl Overflow {
     pub fn new(gfx: &Gfx, theme: Theme) -> Result<Self> {
-        let window = GlassWindow::new_focusable(gfx, w!("ImDock.Overflow"), Some(overflow_proc))?;
+        let window = GlassWindow::new_focusable(gfx, w!("Lumidock.Overflow"), Some(overflow_proc))?;
         let c = &gfx.compositor;
         let background = c.CreateSpriteVisual()?;
         let highlight = c.CreateSpriteVisual()?;

@@ -5,9 +5,9 @@ version.workspace = true
 publish = false
 
 [[bin]]
-# Not the name im-dock looks for: a plain `cargo build` builds this for 64-bit, which must
+# Not the name lumidock looks for: a plain `cargo build` builds this for 64-bit, which must
 # never replace the 32-bit one `scripts\build.ps1` puts there.
-name = "im-dock-hookhost"
+name = "lumidock-hookhost"
 path = "src/main.rs"
 
 [dependencies.windows]

@@ -1,13 +1,13 @@
 # The question asked before a restart, shut down or sign out. It is opened at start-up
-# (IMDOCK_PREVIEW_DIALOG) and only ever cancelled here, by Escape and by a click on Cancel:
+# (LUMIDOCK_PREVIEW_DIALOG) and only ever cancelled here, by Escape and by a click on Cancel:
 # the test must never restart anybody's computer, and checks that nothing was started.
 #   .\scripts\build.ps1; .\scripts\e2e-dialog.ps1
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/keep-settings.ps1"
 # Never load the hook DLL into the programs of whoever runs this.
-$env:IMDOCK_HOOK_ONLY = '0'
-$exe = Join-Path $PSScriptRoot '..\target\release\im-dock.exe'
-$logFile = Join-Path $env:LOCALAPPDATA 'im-dock\im-dock.log'
+$env:LUMIDOCK_HOOK_ONLY = '0'
+$exe = Join-Path $PSScriptRoot '..\target\release\lumidock.exe'
+$logFile = Join-Path $env:LOCALAPPDATA 'lumidock\lumidock.log'
 
 Add-Type @'
 using System;
@@ -27,20 +27,20 @@ function Assert-That([string]$what, [bool]$ok) {
     if ($ok) { "  ok    $what" } else { "  FAIL  $what"; $script:failures++ }
 }
 function Get-NewLog { Get-Content $logFile | Select-Object -Skip $script:logStart }
-function Get-Dialog { [Win]::FindWindow('ImDock.Dialog', [NullString]::Value) }
+function Get-Dialog { [Win]::FindWindow('Lumidock.Dialog', [NullString]::Value) }
 function Test-DialogShown { $d = Get-Dialog; $d -ne [IntPtr]::Zero -and [Win]::IsWindowVisible($d) }
-# Starts im-dock with the question for `$action` already on screen.
+# Starts lumidock with the question for `$action` already on screen.
 function Start-WithDialog([string]$action) {
-    $env:IMDOCK_PREVIEW_DIALOG = $action
+    $env:LUMIDOCK_PREVIEW_DIALOG = $action
     Start-Process $exe
     Start-Sleep -Seconds 4
-    Remove-Item Env:\IMDOCK_PREVIEW_DIALOG -ErrorAction SilentlyContinue
+    Remove-Item Env:\LUMIDOCK_PREVIEW_DIALOG -ErrorAction SilentlyContinue
 }
-function Stop-ImDock {
-    if (Get-Process im-dock -ErrorAction SilentlyContinue) { Start-Process $exe -ArgumentList '--quit' -Wait; Start-Sleep -Seconds 2 }
+function Stop-Lumidock {
+    if (Get-Process lumidock -ErrorAction SilentlyContinue) { Start-Process $exe -ArgumentList '--quit' -Wait; Start-Sleep -Seconds 2 }
 }
 
-if (Get-Process im-dock -ErrorAction SilentlyContinue) { throw 'im-dock is already running; quit it first' }
+if (Get-Process lumidock -ErrorAction SilentlyContinue) { throw 'lumidock is already running; quit it first' }
 if (Get-Process dock_64 -ErrorAction SilentlyContinue) { throw 'Another dock is running; quit it first' }
 $script:logStart = if (Test-Path $logFile) { @(Get-Content $logFile).Count } else { 0 }
 $startedAt = Get-Date
@@ -51,7 +51,7 @@ try {
     [void][Win]::PostMessage((Get-Dialog), 0x100, [IntPtr]0x1B, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 800
     Assert-That 'Escape closes it' (-not (Test-DialogShown))
-    Stop-ImDock
+    Stop-Lumidock
 
     'shut down: a click on Cancel cancels'
     Start-WithDialog 'shutdown'
@@ -64,7 +64,7 @@ try {
     [void][Win]::PostMessage($dialog, 0x202, [IntPtr]::Zero, $at)
     Start-Sleep -Milliseconds 800
     Assert-That 'Cancel closes it' (-not (Test-DialogShown))
-    Stop-ImDock
+    Stop-Lumidock
 
     'sign out: a click beside the buttons does nothing'
     Start-WithDialog 'signout'
@@ -81,8 +81,8 @@ try {
     Assert-That 'no warnings or errors were logged' (-not (Get-NewLog | Where-Object { $_ -match ' (WARN|ERROR) ' -and $_ -notmatch 'did not get the focus' }))
 }
 finally {
-    Remove-Item Env:\IMDOCK_HOOK_ONLY, Env:\IMDOCK_PREVIEW_DIALOG -ErrorAction SilentlyContinue
-    Stop-ImDock
+    Remove-Item Env:\LUMIDOCK_HOOK_ONLY, Env:\LUMIDOCK_PREVIEW_DIALOG -ErrorAction SilentlyContinue
+    Stop-Lumidock
     Restore-Settings
 }
 if ($script:failures) { "$($script:failures) check(s) FAILED"; exit 1 }

@@ -1,4 +1,4 @@
-//! im-dock entry point.
+//! lumidock entry point.
 //!
 //! | Argument            | Effect                                   |
 //! |---------------------|------------------------------------------|
@@ -28,6 +28,7 @@ mod settings;
 mod watchdog;
 
 fn main() {
+    common::migrate_legacy_folders();
     let data = common::data_dir();
     // Without a log there is nowhere to report this; carry on regardless.
     let _ = common::logging::init(&data);
@@ -41,9 +42,10 @@ fn main() {
                 // Right after logon Explorer may not have made its taskbar yet.
                 app::wait_for_taskbar();
             }
+            shell::autostart::migrate_legacy();
             if let Err(e) = app::run() {
                 log::error!("fatal: {e}");
-                app::error_box(&format!("im-dock stopped because of an error:\n{e}"));
+                app::error_box(&format!("lumidock stopped because of an error:\n{e}"));
                 std::process::exit(1);
             }
         }

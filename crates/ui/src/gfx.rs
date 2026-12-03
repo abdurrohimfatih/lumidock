@@ -434,7 +434,7 @@ impl Gfx {
         })
     }
 
-    /// im-dock's own mark for the system menu: four rounded squares.
+    /// lumidock's own mark for the system menu: four rounded squares.
     pub fn logo(&self, side: f32, color: Color) -> Result<CompositionSurfaceBrush> {
         self.surface(side, side, |dc| unsafe {
             let brush = dc.CreateSolidColorBrush(&color_f(color), None)?;
@@ -474,7 +474,7 @@ impl Gfx {
         }
     }
 
-    /// im-dock's own Launchpad icon: a light tile with nine coloured dots.
+    /// lumidock's own Launchpad icon: a light tile with nine coloured dots.
     pub fn launchpad_icon(&self, side: f32) -> Result<CompositionSurfaceBrush> {
         self.surface(side, side, |dc| unsafe {
             let solid = |r: u8, g: u8, b: u8| {
@@ -526,7 +526,7 @@ impl Gfx {
         })
     }
 
-    /// im-dock's own icon for its Settings window: a graphite tile with the gear glyph.
+    /// lumidock's own icon for its Settings window: a graphite tile with the gear glyph.
     pub fn settings_icon(&self, side: f32) -> Result<CompositionSurfaceBrush> {
         let tile_side = side * TILE;
         let edge = (side - tile_side) / 2.0;

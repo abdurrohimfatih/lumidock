@@ -247,11 +247,11 @@ pub struct Settings {
 }
 
 /// Also the name the dock shows for it.
-pub const WINDOW_TITLE: &str = "im-dock Settings";
+pub const WINDOW_TITLE: &str = "lumidock Settings";
 
 impl Settings {
     pub fn new(gfx: &Gfx, owner: HWND, theme: Theme) -> Result<Self> {
-        let window = GlassWindow::new_focusable(gfx, w!("ImDock.Settings"), Some(settings_proc))?;
+        let window = GlassWindow::new_focusable(gfx, w!("Lumidock.Settings"), Some(settings_proc))?;
         window.set_listed(WINDOW_TITLE);
         let canvas = gfx.compositor.CreateContainerVisual()?;
         window.content().Children()?.InsertAtTop(&canvas)?;
@@ -568,7 +568,7 @@ impl Settings {
         )?;
         self.text(
             gfx,
-            "im-dock Settings",
+            "lumidock Settings",
             plan.title,
             14.0,
             true,
