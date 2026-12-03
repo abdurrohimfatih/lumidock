@@ -1,49 +1,52 @@
-# Tahap 5: Preview jendela dan Launchpad (status 30 November 2026)
+# Stage 5: Window previews and Launchpad (status 30 November 2026)
 
-## Preview jendela
+## Window previews
 
-- Muncul saat kursor diam 450 ms di ikon aplikasi yang punya jendela; berpindah ke ikon
-  lain setelah kursor diam 180 ms di sana
-- Jalur dari ikon naik ke preview tidak menutup atau mengganti preview: area di atas ikon,
-  celah antar ikon, dan bagian atas ikon sebelah diabaikan (`dock/preview.rs: aim`)
-- Thumbnail hidup digambar Windows sendiri (`DwmRegisterThumbnail`), maksimal 8 jendela
-- Klik: tampilkan jendela. Tombol ✕ atau klik tengah: tutup jendela
-- Jendela yang di-minimize juga tampil: Windows menyimpan gambar terakhirnya
-  (prototipe: `spikes\src\bin\minimized.rs`)
-- **Peek:** kursor diam 400 ms di sebuah kartu menampilkan jendela aslinya di layar, seperti
-  taskbar Windows; pindah kartu langsung berganti; kursor keluar dari preview mengembalikan
-  desktop. Pengaturan `[dock] peek`, `peek_delay_ms`
-- Peek memakai ekspor `dwmapi.dll` nomor 113 yang **tidak didokumentasikan**
-  (`shell\peek.rs`). Peek tetap aktif walau proses pembuatnya mati, jadi dimatikan juga oleh
-  watchdog, `--restore-taskbar`, dan saat app dijalankan lagi. Dijaga `scripts\e2e-peek.ps1`
-- Semua jendela lumidock dikecualikan dari peek
-- Setelah ikon diklik, preview-nya diam sampai kursor pindah ke ikon lain atau keluar Dock
-- Pengaturan: `[dock] previews`, `preview_delay_ms`
+- Appear when the cursor rests 450 ms on the icon of an app that has windows; moving to another
+  icon switches after the cursor rests 180 ms there
+- The path from the icon up to the preview does not close or replace the preview: the area above
+  the icon, the gaps between icons, and the top part of the neighboring icon are ignored
+  (`dock/preview.rs: aim`)
+- Live thumbnails are drawn by Windows itself (`DwmRegisterThumbnail`), at most 8 windows
+- Click: show the window. The ✕ button or middle click: close the window
+- Minimized windows are shown too: Windows keeps their last picture
+  (prototype: `spikes\src\bin\minimized.rs`)
+- **Peek:** resting the cursor 400 ms on a card shows the real window on the screen, like the
+  Windows taskbar; moving to another card switches at once; the cursor leaving the preview
+  brings the desktop back. Settings `[dock] peek`, `peek_delay_ms`
+- Peek uses `dwmapi.dll` export number 113, which is **undocumented** (`shell\peek.rs`). Peek
+  stays active even if the process that started it dies, so it is also turned off by the
+  watchdog, `--restore-taskbar`, and when the app is started again. Guarded by
+  `scripts\e2e-peek.ps1`
+- All lumidock windows are excluded from peek
+- After an icon is clicked, its preview stays quiet until the cursor moves to another icon or
+  leaves the Dock
+- Settings: `[dock] previews`, `preview_delay_ms`
 
 ## Launchpad
 
-- Dibuka dari ikon paling kiri di Dock, menu logo, `Ctrl+Alt+Space`, atau
+- Opened from the leftmost icon in the Dock, the logo menu, `Ctrl+Alt+Space`, or
   `lumidock.exe --launchpad`
-- Aplikasi dari `shell:AppsFolder` (Start menu), tautan web dan uninstaller disaring
-- Ketik untuk mencari (awalan, awal kata, tengah, inisial seperti "vsc"), Enter meluncurkan
-- Panah untuk memilih, PageUp/PageDown, roda mouse, atau geser dua jari (mendatar maupun
-  tegak) untuk ganti halaman: satu geseran satu halaman (`scroll.rs`)
-- Esc menghapus pencarian lalu menutup
-- Klik kanan: buka, jalankan sebagai administrator, pertahankan di Dock
-- Ikon dimuat di thread terpisah hanya untuk halaman yang dilihat, dilepas 60 detik
-  setelah ditutup
-- Pengaturan: `[launchpad] show_in_dock`, `hotkey`, `hidden`
+- Apps come from `shell:AppsFolder` (Start menu); web links and uninstallers are filtered out
+- Type to search (prefix, word start, middle, initials such as "vsc"), Enter launches
+- Arrows to select, PageUp/PageDown, the mouse wheel, or a two-finger swipe (horizontal or
+  vertical) to change page: one swipe, one page (`scroll.rs`)
+- Esc clears the search, then closes
+- Right-click: open, run as administrator, keep in Dock
+- Icons are loaded on a separate thread only for the page being viewed, and released 60 seconds
+  after closing
+- Settings: `[launchpad] show_in_dock`, `hotkey`, `hidden`
 
-Belum ada: folder, mengatur urutan dengan drag, sumber dari ikon desktop.
+Not done: folders, reordering by drag, sourcing from desktop icons.
 
-## Verifikasi
+## Verification
 
-`scripts\e2e-launchpad.ps1`: buka/tutup (baris perintah dan ikon Dock), cari, geser
-halaman, pin ke Dock, meluncurkan Character Map, preview (termasuk kursor naik dari ikon)
-dan tombol tutupnya.
+`scripts\e2e-launchpad.ps1`: open/close (command line and Dock icon), search, swipe pages, pin to
+the Dock, launching Character Map, previews (including the cursor moving up from the icon) and
+their close button.
 
-Memory (dua proses): awal 34 MB, Launchpad terbuka 43 MB, setelah ditutup dan sepuluh kali
-buka-tutup sekitar 41-42 MB. CPU idle 0,02% atau kurang.
+Memory (two processes): 34 MB at start, 43 MB with Launchpad open, about 41-42 MB after closing
+and ten open-close cycles. Idle CPU 0.02% or less.
 
-Belum diuji dengan mouse/keyboard sungguhan: jeda hover, berpindah dari ikon ke preview,
-shortcut `Ctrl+Alt+Space`, scroll antar halaman.
+Not yet tested with a real mouse/keyboard: the hover delays, moving from an icon to its preview,
+the `Ctrl+Alt+Space` shortcut, scrolling between pages.

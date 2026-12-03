@@ -1,58 +1,59 @@
-# Tahap 2: Dock (status 30 November 2026)
+# Stage 2: Dock (status 30 November 2026)
 
-## Sudah ada
+## Done
 
-- Pin + aplikasi berjalan, indikator, magnification, label nama, ikon seragam bergaya macOS
-- Klik: buka, tampilkan, minimize, atau berpindah antar jendela; klik tengah: jendela baru
-- Menu klik kanan (jendela, pin/lepas, administrator, lokasi file, tutup semua, separator)
-- Drag untuk mengurutkan, menarik keluar untuk menghapus pin
-- Drop file dari Explorer: pin program/folder, buka file dengan app, buang ke Recycle Bin
-- Recycle Bin, animasi loncat saat membuka app
-- Auto-hide `never` / `smart` / `always`, hilang saat aplikasi fullscreen
+- Pins + running apps, indicators, magnification, name labels, uniform macOS-style icons
+- Click: open, show, minimize, or switch between windows; middle click: new window
+- Right-click menu (windows, pin/unpin, administrator, file location, close all, separator)
+- Drag to reorder, drag out to unpin
+- Drop files from Explorer: pin a program/folder, open a file with an app, send to the Recycle Bin
+- Recycle Bin, bounce animation when opening an app
+- Auto-hide `never` / `smart` / `always`, hidden while an app is full screen
 
-## Belum ada
+## Not done
 
-- Folder sebagai grid/fan (sekarang folder dibuka di Explorer)
-- Dock di kiri, kanan, atau atas; multi-layar
-- Menu bergaya kaca (sekarang menu bawaan Windows)
-- Launchpad (tahap 5)
+- Folders as a grid/fan (folders currently open in Explorer)
+- Dock on the left, right, or top; multiple monitors
+- Glass-style menus (currently the built-in Windows menus)
+- Launchpad (stage 5)
 
-## Diverifikasi otomatis
+## Verified automatically
 
 `cargo test`, `scripts\e2e-dock.ps1`, `scripts\e2e-taskbar.ps1`, `scripts\screenshot.ps1`.
 
-Idle 20 detik: 32,8 MB private (dua proses), CPU 0%, 687 handle, 23 thread.
+Idle 20 seconds: 32.8 MB private (two processes), CPU 0%, 687 handles, 23 threads.
 
-## Kelancaran magnification
+## Magnification smoothness
 
-Laporan: pembesaran ikon patah-patah. Tiga penyebab, sudah diperbaiki:
+Report: the icon magnification is choppy. Three causes, now fixed:
 
-1. Label nama digambar ulang di jalur gerakan mouse: p95 14,8 ms (satu frame 60 Hz = 16,7 ms).
-   Sekarang label adalah visual di jendela Dock, digambar lebih dulu. p95 0,36 ms.
-2. Animasi implisit diulang pada setiap gerakan mouse, sehingga ikon tertinggal. Sekarang
-   animasi hanya saat masuk, keluar, dan drag.
-3. Rumus posisi menggeser seluruh Dock sekitar 2,4 px setiap melewati celah ikon.
-   Rumus baru dijaga oleh test `edges_hold_still...` dan `no_sudden_steps`.
+1. The name label was redrawn on the mouse-move path: p95 14.8 ms (one 60 Hz frame = 16.7 ms).
+   The label is now a visual in the Dock window, drawn beforehand. p95 0.36 ms.
+2. The implicit animation was repeated on every mouse move, so icons lagged behind. Now the
+   animation only runs on enter, leave, and drag.
+3. The position formula shifted the whole Dock by about 2.4 px each time the cursor crossed a gap
+   between icons. The new formula is guarded by the tests `edges_hold_still...` and
+   `no_sudden_steps`.
 
-Kelancaran di layar belum bisa diukur otomatis; perlu dinilai langsung.
+Smoothness on screen cannot be measured automatically; it has to be judged by eye.
 
-## Belum diverifikasi (butuh mouse sungguhan)
+## Not verified (needs a real mouse)
 
-Klik, hover bergerak, menu, drag urut, drop file, loncat saat membuka, ikon Recycle Bin
-yang berubah penuh/kosong, tema terang, ganti skala DPI.
+Clicks, hover movement, menus, drag to reorder, file drop, bounce on open, the Recycle Bin icon
+switching between full/empty, light theme, DPI scale changes.
 
-## Dipantau: kaca kadang hitam pekat
+## Watching: glass sometimes solid black
 
-Host backdrop brush merender hitam, sehingga kaca hanya berupa warna tint di atas hitam.
+The backdrop brush host renders black, so the glass is only a tint color over black.
 
-- Pukul 9:47 prototipe `glass` merender blur dengan benar; sekitar pukul 10:36 prototipe
-  yang sama persis merender hitam. Jadi bukan perubahan kode.
-- Accent policy 3/4/5 (blur milik DWM) juga hitam.
-- Windows melaporkan transparansi aktif, energy saver mati, dan efek komposisi
-  didukung serta cepat. Aplikasi tidak bisa mendeteksi kondisi ini.
-- Pukul 10:58, dengan charger terpasang, blur merender normal lagi tanpa perubahan kode kaca.
-  Dugaan kuat: Windows tidak merender blur saat memakai baterai rendah. Belum dibuktikan
-  dengan mencabut charger lagi.
+- At 9:47 the `glass` prototype rendered the blur correctly; around 10:36 the exact same
+  prototype rendered black. So it is not a code change.
+- Accent policy 3/4/5 (DWM's own blur) is also black.
+- Windows reports that transparency is on, energy saver is off, and composition effects are
+  supported and fast. The app cannot detect this condition.
+- At 10:58, with the charger plugged in, the blur rendered normally again with no change to the
+  glass code. Strong suspicion: Windows does not render the blur on low battery. Not yet proven
+  by unplugging the charger again.
 
-Cara memeriksa: `cargo run --release -p spikes --bin backdrop`, lalu lihat
-`spikes\out\backdrop-.png`. Garis warna harus tampak kabur di dalam kotak.
+How to check: `cargo run --release -p spikes --bin backdrop`, then look at
+`spikes\out\backdrop-.png`. The colored line should appear blurred inside the box.

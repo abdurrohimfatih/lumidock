@@ -1,127 +1,128 @@
-# Tahap 6: Genie (status 30 November 2026)
+# Stage 6: Genie (status 30 November 2026)
 
-Animasi saat jendela di-minimize dan di-restore: `genie` (bawaan), `scale`, atau `system`
-(animasi Windows, tanpa DLL).
+The animation when a window is minimized and restored: `genie` (default), `scale`, or `system`
+(the Windows animation, no DLL).
 
-## Cara kerja
+## How it works
 
-| Bagian | Isi |
+| Part | Contents |
 |---|---|
-| `crates\hook` (`lumidock_hook.dll`) | masuk ke aplikasi lain; hanya mengirim "jendela ini mau di-minimize/restore" lalu menunggu paling lama 1,5 detik |
-| `crates\hook-host32` | memasang DLL 32-bit untuk aplikasi 32-bit; mati sendiri saat lumidock mati |
-| `app\genie\server.rs` | thread tersendiri: menangkap jendela, mematikan animasi bawaan sesaat, menggambar animasi |
-| `app\genie\hooks.rs` | memilih thread mana yang diberi DLL |
-| `app\genie\store.rs` | gambar jendela yang di-minimize (setengah resolusi untuk jendela besar, terkompresi, maks. 12 MB) untuk animasi restore |
-| `ui\warp.rs`, `ui\capture.rs`, `ui\sprite.rs` | bentuk animasi, tangkapan jendela, jendela overlay tembus klik |
+| `crates\hook` (`lumidock_hook.dll`) | goes into other apps; only sends "this window is about to be minimized/restored" and then waits at most 1.5 seconds |
+| `crates\hook-host32` | installs the 32-bit DLL for 32-bit apps; exits by itself when lumidock exits |
+| `app\genie\server.rs` | a dedicated thread: captures the window, briefly turns off the built-in animation, draws the animation |
+| `app\genie\hooks.rs` | chooses which threads get the DLL |
+| `app\genie\store.rs` | pictures of minimized windows (half resolution for large windows, compressed, 12 MB at most) for the restore animation |
+| `ui\warp.rs`, `ui\capture.rs`, `ui\sprite.rs` | the animation shape, window capture, the click-through overlay window |
 
-## Cara mengambil gambar jendela
+## How the window picture is taken
 
-Aplikasinya tidak diminta menggambar, dan tidak ada apa pun yang tampil di layar:
+The app is not asked to draw, and nothing appears on the screen:
 
-1. DWM menggambar thumbnail jendela di jendela milik lumidock yang berada jauh di luar layar
-2. Windows.Graphics.Capture (device Direct3D software) membaca jendela tersembunyi itu
+1. DWM draws a thumbnail of the window in a lumidock window that sits far outside the screen
+2. Windows.Graphics.Capture (a software Direct3D device) reads that hidden window
 
-Waktunya sekitar 90-130 ms (`ui\capture.rs`). Yang tidak dipakai, dan alasannya:
+This takes about 90-130 ms (`ui\capture.rs`). What is not used, and why:
 
-| Cara | Masalah |
+| Method | Problem |
 |---|---|
-| `PrintWindow` | tepat sebelum minimize, browser memberi gambar hitam, aplikasi Store (Settings) memberi splash screen berwarna aksen |
-| Graphics.Capture langsung ke jendelanya | tidak ada frame untuk jendela yang sedang di-minimize |
-| Menyalin thumbnail dari layar | salinannya harus ditampilkan: berkedip, terutama pada `Win+D` |
+| `PrintWindow` | right before minimize, browsers give a black picture, and Store apps (Settings) give an accent-colored splash screen |
+| Graphics.Capture directly on the window | there is no frame for a window that is being minimized |
+| Copying the thumbnail from the screen | the copy has to be shown: it flickers, especially on `Win+D` |
 
-Sudah diperiksa utuh pada Kalkulator dan Brave,.
+Checked in full on Calculator and Brave.
 
-## Kapan ditangkap
+## When it is captured
 
-| Peristiwa | Penangkap |
+| Event | Capturer |
 |---|---|
-| Minimize lewat tombol atau Dock | DLL, `WH_CBT` / `HCBT_MINMAX` (sebelum ada yang bergerak) |
-| Restore (termasuk lewat `Win+D` kedua) | DLL, `WH_CBT` / `HCBT_MINMAX` |
-| `Win+D`, `Win+M` | pemantau keyboard di lumidock (`app\genie\keys.rs`) |
+| Minimize via the button or the Dock | the DLL, `WH_CBT` / `HCBT_MINMAX` (before anything moves) |
+| Restore (including via a second `Win+D`) | the DLL, `WH_CBT` / `HCBT_MINMAX` |
+| `Win+D`, `Win+M` | the keyboard monitor in lumidock (`app\genie\keys.rs`) |
 
-Beberapa jendela bisa beranimasi bersamaan (maksimal 6). Restore di tengah minimize membalik
-animasinya. Selama ada animasi, Dock ditampilkan walaupun auto-hide, supaya jendela terlihat
-masuk ke ikonnya.
+Several windows can animate at once (at most 6). A restore in the middle of a minimize reverses
+the animation. While an animation runs, the Dock is shown even when auto-hide is on, so the
+window is seen going into its icon.
 
-## Win+D dan pemantau keyboard
+## Win+D and the keyboard monitor
 
-`Win+D` tidak memberi tahu jendela sebelum bertindak: begitu kabarnya sampai, jendela sudah
-dianggap minimized, aplikasi Store menampilkan splash screen, dan File Explorer menggambar
-ulang. Karena itu lumidock memasang **low-level keyboard hook**: saat `Win+D` atau `Win+M`
-ditekan, jendela paling depan dipotret dan ditutupi potretnya, baru tombolnya diteruskan ke
-Windows. Hanya jendela depan yang dianimasikan.
+`Win+D` does not notify the windows before it acts: by the time the news arrives, the window is
+already considered minimized, Store apps show a splash screen, and File Explorer redraws. So
+lumidock installs a **low-level keyboard hook**: when `Win+D` or `Win+M` is pressed, the
+frontmost window is photographed and covered with its picture, and only then is the key passed on
+to Windows. Only the front window is animated.
 
-**Hook itu dilewati semua ketikan** di sesi Anda. Kodenya hanya memeriksa D dan M saat tombol
-Windows ditahan, meneruskan semuanya tanpa diubah, tidak menyimpan atau mencatat apa pun, dan
-berjalan di thread sendiri sehingga ketikan lain tidak tertunda. Antivirus bisa
-mencurigainya. Matikan dengan `animate_show_desktop = false` (Win+D lalu memakai animasi
-Windows).
+**Every keystroke in your session passes through that hook.** The code only checks for D and M
+while the Windows key is held, passes everything on unchanged, stores or logs nothing, and runs
+on its own thread so that other keystrokes are not delayed. Antivirus software may find it
+suspicious. Turn it off with `animate_show_desktop = false` (`Win+D` then uses the Windows
+animation).
 
-Setelah `Win+D`, status "selalu di atas" yang tiba-tiba muncul pada jendela di Dock dilepas
-lagi: saat menguji, Zed beberapa kali tertinggal dalam status itu. Penyebabnya belum
-diketahui.
+After `Win+D`, an "always on top" state that suddenly appears on windows in the Dock is removed
+again: during testing, Zed was left in that state several times. The cause is not known.
 
-Geser tiga jari di touchpad tidak lewat keyboard, jadi memakai animasi Windows.
+A three-finger swipe on the touchpad does not go through the keyboard, so it uses the Windows
+animation.
 
-## Aturan keamanan DLL
+## DLL safety rules
 
-- Hanya dipasang pada thread jendela yang ada di Dock, tidak pernah global
-- Tidak pernah: game (folder Steam, Epic, Riot, Xbox), program di `[windows] exclude`,
-  program Administrator
-- lumidock macet: aplikasi tetap minimize/restore setelah sekitar 1,5 detik
-- lumidock mati: Windows melepas hook sendiri, aplikasi langsung normal
-- Dikecualikan dari animasi: layar penuh dan jendela yang menolak ditangkap
+- Installed only on the threads of windows that are in the Dock, never globally
+- Never on: games (Steam, Epic, Riot, Xbox folders), programs in `[windows] exclude`,
+  Administrator programs
+- lumidock hangs: the app still minimizes/restores after about 1.5 seconds
+- lumidock dies: Windows releases the hook by itself, the app is immediately normal
+- Excluded from animation: full-screen windows and windows that refuse capture
 
-## Keputusan yang berbeda dari rencana
+## Decisions that differ from the plan
 
-- **Warp dihitung CPU, bukan Direct3D.** Bentuk genie bisa dihitung per baris piksel:
-  tepi halus, tanpa menunggu device GPU dan tanpa memori GPU. Dibagi ke maksimal 4 core
-- **Tanpa injeksi tidak memadai.** Menggerakkan irisan thumbnail DWM menghasilkan tepi
-  bergerigi sekitar 32 fps (`spikes\src\bin\genie_slices.rs`)
-- Animasi bawaan dimatikan dari proses lumidock, bukan dari dalam aplikasi
+- **The warp is computed on the CPU, not with Direct3D.** The genie shape can be computed per
+  pixel row: smooth edges, no waiting for a GPU device and no GPU memory. Split across at most
+  4 cores
+- **No injection is not enough.** Moving DWM thumbnail slices gives jagged edges at about 32 fps
+  (`spikes\src\bin\genie_slices.rs`)
+- The built-in animation is turned off from the lumidock process, not from inside the app
 
-## Kalau animasi tidak muncul
+## If the animation does not appear
 
-Alasannya tercatat di log: `no animation for <program>: <alasan>`.
+The reason is recorded in the log: `no animation for <program>: <reason>`.
 
-| Alasan | Arti |
+| Reason | Meaning |
 |---|---|
-| `no picture from when it was minimized` | di-minimize sebelum lumidock jalan, atau minimize-nya tanpa animasi |
-| `full screen or protected` | layar penuh, atau jendela menolak ditangkap |
-| `it has no dock icon` | dialog atau jendela alat |
-| `too many at once` | sudah ada 6 animasi berjalan |
+| `no picture from when it was minimized` | minimized before lumidock started, or the minimize had no animation |
+| `full screen or protected` | full screen, or the window refuses capture |
+| `it has no dock icon` | a dialog or tool window |
+| `too many at once` | 6 animations are already running |
 
-Program Administrator dan game tidak di-hook, jadi tidak tercatat.
+Administrator programs and games are not hooked, so they are not logged.
 
-## Keterbatasan
+## Limitations
 
-- Kehalusan, diukur di laptop dengan baterai pada jendela maximized 1920x1080: sekitar
-  11 ms per jendela per frame (hitung 5,7 ms, tampil 5,4 ms). Satu jendela mendekati
-  60 fps; empat sekaligus turun ke sekitar 20 fps
-- Jendela maximized digambar hanya pada area kerja: File Explorer dan aplikasi Store
-  melaporkan bingkai 9 piksel lebih tinggi, di bawah menu bar
-- Setelah restore, gambar ditahan 150 ms lalu memudar 100 ms supaya jendela sempat
-  menggambar dirinya
-- Memory saat animasi naik sesaat (puncak 106 MB dengan empat jendela maximized), lalu
-  kembali sekitar 31 MB
-- Aplikasi tertunda sekitar 0,1-0,15 detik sebelum ter-minimize
-- Hanya jendela yang punya ikon di Dock; animasi menuju Dock di tepi bawah
-- DLL tidak ditandatangani; antivirus atau anti-cheat bisa mencurigainya
+- Smoothness, measured on a laptop on battery with a maximized 1920x1080 window: about
+  11 ms per window per frame (5.7 ms compute, 5.4 ms display). One window comes close to
+  60 fps; four at once drop to about 20 fps
+- Maximized windows are drawn only over the work area: File Explorer and Store apps report a
+  frame 9 pixels taller, under the menu bar
+- After a restore, the picture is held for 150 ms and then fades for 100 ms so the window has
+  time to draw itself
+- Memory rises briefly during animation (peak 106 MB with four maximized windows), then returns
+  to about 31 MB
+- The app is delayed by about 0.1-0.15 seconds before it is minimized
+- Only windows that have an icon in the Dock; the animation goes toward a Dock at the bottom edge
+- The DLL is not signed; antivirus or anti-cheat software may find it suspicious
 
-## Membangun
+## Building
 
-`.\scripts\build.ps1` (64-bit dan 32-bit). `cargo build --release` saja tidak
-memperbarui bagian 32-bit.
+`.\scripts\build.ps1` (64-bit and 32-bit). `cargo build --release` alone does not update the
+32-bit part.
 
-## Verifikasi
+## Verification
 
-`scripts\e2e-genie.ps1`, hanya pada jendela uji (64-bit dan 32-bit, lewat
-`LUMIDOCK_HOOK_ONLY`): minimize/restore, maximized, dua jendela bersamaan, restore di tengah
-minimize, lumidock dibekukan, dimatikan lewat config, dan dibunuh paksa. Dengan
-`-ShowDesktop` juga `Win+D` sungguhan (memastikan hanya Windows yang menganimasikannya).
-`scripts\e2e-flicker.ps1` mencuplik layar untuk memastikan tidak ada kedipan. Uji lain tidak
-memuat DLL ke program apa pun.
+`scripts\e2e-genie.ps1`, on test windows only (64-bit and 32-bit, through
+`LUMIDOCK_HOOK_ONLY`): minimize/restore, maximized, two windows at once, a restore in the middle
+of a minimize, lumidock frozen, turned off via config, and killed. With `-ShowDesktop` it also
+runs a real `Win+D` (making sure only Windows animates it).
+`scripts\e2e-flicker.ps1` samples the screen to make sure there is no flicker. The other tests
+do not load the DLL into any program.
 
-Animasi mulai sekitar 0,16-0,17 detik setelah permintaan minimize (diukur di baterai).
+The animation starts about 0.16-0.17 seconds after the minimize request (measured on battery).
 
-**Belum diuji:** layar dengan skala berbeda, game, dan antivirus.
+**Not tested:** displays with a different scale, games, and antivirus software.

@@ -1,135 +1,137 @@
 # Lumidock
 
-Pengganti taskbar Windows bergaya macOS (Dock, menu bar, Control Center, Launchpad, preview jendela, animasi genie).
+A macOS-style replacement for the Windows taskbar (Dock, menu bar, Control Center, Launchpad, window previews, genie animation).
 
-Program ini dulu bernama im-dock. Saat pertama dijalankan, Lumidock menyalin isi
-`%APPDATA%\im-dock` (pengaturan, pin, ikon, tema) ke `%APPDATA%\lumidock` dan mengganti tugas
-autostart `im-dock` dengan `lumidock` kalau tadinya menyala. Folder lama tidak dihapus.
+This program used to be called im-dock. On first run, Lumidock copies the contents of
+`%APPDATA%\im-dock` (settings, pins, icons, themes) to `%APPDATA%\lumidock` and replaces the
+`im-dock` autostart task with `lumidock` if it was enabled. The old folder is not deleted.
 
-**Status:** Tahap 7 (Settings, autostart, penyempurnaan). Yang sudah, belum, dan catatan: [docs/STAGE7.md](docs/STAGE7.md), [STAGE6](docs/STAGE6.md), [STAGE5](docs/STAGE5.md), [STAGE4](docs/STAGE4.md), [STAGE3](docs/STAGE3.md), [STAGE2](docs/STAGE2.md).
+**Status:** Stage 7 (Settings, autostart, polish). What is done, what is not, and notes: [docs/STAGE7.md](docs/STAGE7.md), [STAGE6](docs/STAGE6.md), [STAGE5](docs/STAGE5.md), [STAGE4](docs/STAGE4.md), [STAGE3](docs/STAGE3.md), [STAGE2](docs/STAGE2.md).
 
-## Menjalankan
+## Running
 
-Tutup dock atau pengganti taskbar lain yang sedang berjalan.
+Close any other dock or taskbar replacement that is running.
 
 ```
 .\scripts\build.ps1
 .\target\release\lumidock.exe
 ```
 
-Pertama kali: `rustup target add i686-pc-windows-msvc` (untuk aplikasi 32-bit).
+First time only: `rustup target add i686-pc-windows-msvc` (for 32-bit apps).
 
-Pengaturan: menu logo > lumidock Settings, atau `lumidock.exe --settings`. Mulai bersama
-Windows dinyalakan di sana (atau `lumidock.exe --autostart on`); matikan autostart dock
-lain.
+Settings: logo menu > lumidock Settings, or `lumidock.exe --settings`. Start with Windows is
+turned on there (or with `lumidock.exe --autostart on`); turn off the autostart of any other
+dock.
 
-Animasi minimize memuat DLL kecil ke aplikasi yang ada di Dock. Untuk mematikannya, isi
-`config.toml`:
+The minimize animation loads a small DLL into the apps that are in the Dock. To turn it off, put
+this in `config.toml`:
 
 ```
 [windows]
 minimize_effect = "system"
 ```
 
-Agar `Win+D` dan `Win+M` juga beranimasi, lumidock memantau keyboard: semua ketikan dilewatkan
-pemantaunya, yang hanya memeriksa dua pintasan itu dan tidak menyimpan apa pun. Matikan
-dengan `animate_show_desktop = false` di bagian `[windows]`.
+So that `Win+D` and `Win+M` are animated too, lumidock watches the keyboard: every keystroke
+passes through its monitor, which only checks for those two shortcuts and stores nothing. Turn
+it off with `animate_show_desktop = false` under `[windows]`.
 
-Jendela yang baru dibuka otomatis diletakkan di tengah layar (area kerja di antara menu bar
-dan Dock), sekali saja: jendela yang sudah ada saat lumidock mulai, yang maximize/layar penuh,
-dan yang dipindah pengguna sesudahnya tidak disentuh. Matikan di Settings > Windows atau
-`center_new = false` di bagian `[windows]`; program di `exclude` dan game Steam/Epic/Riot dilewati.
+Newly opened windows are centered on the screen automatically (the work area between the menu
+bar and the Dock), once only: windows that already existed when lumidock started, maximized or
+full-screen windows, and windows the user moved afterwards are left alone. Turn it off in
+Settings > Windows or with `center_new = false` under `[windows]`; programs in `exclude` and
+Steam/Epic/Riot games are skipped.
 
-Tema ikon: taruh folder tema di `themes\` (di samping `lumidock.exe`, atau di
-`%APPDATA%\lumidock\themes`), mis. `themes\Nama\icons\explorer.png`, lalu pilih di Settings > Dock >
-Icon theme, atau `icon_theme = "Nama"` di bagian `[dock]`. Lumidock membaca PNG langsung dari folder
-itu (tidak disalin). Ikon dicari menurut nama program (`explorer.png` untuk `explorer.exe`), dengan
-varian `_dark` untuk mode gelap; `pad.png` untuk Launchpad, `trash_empty.png` dan `trash_full.png`
-untuk Recycle Bin, `folder.png` untuk folder. Program yang tidak ada di tema tetap memakai ikon
-aslinya, dan ikon yang Anda pilih sendiri di `dock.toml` didahulukan. Tema berlaku juga di grid
-Launchpad (app Store dicari menurut program di manifest paketnya, mis. `calculatorapp.png`, lalu
-menurut kata terakhir nama paketnya, mis. `windowsterminal.png`).
-Settings menampilkan tiga
-tema pertama; untuk yang lain, atau folder di luar `themes\`, tulis nama atau path-nya di
-`icon_theme`. Tema bawaan disimpan di `assets\themes` dan disalin ke `themes\` oleh
-`scripts\build.ps1` (lihat [assets/themes/README.md](assets/themes/README.md)). Yang disertakan:
-`Default`, ikon buatan sendiri untuk Launchpad, Explorer, Settings, terminal, folder, dan
-Recycle Bin. `icon_theme` kosong secara bawaan, jadi tema dipilih sendiri.
+Icon themes: put a theme folder in `themes\` (next to `lumidock.exe`, or in
+`%APPDATA%\lumidock\themes`), e.g. `themes\Name\icons\explorer.png`, then choose it in Settings >
+Dock > Icon theme, or set `icon_theme = "Name"` under `[dock]`. Lumidock reads the PNGs straight
+from that folder (they are not copied). Icons are looked up by program name (`explorer.png` for
+`explorer.exe`), with a `_dark` variant for dark mode; `pad.png` for Launchpad, `trash_empty.png`
+and `trash_full.png` for the Recycle Bin, `folder.png` for folders. Programs that are not in the
+theme keep their original icon, and an icon you chose yourself in `dock.toml` takes precedence.
+The theme also applies to the Launchpad grid (Store apps are looked up by the program in their
+package manifest, e.g. `calculatorapp.png`, then by the last word of the package name, e.g.
+`windowsterminal.png`).
+Settings shows the first three themes; for any other, or a folder outside `themes\`, write its
+name or path in `icon_theme`. The bundled themes live in `assets\themes` and are copied to
+`themes\` by `scripts\build.ps1` (see [assets/themes/README.md](assets/themes/README.md)).
+Included: `Default`, self-made icons for Launchpad, Explorer, Settings, terminal, folder, and
+Recycle Bin. `icon_theme` is empty by default, so a theme has to be chosen.
 
-Ikon per aplikasi: klik kanan aplikasi di Dock atau di Launchpad > Change Icon…, pilih gambar
-(PNG, JPG, BMP, atau ICO); Reset Icon mengembalikan ikon aslinya. Pilihan ini mengalahkan tema
-ikon dan `icon` di `dock.toml`, dan berlaku sekaligus di Dock dan Launchpad untuk aplikasi yang
-sama. Disimpan di `icons.toml` (nama aplikasi = path gambar; gambarnya tidak disalin, jadi
-jangan dihapus atau dipindah). Web app Chrome/Edge/Brave dibedakan menurut ID-nya, bukan
-program peramban.
+Per-app icons: right-click an app in the Dock or in Launchpad > Change Icon…, pick an image
+(PNG, JPG, BMP, or ICO); Reset Icon brings back the original icon. This choice overrides the
+icon theme and `icon` in `dock.toml`, and applies to the same app in both the Dock and Launchpad.
+It is stored in `icons.toml` (app name = image path; the image is not copied, so do not delete or
+move it). Chrome/Edge/Brave web apps are told apart by their ID, not by the browser program.
 
-Settings > Glass memuat semua pengaturan kaca. Toggle Transparent glass (mati = kaca pekat) dan
-Blur (mati = tanpa backdrop kabur, desktop tampak tajam di balik warna); slider Color transparency
-(pekat/beningnya warna latar) dan Blur amount (`[appearance] blur`, 0.0-1.0). Blur menambah kekaburan di atas blur bawaan Windows, jadi
-0.0 sama dengan blur bawaan; Windows tidak menyediakan cara menguranginya.
+Settings > Glass holds all the glass settings. The Transparent glass toggle (off = solid glass)
+and Blur (off = no blurred backdrop, the desktop shows sharp behind the color); the Color
+transparency slider (how solid or clear the background color is) and Blur amount
+(`[appearance] blur`, 0.0-1.0). Blur adds blurriness on top of the built-in Windows blur, so
+0.0 is the same as the built-in blur; Windows offers no way to reduce it.
 
-Warna kaca Dock dan menu bar: Settings > Glass > Dock color / Menu bar color (Default, Blue,
-Purple, Pink, Green), atau `color = "#RRGGBB"` di bagian `[dock]` dan `[menubar]` untuk warna
-lain. Kosong = warna tema. Pekat/beningnya tetap mengikuti slider transparansi; teks otomatis
-gelap atau terang mengikuti warna.
+Dock and menu bar glass color: Settings > Glass > Dock color / Menu bar color (Default, Blue,
+Purple, Pink, Green), or `color = "#RRGGBB"` under `[dock]` and `[menubar]` for any other color.
+Empty = theme color. How solid or clear it is still follows the transparency slider; the text
+automatically turns dark or light to match the color.
 
-Keluar: menu logo > Quit lumidock, atau `Ctrl+Alt+Shift+Q`, atau `lumidock.exe --quit`.
+Quit: logo menu > Quit lumidock, or `Ctrl+Alt+Shift+Q`, or `lumidock.exe --quit`.
 
-Kalau taskbar Windows tidak muncul lagi: `.\target\release\lumidock.exe --restore-taskbar`
+If the Windows taskbar does not come back: `.\target\release\lumidock.exe --restore-taskbar`
 
-## File
+## Files
 
-| Lokasi | Isi |
+| Location | Contents |
 |---|---|
-| `%APPDATA%\lumidock\config.toml` | pengaturan, langsung berlaku saat disimpan |
-| `%APPDATA%\lumidock\dock.toml` | daftar pin, urut dari kiri |
-| `%APPDATA%\lumidock\icons.toml` | ikon pilihan per aplikasi (diatur lewat menu klik kanan) |
-| `%APPDATA%\lumidock\menus.toml` | menu aplikasi buatan sendiri (opsional) |
+| `%APPDATA%\lumidock\config.toml` | settings, applied as soon as they are saved |
+| `%APPDATA%\lumidock\dock.toml` | the list of pins, in order from the left |
+| `%APPDATA%\lumidock\icons.toml` | chosen per-app icons (managed through the right-click menu) |
+| `%APPDATA%\lumidock\menus.toml` | custom app menus (optional) |
 | `%LOCALAPPDATA%\lumidock\lumidock.log` | log |
-| `%LOCALAPPDATA%\lumidock\crash\` | minidump |
+| `%LOCALAPPDATA%\lumidock\crash\` | minidumps |
 
-## Pengembangan
+## Development
 
 ```
 cargo test
 cargo clippy --workspace --all-targets
-.\scripts\e2e-taskbar.ps1   # menyembunyikan/memulihkan taskbar sungguhan
-.\scripts\e2e-dock.ps1      # perilaku Dock tanpa mouse
-.\scripts\e2e-bar.ps1       # menu bar, tray, ruang layar
-.\scripts\e2e-bardesktop.ps1 # menu bar saat desktop aktif ("Desktop", tanpa menu)
-.\scripts\e2e-dialog.ps1    # dialog Restart/Shut Down/Sign Out (hanya dibatalkan)
-.\scripts\e2e-panel.ps1     # control center (mengubah kecerahan lalu mengembalikannya)
-.\scripts\e2e-launchpad.ps1 # Launchpad dan preview jendela
-.\scripts\e2e-peek.ps1      # peek dari preview, dan desktop selalu kembali
-.\scripts\e2e-genie.ps1     # animasi minimize dan DLL hook, hanya pada jendela uji
-.\scripts\e2e-flicker.ps1   # tidak ada kedipan saat minimize/restore
-.\scripts\e2e-dockclick.ps1 # klik ikon Dock: preview tertutup, Dock tampil saat animasi
-.\scripts\e2e-settings.ps1  # jendela Settings, layar penuh, perubahan layar
-.\scripts\soak.ps1 -Minutes 120 # uji ketahanan; jalankan saat komputer ditinggal
+.\scripts\e2e-taskbar.ps1   # hides/restores the real taskbar
+.\scripts\e2e-dock.ps1      # Dock behavior without a mouse
+.\scripts\e2e-bar.ps1       # menu bar, tray, screen space
+.\scripts\e2e-bardesktop.ps1 # menu bar while the desktop is active ("Desktop", no menus)
+.\scripts\e2e-dialog.ps1    # Restart/Shut Down/Sign Out dialogs (only cancelled)
+.\scripts\e2e-panel.ps1     # Control Center (changes the brightness, then restores it)
+.\scripts\e2e-launchpad.ps1 # Launchpad and window previews
+.\scripts\e2e-peek.ps1      # peek from a preview, and the desktop always comes back
+.\scripts\e2e-genie.ps1     # minimize animation and the hook DLL, test windows only
+.\scripts\e2e-flicker.ps1   # no flicker on minimize/restore
+.\scripts\e2e-dockclick.ps1 # clicking a Dock icon: preview closes, Dock shows during the animation
+.\scripts\e2e-settings.ps1  # Settings window, full screen, display changes
+.\scripts\soak.ps1 -Minutes 120 # endurance test; run it while the computer is left alone
 cargo test -p system --test hardware -- --ignored --nocapture --test-threads=1
-.\scripts\measure.ps1       # RAM, handle, thread, CPU idle
+.\scripts\measure.ps1       # RAM, handles, threads, idle CPU
 ```
 
-`crates/common` (config, log), `crates/shell` (taskbar, jendela, tray), `crates/system`
-(baterai, volume, jaringan, Bluetooth, jam), `crates/ui` (render kaca),
-`crates/app` (`lumidock.exe` dan watchdog), `crates/hook` dan `crates/hook-host32` (DLL animasi), `spikes` (prototipe Tahap 0,
-lihat [docs/STAGE0.md](docs/STAGE0.md)).
+`crates/common` (config, log), `crates/shell` (taskbar, windows, tray), `crates/system`
+(battery, volume, network, Bluetooth, clock), `crates/ui` (glass rendering),
+`crates/app` (`lumidock.exe` and the watchdog), `crates/hook` and `crates/hook-host32` (animation
+DLL), `spikes` (Stage 0 prototypes, see [docs/STAGE0.md](docs/STAGE0.md)).
 
-Toolchain MSVC dipilih dengan `rustup override`. Jangan menambah `rust-toolchain.toml`.
+The MSVC toolchain is chosen with `rustup override`. Do not add a `rust-toolchain.toml`.
 
-Garis tepi Dock: Settings > Glass > Dock outline (nyala/mati), Outline color, dan Outline thickness,
-atau `border`, `border_color` ("#RRGGBB"; kosong = kilau putih bawaan), dan `border_width`
-(0.5-4 piksel) di bagian `[dock]`. Toggle kaca: `transparency_enabled` dan `blur_enabled` di
-bagian `[appearance]`.
+Dock outline: Settings > Glass > Dock outline (on/off), Outline color, and Outline thickness,
+or `border`, `border_color` ("#RRGGBB"; empty = the default white sheen), and `border_width`
+(0.5-4 pixels) under `[dock]`. Glass toggles: `transparency_enabled` and `blur_enabled` under
+`[appearance]`.
 
-Menu bar yang mengikuti jendela: Settings > Glass > Menu bar color > Window, atau
-`color = "window"` di bagian `[menubar]`. Warna diambil dari strip atas jendela maximize paling
-depan, sekalipun jendela yang aktif lebih kecil (misalnya dialog file); tanpa jendela maximize,
-menu bar tampil seperti di desktop. Warnanya berubah halus dan teks otomatis gelap atau terang. Di mode ini kaca menu bar
-pekat penuh (tanpa wallpaper yang tembus), jadi persis sama dengan jendelanya; Color transparency
-dan Blur tidak berlaku untuknya.
+Menu bar that follows the window: Settings > Glass > Menu bar color > Window, or
+`color = "window"` under `[menubar]`. The color is taken from the top strip of the frontmost
+maximized window, even if the active window is smaller (for example a file dialog); with no
+maximized window, the menu bar looks as it does on the desktop. The color changes smoothly and
+the text automatically turns dark or light. In this mode the menu bar glass is fully solid (no
+wallpaper showing through), so it matches the window exactly; Color transparency and Blur do
+not apply to it.
 
-Saat desktop yang aktif (tidak ada jendela terbuka), menu bar hanya menampilkan "Desktop" tanpa
-menu aplikasi dan tidak bisa diklik, seperti macOS. Di sampingnya ada menu File (folder atau dokumen baru,
-Empty Recycle Bin), View (sembunyikan ikon desktop, wallpaper, pengaturan layar) dan Go (This PC,
-Documents, Downloads, ...).
+When the desktop is active (no window open), the menu bar only shows "Desktop" with no app
+menus and cannot be clicked, as on macOS. Next to it are the File (new folder or document,
+Empty Recycle Bin), View (hide desktop icons, wallpaper, display settings) and Go (This PC,
+Documents, Downloads, ...) menus.

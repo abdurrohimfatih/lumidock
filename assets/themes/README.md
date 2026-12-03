@@ -1,41 +1,41 @@
-# Tema ikon bawaan
+# Bundled icon themes
 
-Setiap folder di sini adalah satu tema ikon. `scripts\build.ps1` menyalin isi folder ini ke
-`target\release\themes`, di samping `lumidock.exe`, sehingga tema muncul di Settings > Dock >
-Icon theme. Tema yang tidak dipilih tidak mengubah apa pun: `icon_theme` kosong secara bawaan.
+Every folder here is one icon theme. `scripts\build.ps1` copies the contents of this folder to
+`target\release\themes`, next to `lumidock.exe`, so the theme shows up in Settings > Dock >
+Icon theme. A theme that is not chosen changes nothing: `icon_theme` is empty by default.
 
-## Isi
+## Contents
 
-**Default**: ikon buatan sendiri bergaya macOS (tile squircle dengan gradasi lembut; folder dan
-Recycle Bin berdiri bebas). Mencakup Launchpad (`pad`), Explorer, Windows Settings
-(`systemsettings`), terminal (`windowsterminal`, `cmd`, `powershell`, `pwsh`), folder, dan
-Recycle Bin kosong/berisi, masing-masing dengan varian `_dark` untuk Recycle Bin. Program
-lain memakai ikon aslinya.
+**Default**: self-made macOS-style icons (squircle tiles with a soft gradient; the folder and
+Recycle Bin stand free). It covers Launchpad (`pad`), Explorer, Windows Settings
+(`systemsettings`), terminals (`windowsterminal`, `cmd`, `powershell`, `pwsh`), folder, and the
+empty/full Recycle Bin, each with a `_dark` variant for the Recycle Bin. Other programs keep
+their original icons.
 
-Mengubah gambar: edit SVG di `Default\source\`, lalu jalankan `Default\source\render.ps1`
-(perlu Edge atau Chrome) dan commit PNG hasilnya di `Default\icons\`.
+Changing the images: edit the SVGs in `Default\source\`, then run `Default\source\render.ps1`
+(needs Edge or Chrome) and commit the resulting PNGs in `Default\icons\`.
 
-## Struktur
+## Structure
 
 ```
 assets\themes\
-  Nama\
+  Name\
     icons\
-      explorer.png        # untuk explorer.exe
-      explorer_dark.png   # varian mode gelap (opsional)
+      explorer.png        # for explorer.exe
+      explorer_dark.png   # dark mode variant (optional)
       pad.png             # Launchpad
-      trash_empty.png     # Recycle Bin kosong
-      trash_full.png      # Recycle Bin berisi
+      trash_empty.png     # empty Recycle Bin
+      trash_full.png      # full Recycle Bin
       folder.png          # folder
 ```
 
-- Nama berkas = nama `.exe` tanpa ekstensi, huruf besar/kecil tidak dibedakan.
-- Berkas `*_mask.png` dilewati. Program yang tidak ada di tema memakai ikon aslinya.
-- Folder `icons` boleh dihilangkan: PNG langsung di folder tema juga dibaca.
-- Pengguna bisa menambah tema sendiri di `%APPDATA%\lumidock\themes`.
+- File name = the `.exe` name without the extension, case-insensitive.
+- `*_mask.png` files are skipped. Programs that are not in the theme keep their original icon.
+- The `icons` folder may be left out: PNGs directly in the theme folder are read too.
+- Users can add their own themes in `%APPDATA%\lumidock\themes`.
 
-## Aturan isi
+## Content rules
 
-Hanya aset buatan sendiri atau berlisensi yang jelas. Jangan memasukkan ikon dari tema
-dock lain, ikon milik Apple, atau logo aplikasi bermerek. Simpan sumbernya (misalnya SVG) di
-`Nama\source\` agar mudah diubah; folder itu tidak dibaca aplikasi.
+Only self-made or clearly licensed assets. Do not include icons from other dock themes, icons
+owned by Apple, or logos of branded apps. Keep the source (for example SVG) in
+`Name\source\` so it is easy to change; the app does not read that folder.

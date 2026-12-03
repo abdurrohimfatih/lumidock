@@ -1,58 +1,58 @@
-# Tahap 3: Menu bar (status 30 November 2026)
+# Stage 3: Menu bar (status 30 November 2026)
 
-## Sudah ada
+## Done
 
-- Menu logo: Tentang PC, Pengaturan, Store, Task Manager, Tidur, Mulai ulang, Matikan,
-  Kunci, Keluar akun (tiga terakhir yang berbahaya meminta konfirmasi)
-- Nama aplikasi aktif beserta menunya. Isi menu adalah shortcut yang diketikkan ke jendela
-  aktif; profil bawaan untuk browser, Explorer, dan umum; bisa diganti lewat
-  `%APPDATA%\lumidock\menus.toml` (format: `crates\app\src\menubar\menus.toml`)
-- Jam/tanggal, baterai, volume (scroll: atur, klik kanan: mute), jaringan, Bluetooth,
-  bahasa input (kalau lebih dari satu), pencarian
-- Ikon tray: klik kiri, kanan, tengah, ganda; tooltip; `hidden_tray` untuk menyembunyikan
-- Ikon tray disimpan di balik tombol panah bawah (`tray_overflow`, default menyala); klik
-  panah membuka jendela kaca berisi grid ikon (`overflow.rs`). `pinned_tray` menyisakan
-  ikon tertentu langsung di menu bar
-- Menu bergaya kaca (juga dipakai Dock), bisa dengan panah/Enter/Esc
-- Bar hilang saat aplikasi fullscreen
+- Logo menu: About This PC, Settings, Store, Task Manager, Sleep, Restart, Shut Down,
+  Lock, Sign Out (the last three, being dangerous, ask for confirmation)
+- Name of the active app together with its menus. The menu items are shortcuts typed into the
+  active window; there are built-in profiles for browsers, Explorer, and a general one; they can
+  be replaced through `%APPDATA%\lumidock\menus.toml` (format: `crates\app\src\menubar\menus.toml`)
+- Clock/date, battery, volume (scroll: adjust, right-click: mute), network, Bluetooth,
+  input language (when there is more than one), search
+- Tray icons: left, right, middle, and double click; tooltips; `hidden_tray` to hide them
+- Tray icons are kept behind a down-arrow button (`tray_overflow`, on by default); clicking the
+  arrow opens a glass window with a grid of icons (`overflow.rs`). `pinned_tray` leaves chosen
+  icons directly in the menu bar
+- Glass-style menus (also used by the Dock), usable with arrows/Enter/Esc
+- The bar is hidden while an app is full screen
 
-## Klik ikon status
+## Clicking the status icons
 
-Sejak tahap 4 membuka Control Center (lihat STAGE4.md). Jam membuka panel notifikasi
-Windows (Win+N), ikon cari membuka pencarian Windows (Win+S).
+Since stage 4 they open the Control Center (see STAGE4.md). The clock opens the Windows
+notification panel (Win+N), the search icon opens Windows search (Win+S).
 
-Belum ada: indikator media/lirik di bar.
+Not done: media/lyrics indicator in the bar.
 
-## Cara kerja tray
+## How the tray works
 
-`shell::tray` membuat jendela `Shell_TrayWnd` di thread sendiri, mencatat panggilan
-`Shell_NotifyIcon`, lalu meneruskan semua pesan ke taskbar asli. Tanpa injeksi.
+`shell::tray` creates a `Shell_TrayWnd` window on its own thread, records the `Shell_NotifyIcon`
+calls, then forwards all messages to the real taskbar. No injection.
 
-Karena jendela itu berada di depan explorer, pesan **AppBar** (milik lumidock maupun
-aplikasi lain) juga lewat sini. Windows menaruh jawabannya di shared memory milik proses
-pemilik jendela tersebut, yang tidak bisa dibuka explorer; tanpa terjemahan, pemesanan
-ruang layar gagal diam-diam. `forward_appbar` menyalinnya ke memori explorer dan kembali.
-Dijaga oleh `scripts\e2e-bar.ps1`.
+Because that window sits in front of explorer, **AppBar** messages (from lumidock and from other
+apps) pass through here too. Windows puts the answer in shared memory owned by the process that
+owns the window, which explorer cannot open; without translation, screen space reservations fail
+silently. `forward_appbar` copies it into explorer's memory and back.
+Guarded by `scripts\e2e-bar.ps1`.
 
-Ikon volume, jaringan, dan baterai milik explorer disaring karena menu bar punya sendiri.
+The volume, network, and battery icons from explorer are filtered out because the menu bar has
+its own.
 
-## Diverifikasi otomatis
+## Verified automatically
 
 `cargo test`, `scripts\e2e-bar.ps1`, `scripts\e2e-dock.ps1`, `scripts\e2e-taskbar.ps1`.
 
-Idle 30 detik: 34,8 MB private (dua proses), CPU 0%, 766 handle, 22 thread.
+Idle 30 seconds: 34.8 MB private (two processes), CPU 0%, 766 handles, 22 threads.
 
-## Belum diverifikasi
+## Not verified
 
-- Dengan aplikasi tray sungguhan: apakah semua ikon muncul dan menunya benar. Aplikasi yang
-  meminta posisi ikonnya (`Shell_NotifyIconGetRect`) masih mendapat posisi taskbar asli,
-  sehingga popup-nya bisa muncul di bawah layar.
-- Ikon tray aplikasi yang berjalan sebagai Administrator mungkin menolak klik.
-- Shortcut dari menu aplikasi pada program sungguhan.
-- Aksi daya (tidak pernah dijalankan oleh uji), Win+N/A/S, hover antar menu, tema terang.
+- With real tray apps: whether all icons appear and their menus are right. Apps that ask for
+  their icon's position (`Shell_NotifyIconGetRect`) still get the real taskbar's position, so
+  their popups may appear below the screen.
+- The tray icons of apps running as Administrator may refuse clicks.
+- Shortcuts from the app menu on real programs.
+- Power actions (never run by the tests), Win+N/A/S, hover between menus, light theme.
 
-## Catatan: blur dan baterai
+## Note: blur and battery
 
-Di PC ini blur kaca hanya merender saat charger terpasang (dua kali diamati di tiap
-keadaan). Saat memakai baterai, kaca tampil sebagai tint pekat. Penyebab di sisi Windows
-belum diketahui.
+On this PC the glass blur only renders when the charger is plugged in (observed twice in each
+state). On battery, the glass shows as a solid tint. The cause on the Windows side is not known.
