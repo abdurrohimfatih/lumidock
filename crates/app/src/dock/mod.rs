@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use common::config::{self, AutoHide};
+use common::custom_icons::{self, CustomIcons};
 use common::dock_file::{self, AppPin, DockFile, Pin};
 use shell::appbar::{Edge, Strip};
 use shell::apps::{self, APPS_FOLDER, RECYCLE_BIN};
@@ -220,6 +221,8 @@ enum Action {
     Keep,
     Remove,
     Reveal,
+    ChangeIcon,
+    ResetIcon,
     CloseAll,
     Open,
     EmptyTrash,
@@ -280,6 +283,8 @@ pub struct Dock {
     icons: HashMap<(String, u32), CompositionSurfaceBrush>,
     /// Pictures of an icon theme, in place of the programs' own icons.
     icon_theme: Option<Arc<IconTheme>>,
+    /// Pictures the user chose for single apps; they come before everything else.
+    custom_icons: Arc<CustomIcons>,
     current: Layout,
     scanner: Scanner,
     /// Open windows as of the last refresh.
@@ -406,6 +411,7 @@ impl Dock {
             views: HashMap::new(),
             icons: HashMap::new(),
             icon_theme,
+            custom_icons: Arc::default(),
             current: layout::layout(
                 &[],
                 &Metrics {
@@ -799,10 +805,41 @@ impl Dock {
         self.window.set_edge_style(settings.border_width, color)
     }
 
+    /// The names the item's app is known by in `icons.toml`: the ids of its pin and windows,
+    /// then its program.
+    fn icon_keys(&self, index: usize) -> Vec<String> {
+        let entry = &self.items[index];
+        let pin = self.app_pin(index);
+        let mut ids: Vec<&str> = pin
+            .iter()
+            .flat_map(|p| &p.ids)
+            .map(String::as_str)
+            .collect();
+        ids.extend(entry.windows.iter().filter_map(|w| w.aumid.as_deref()));
+        let exe = pin
+            .map(|p| p.exe.as_str())
+            .filter(|e| !e.is_empty())
+            .or_else(|| entry.windows.first().map(|w| w.exe.as_str()));
+        let mut keys = custom_icons::keys(&ids, exe);
+        if keys.is_empty()
+            && let Some(pin) = pin
+        {
+            keys = custom_icons::keys(&[pin.target.as_str()], None);
+        }
+        keys
+    }
+
     /// Where the item's picture comes from, and whether to give it the uniform shape.
     fn icon_source(&self, index: usize) -> (String, bool) {
         let entry = &self.items[index];
         let uniform = self.settings.icon_mask;
+        // The user's own choice for this app comes before anything else. It is a finished
+        // picture: no tile, no extra rounding.
+        if entry.kind == Kind::App
+            && let Some(chosen) = self.custom_icons.find(&self.icon_keys(index))
+        {
+            return (chosen.to_string(), false);
+        }
         // An icon the user chose for this very item comes before the theme.
         let chosen = self
             .app_pin(index)
@@ -1866,6 +1903,17 @@ impl Dock {
         Ok(())
     }
 
+    /// `icons.toml` changed: the pictures chosen for single apps.
+    pub fn set_custom_icons(&mut self, gfx: &Gfx, icons: Arc<CustomIcons>) -> Result<()> {
+        if *icons == *self.custom_icons {
+            return Ok(());
+        }
+        self.custom_icons = icons;
+        self.rebuild(gfx)?;
+        self.update_region();
+        Ok(())
+    }
+
     /// The icon theme in use, which Launchpad draws its icons from as well.
     pub fn icon_theme(&self) -> Option<Arc<IconTheme>> {
         self.icon_theme.clone()
@@ -2014,6 +2062,12 @@ impl Dock {
                     menu.item("Run as Administrator", Action::Elevated);
                 }
                 menu.item("Show File Location", Action::Reveal);
+                menu.item("Change Icon…", Action::ChangeIcon);
+                if let Some(index) = index
+                    && self.custom_icons.has(&self.icon_keys(index))
+                {
+                    menu.item("Reset Icon", Action::ResetIcon);
+                }
                 menu.separator();
                 if entry.pin.is_some() {
                     menu.item("Remove from Dock", Action::Remove);
@@ -2123,6 +2177,16 @@ impl Dock {
                     if let Some(path) = running.into_iter().chain(pinned).find(|p| exists(p)) {
                         apps::reveal(self.owner, &path);
                     }
+                }
+            }
+            Action::ChangeIcon | Action::ResetIcon => {
+                if let Some(index) = index {
+                    let keys = self.icon_keys(index);
+                    push(if matches!(action, Action::ChangeIcon) {
+                        Command::ChangeIcon(keys)
+                    } else {
+                        Command::ResetIcon(keys)
+                    });
                 }
             }
             Action::CloseAll => {

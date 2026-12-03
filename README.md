@@ -52,6 +52,13 @@ tema pertama; untuk yang lain, atau folder di luar `themes\`, tulis nama atau pa
 `Default`, ikon buatan sendiri untuk Launchpad, Explorer, Settings, terminal, folder, dan
 Recycle Bin. `icon_theme` kosong secara bawaan, jadi tema dipilih sendiri.
 
+Ikon per aplikasi: klik kanan aplikasi di Dock atau di Launchpad > Change Icon…, pilih gambar
+(PNG, JPG, BMP, atau ICO); Reset Icon mengembalikan ikon aslinya. Pilihan ini mengalahkan tema
+ikon dan `icon` di `dock.toml`, dan berlaku sekaligus di Dock dan Launchpad untuk aplikasi yang
+sama. Disimpan di `icons.toml` (nama aplikasi = path gambar; gambarnya tidak disalin, jadi
+jangan dihapus atau dipindah). Web app Chrome/Edge/Brave dibedakan menurut ID-nya, bukan
+program peramban.
+
 Settings > Glass memuat semua pengaturan kaca. Toggle Transparent glass (mati = kaca pekat) dan
 Blur (mati = tanpa backdrop kabur, desktop tampak tajam di balik warna); slider Color transparency
 (pekat/beningnya warna latar) dan Blur amount (`[appearance] blur`, 0.0-1.0). Blur menambah kekaburan di atas blur bawaan Windows, jadi
@@ -72,6 +79,7 @@ Kalau taskbar Windows tidak muncul lagi: `.\target\release\im-dock.exe --restore
 |---|---|
 | `%APPDATA%\im-dock\config.toml` | pengaturan, langsung berlaku saat disimpan |
 | `%APPDATA%\im-dock\dock.toml` | daftar pin, urut dari kiri |
+| `%APPDATA%\im-dock\icons.toml` | ikon pilihan per aplikasi (diatur lewat menu klik kanan) |
 | `%APPDATA%\im-dock\menus.toml` | menu aplikasi buatan sendiri (opsional) |
 | `%LOCALAPPDATA%\im-dock\im-dock.log` | log |
 | `%LOCALAPPDATA%\im-dock\crash\` | minidump |

@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+use common::custom_icons::{self, CustomIcons};
 use shell::apps::{self, Image};
 use shell::catalog::{self, App};
 use shell::icon_theme::IconTheme;
@@ -17,6 +18,8 @@ pub enum Job {
         source: String,
         /// The picture of the icon theme in use is preferred, in its dark variant if `dark`.
         theme: Option<Arc<IconTheme>>,
+        /// Pictures the user chose for single apps, preferred over the theme's.
+        custom: Arc<CustomIcons>,
         dark: bool,
         /// The generation of pictures this is for; see `Done::Icon`.
         epoch: u32,
@@ -113,13 +116,24 @@ impl Loader {
                             id,
                             source,
                             theme,
+                            custom,
                             dark,
                             epoch,
                         } => {
-                            let themed = theme
-                                .as_deref()
-                                .and_then(|theme| themed_picture(theme, &id, &source, dark))
-                                .and_then(|path| apps::icon(&path.to_string_lossy(), 256));
+                            // A picture the user chose, or the theme's: both are finished icons.
+                            let chosen = (!custom.is_empty())
+                                .then(|| {
+                                    let exe = apps::program_behind(&source);
+                                    let keys = custom_icons::keys(&[id.as_str()], exe.as_deref());
+                                    custom.find(&keys).and_then(|path| apps::icon(path, 256))
+                                })
+                                .flatten();
+                            let themed = chosen.or_else(|| {
+                                theme
+                                    .as_deref()
+                                    .and_then(|theme| themed_picture(theme, &id, &source, dark))
+                                    .and_then(|path| apps::icon(&path.to_string_lossy(), 256))
+                            });
                             let (image, themed) = match themed {
                                 Some(image) => (Some(image), true),
                                 None => {

@@ -6,8 +6,10 @@
 
 use std::cell::{Cell, RefCell};
 use std::error::Error;
+use std::sync::Arc;
 
 use common::config::{self, Config};
+use common::custom_icons::{self, CustomIcons};
 use common::dock_file::{self, AppPin};
 use shell::center::Centerer;
 use shell::taskbar::{self, ShowWatcher};
@@ -79,6 +81,10 @@ pub enum Command {
     Preview(PreviewEvent),
     Launchpad(LaunchpadEvent),
     ToggleLaunchpad,
+    /// Choose a picture for the app known by these names (see `custom_icons::keys`).
+    ChangeIcon(Vec<String>),
+    /// Back to the app's own icon.
+    ResetIcon(Vec<String>),
     /// The app loader has results.
     AppsLoaded,
     Animating(bool),
@@ -280,6 +286,8 @@ fn animating_notice(controller: HWND) -> crate::genie::Notify {
 struct App {
     controller: HWND,
     config: Config,
+    /// The pictures chosen for single apps (`icons.toml`).
+    custom_icons: Arc<CustomIcons>,
     theme: Theme,
     /// The colour along the top of the active window, while the menu bar follows it.
     window_color: Option<[u8; 3]>,
@@ -486,6 +494,7 @@ impl App {
             Ok(file) => self.dock.set_pins(&self.gfx, file.items)?,
             Err(e) => log::warn!("keeping the previous dock: {e}"),
         }
+        self.reload_custom_icons()?;
         let new = match config::load(&common::config_file()) {
             Ok(new) => new,
             Err(e) => {
@@ -530,6 +539,64 @@ impl App {
         self.settings
             .config_changed(&self.gfx, self.theme, self.config.clone())?;
         Ok(())
+    }
+
+    // ----- icons chosen per app -----
+
+    /// Reads `icons.toml` again and gives the dock and Launchpad what changed.
+    fn reload_custom_icons(&mut self) -> Result<()> {
+        match custom_icons::load(&common::icons_file()) {
+            Ok(icons) => self.use_custom_icons(icons),
+            Err(e) => {
+                log::warn!("keeping the previous icons: {e}");
+                Ok(())
+            }
+        }
+    }
+
+    fn use_custom_icons(&mut self, icons: CustomIcons) -> Result<()> {
+        if icons == *self.custom_icons {
+            return Ok(());
+        }
+        log::info!("icons.toml: pictures changed");
+        self.custom_icons = Arc::new(icons);
+        self.dock
+            .set_custom_icons(&self.gfx, self.custom_icons.clone())?;
+        self.launchpad
+            .set_custom_icons(&self.gfx, self.custom_icons.clone())
+    }
+
+    /// Asks which picture the app known by `keys` is to show, then remembers it.
+    fn change_icon(&mut self, keys: Vec<String>) -> Result<()> {
+        if keys.is_empty() {
+            log::warn!("change icon: nothing identifies this app");
+            return Ok(());
+        }
+        // A file window belongs to Launchpad while that is up, or it would hide behind it.
+        let owner = if self.launchpad.is_open() {
+            self.launchpad.hwnd()
+        } else {
+            HWND::default()
+        };
+        let Some(picture) = shell::picker::choose_picture(owner) else {
+            return Ok(());
+        };
+        let mut icons = (*self.custom_icons).clone();
+        icons.set(&keys, &picture);
+        self.save_custom_icons(icons)
+    }
+
+    fn reset_icon(&mut self, keys: Vec<String>) -> Result<()> {
+        let mut icons = (*self.custom_icons).clone();
+        icons.remove(&keys);
+        self.save_custom_icons(icons)
+    }
+
+    fn save_custom_icons(&mut self, icons: CustomIcons) -> Result<()> {
+        if let Err(e) = custom_icons::save(&common::icons_file(), &icons) {
+            log::error!("icons.toml not saved: {e}");
+        }
+        self.use_custom_icons(icons)
     }
 
     // ----- menus -----
@@ -763,6 +830,14 @@ impl App {
                 };
                 self.dock.add_pin(&self.gfx, pin)
             }
+            Some(launchpad::Request::ChangeIcon(keys)) => {
+                push(Command::ChangeIcon(keys));
+                Ok(())
+            }
+            Some(launchpad::Request::ResetIcon(keys)) => {
+                push(Command::ResetIcon(keys));
+                Ok(())
+            }
             None => Ok(()),
         }
     }
@@ -916,6 +991,8 @@ impl App {
             Command::Preview(event) => self.dock.preview_event(&self.gfx, event),
             Command::Launchpad(event) => self.launchpad_event(event),
             Command::ToggleLaunchpad => self.toggle_launchpad(),
+            Command::ChangeIcon(keys) => self.change_icon(keys),
+            Command::ResetIcon(keys) => self.reset_icon(keys),
             Command::AppsLoaded => self.launchpad.loaded(&self.gfx),
             Command::Animating(animating) => self.dock.hold_visible(animating),
             Command::Settings(event) => {
@@ -1272,6 +1349,7 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
     let mut app = App {
         controller,
         config,
+        custom_icons: Arc::default(),
         theme,
         window_color: None,
         recolor_again: false,
@@ -1293,6 +1371,7 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
         dock,
         gfx,
     };
+    app.reload_custom_icons()?;
     app.follow_foreground();
     app.hide_taskbar();
     app.soon(TIMER_BAR_COLOR, 600);

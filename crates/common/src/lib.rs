@@ -1,6 +1,7 @@
 //! Paths, configuration and logging shared by every im-dock crate.
 
 pub mod config;
+pub mod custom_icons;
 pub mod dock_file;
 pub mod logging;
 
@@ -35,6 +36,11 @@ pub fn taskbar_state_file() -> PathBuf {
 /// The pinned items, edited by the dock (and by hand).
 pub fn dock_file() -> PathBuf {
     config_dir().join("dock.toml")
+}
+
+/// The pictures chosen for single applications.
+pub fn icons_file() -> PathBuf {
+    config_dir().join("icons.toml")
 }
 
 /// The user's own application menus; see the built-in `menus.toml` for the format.

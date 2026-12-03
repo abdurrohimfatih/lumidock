@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use common::custom_icons::{self, CustomIcons};
 use shell::apps;
 use shell::catalog::App;
 use shell::icon_theme::IconTheme;
@@ -56,11 +57,16 @@ pub enum MenuAction {
     Open,
     Elevated,
     Pin,
+    ChangeIcon,
+    ResetIcon,
 }
 
 /// What Launchpad needs the application to do.
 pub enum Request {
     Pin(App),
+    /// Choose another picture, or go back to the app's own, for the app known by these names.
+    ChangeIcon(Vec<String>),
+    ResetIcon(Vec<String>),
     Menu(Menu<MenuAction>, Anchor),
 }
 
@@ -118,6 +124,8 @@ pub struct Launchpad {
     requested: HashSet<String>,
     /// The icon theme the pictures are from, if one is in use.
     icon_theme: Option<Arc<IconTheme>>,
+    /// The pictures the user chose for single apps, which come before the theme's.
+    custom_icons: Arc<CustomIcons>,
     /// Counts the times the pictures were thrown away, so that late answers can be told.
     epoch: u32,
     /// The icon sprite of each app on the current page.
@@ -175,6 +183,7 @@ impl Launchpad {
             names: HashMap::new(),
             requested: HashSet::new(),
             icon_theme: None,
+            custom_icons: Arc::default(),
             epoch: 0,
             sprites: HashMap::new(),
             blank: None,
@@ -195,6 +204,30 @@ impl Launchpad {
 
     pub fn is_open(&self) -> bool {
         self.open
+    }
+
+    /// The window, which a file window opened from here belongs to.
+    pub fn hwnd(&self) -> HWND {
+        self.window.hwnd()
+    }
+
+    /// `icons.toml` changed: the apps involved get their new pictures at once if the sheet is up.
+    pub fn set_custom_icons(&mut self, gfx: &Gfx, icons: Arc<CustomIcons>) -> Result<()> {
+        if *icons == *self.custom_icons {
+            return Ok(());
+        }
+        self.custom_icons = icons;
+        self.release_pictures();
+        if self.open {
+            self.render_page(gfx)?;
+        }
+        Ok(())
+    }
+
+    /// The names an app is known by in `icons.toml`.
+    fn icon_keys(app: &App) -> Vec<String> {
+        let exe = apps::program_behind(&app.target());
+        custom_icons::keys(&[app.id.as_str()], exe.as_deref())
     }
 
     fn px(&self, logical: f32) -> f32 {
@@ -547,6 +580,7 @@ impl Launchpad {
                     id: app.id.clone(),
                     source: app.target(),
                     theme: self.icon_theme.clone(),
+                    custom: self.custom_icons.clone(),
                     dark: self.theme.dark,
                     epoch: self.epoch,
                 });
@@ -753,6 +787,11 @@ impl Launchpad {
                 menu.item("Run as Administrator", MenuAction::Elevated);
                 menu.separator();
                 menu.item("Keep in Dock", MenuAction::Pin);
+                menu.separator();
+                menu.item("Change Icon…", MenuAction::ChangeIcon);
+                if self.custom_icons.has(&Self::icon_keys(&app)) {
+                    menu.item("Reset Icon", MenuAction::ResetIcon);
+                }
                 self.menu_target = Some(app);
                 let anchor = Anchor {
                     x: x as i32,
@@ -807,6 +846,8 @@ impl Launchpad {
                 None
             }
             Some(MenuAction::Pin) => Some(Request::Pin(app)),
+            Some(MenuAction::ChangeIcon) => Some(Request::ChangeIcon(Self::icon_keys(&app))),
+            Some(MenuAction::ResetIcon) => Some(Request::ResetIcon(Self::icon_keys(&app))),
             None => None,
         };
         // Closed by a click somewhere else: that dismisses Launchpad too.

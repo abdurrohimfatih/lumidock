@@ -10,6 +10,7 @@ pub mod desktop;
 pub mod icon_theme;
 pub mod keys;
 pub mod peek;
+pub mod picker;
 pub mod recycle;
 pub mod session;
 pub mod taskbar;
