@@ -25,6 +25,8 @@ mod panel;
 mod popup;
 mod scroll;
 mod settings;
+#[allow(dead_code)] // Until the window that uses it is added.
+mod spotlight;
 mod watchdog;
 
 fn main() {
