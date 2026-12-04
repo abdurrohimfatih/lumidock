@@ -104,15 +104,17 @@ impl Docks {
     /// Makes the docks match the monitors: one for each that should have one, and none for a
     /// monitor that has been unplugged or is no longer wanted. Docks that stay are not laid
     /// out again; that is [`Docks::display_changed`].
+    ///
+    /// The new docks are made before the old ones go, and a dock that cannot be made is
+    /// logged and skipped: whatever happens there is always at least one dock, and one
+    /// monitor's trouble does not leave the others without theirs.
     pub fn sync_monitors(&mut self, gfx: &Gfx, displays: Displays) -> Result<()> {
         let wanted = wanted(displays);
+        let have: Vec<isize> = self.panes.iter().map(Dock::monitor).collect();
+        let want: Vec<isize> = wanted.iter().map(|m| m.handle).collect();
+        let changes = monitors::changes(&have, &want);
         let pins = self.panes[0].pins().to_vec();
-        self.panes
-            .retain(|pane| wanted.iter().any(|m| m.handle == pane.monitor()));
-        for monitor in &wanted {
-            if self.panes.iter().any(|pane| pane.monitor() == monitor.handle) {
-                continue;
-            }
+        for monitor in wanted.iter().filter(|m| changes.add.contains(&m.handle)) {
             let slot = (0..)
                 .find(|&slot| self.slot_of(slot).is_none())
                 .unwrap_or_default();
@@ -123,7 +125,7 @@ impl Docks {
                 monitor.width(),
                 monitor.height()
             );
-            let mut pane = Dock::new(
+            let made = Dock::new(
                 gfx,
                 self.owner,
                 Seat {
@@ -134,18 +136,35 @@ impl Docks {
                 self.theme,
                 pins.clone(),
                 self.show_launchpad,
-            )?;
-            pane.set_custom_icons(gfx, self.custom_icons.clone())?;
-            pane.refresh(gfx)?;
-            self.panes.push(pane);
+            )
+            .and_then(|mut pane| {
+                pane.set_custom_icons(gfx, self.custom_icons.clone())?;
+                pane.refresh(gfx)?;
+                Ok(pane)
+            });
+            match made {
+                Ok(pane) => self.panes.push(pane),
+                Err(e) => log::error!("no dock for that monitor: {e}"),
+            }
         }
-        // Never empty: the primary monitor is always wanted.
-        let place: HashMap<isize, usize> = wanted
+        // Only now: if none of the wanted docks exists, the old ones stay (they fall back to
+        // the primary monitor) rather than leaving nothing.
+        if self.panes.iter().any(|pane| want.contains(&pane.monitor())) {
+            self.panes
+                .retain(|pane| !changes.remove.contains(&pane.monitor()));
+            if let Some(menu) = self.menu
+                && self.slot_of(menu).is_none()
+            {
+                self.menu = None;
+            }
+        }
+        let place: HashMap<isize, usize> = want
             .iter()
             .enumerate()
-            .map(|(index, m)| (m.handle, index))
+            .map(|(index, &handle)| (handle, index))
             .collect();
-        self.panes.sort_by_key(|pane| place[&pane.monitor()]);
+        self.panes
+            .sort_by_key(|pane| place.get(&pane.monitor()).copied().unwrap_or(usize::MAX));
         Ok(())
     }
 
@@ -265,10 +284,15 @@ impl Docks {
     /// Monitors, resolution or scaling changed.
     pub fn display_changed(&mut self, gfx: &Gfx, displays: Displays) -> Result<()> {
         self.sync_monitors(gfx, displays)?;
+        // Every dock is laid out even if one fails; the first failure is reported.
+        let mut failed = None;
         for pane in &mut self.panes {
-            pane.display_changed(gfx)?;
+            if let Err(e) = pane.display_changed(gfx) {
+                log::error!("dock not laid out after the display change: {e}");
+                failed.get_or_insert(e);
+            }
         }
-        Ok(())
+        failed.map_or(Ok(()), Err)
     }
 
     pub fn animating(&self) -> bool {

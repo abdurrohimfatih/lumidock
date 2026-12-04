@@ -457,8 +457,9 @@ impl MenuBar {
         }
     }
 
+    /// The monitor the bar was made for, even if it has been unplugged since.
     pub fn monitor_handle(&self) -> isize {
-        self.monitor().handle
+        self.secondary.unwrap_or_else(|| monitors::primary().handle)
     }
 
     pub fn hwnd(&self) -> HWND {

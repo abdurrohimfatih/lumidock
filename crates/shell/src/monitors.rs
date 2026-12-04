@@ -138,6 +138,23 @@ fn order(monitors: &mut [Monitor]) {
     monitors.sort_by_key(|m| (!m.primary, m.rect.left, m.rect.top));
 }
 
+/// What has to happen so that what exists for the monitors `have` matches the monitors
+/// `want` (handles).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Changes {
+    /// Wanted and not there yet.
+    pub add: Vec<isize>,
+    /// There and no longer wanted: unplugged, or not the primary monitor any more.
+    pub remove: Vec<isize>,
+}
+
+pub fn changes(have: &[isize], want: &[isize]) -> Changes {
+    Changes {
+        add: want.iter().copied().filter(|m| !have.contains(m)).collect(),
+        remove: have.iter().copied().filter(|m| !want.contains(m)).collect(),
+    }
+}
+
 /// How many pixels of `rect` lie inside `monitor`, width and height separately.
 pub fn visible_part(rect: RECT, monitor: RECT) -> (i32, i32) {
     (
@@ -213,6 +230,43 @@ mod tests {
         // Entirely on another monitor.
         assert_eq!(visible_part(rect(2000, 0, 2400, 300), screen), (0, 300));
         assert_eq!(visible_part(rect(-500, 0, -100, 300), screen), (0, 300));
+    }
+
+    #[test]
+    fn changes_find_what_to_add_and_what_to_remove() {
+        // Nothing changed.
+        assert_eq!(changes(&[1, 2], &[1, 2]), Changes::default());
+        // A monitor is plugged in, then unplugged.
+        assert_eq!(
+            changes(&[1], &[1, 2]),
+            Changes {
+                add: vec![2],
+                remove: vec![]
+            }
+        );
+        assert_eq!(
+            changes(&[1, 2], &[1]),
+            Changes {
+                add: vec![],
+                remove: vec![2]
+            }
+        );
+        // Only the primary one is wanted and another monitor became the primary one.
+        assert_eq!(
+            changes(&[1], &[2]),
+            Changes {
+                add: vec![2],
+                remove: vec![1]
+            }
+        );
+        // Nothing there yet.
+        assert_eq!(
+            changes(&[], &[1, 2]),
+            Changes {
+                add: vec![1, 2],
+                remove: vec![]
+            }
+        );
     }
 
     /// The machine running the tests has at least one monitor, and exactly one primary.

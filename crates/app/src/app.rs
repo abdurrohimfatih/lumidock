@@ -63,6 +63,11 @@ const TIMER_TRASH: usize = 4;
 const TIMER_BAR_COLOR: usize = 5;
 /// Looks for new windows to center, and again while some are still settling.
 const TIMER_CENTER: usize = 6;
+/// Monitors came or went or changed: handled once the burst of messages is over.
+const TIMER_DISPLAY: usize = 7;
+/// How long the display must be quiet before it is laid out again. Windows reports one
+/// change as several messages, and the monitors are not all ready at the first.
+const DISPLAY_QUIET_MS: u32 = 500;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
@@ -493,30 +498,35 @@ impl App {
         } else {
             Vec::new()
         };
+        let have: Vec<isize> = self.extra_bars.iter().map(MenuBar::monitor_handle).collect();
+        let want: Vec<isize> = wanted.iter().map(|m| m.handle).collect();
+        let changes = monitors::changes(&have, &want);
         self.extra_bars
-            .retain(|bar| wanted.iter().any(|m| m.handle == bar.monitor_handle()));
+            .retain(|bar| !changes.remove.contains(&bar.monitor_handle()));
         let settings = self.config.menubar.clone();
         let theme = self.secondary_bar_theme();
         for bar in &mut self.extra_bars {
-            bar.configure(&self.gfx, settings.clone(), theme)?;
-        }
-        for monitor in wanted {
-            if self
-                .extra_bars
-                .iter()
-                .any(|bar| bar.monitor_handle() == monitor.handle)
-            {
-                continue;
+            // One bar's trouble must not keep the others from being set up.
+            if let Err(e) = bar.configure(&self.gfx, settings.clone(), theme) {
+                log::error!("menu bar of another monitor not configured: {e}");
             }
-            log::info!("menu bar for the monitor at ({}, {})", monitor.rect.left, monitor.rect.top);
-            let bar = new_bar(
+        }
+        for monitor in wanted.into_iter().filter(|m| changes.add.contains(&m.handle)) {
+            log::info!(
+                "menu bar for the monitor at ({}, {})",
+                monitor.rect.left,
+                monitor.rect.top
+            );
+            match new_bar(
                 &self.gfx,
                 self.controller,
                 settings.clone(),
                 theme,
                 Some(monitor),
-            )?;
-            self.extra_bars.push(bar);
+            ) {
+                Ok(bar) => self.extra_bars.push(bar),
+                Err(e) => log::error!("no menu bar for that monitor: {e}"),
+            }
         }
         Ok(())
     }
@@ -540,6 +550,38 @@ impl App {
             }
             None => Ok(()),
         }
+    }
+
+    /// The monitors have stopped changing: lay everything out for the ones there are now.
+    /// Each step is tried even if an earlier one failed, so one monitor's trouble does not
+    /// leave the others half done.
+    fn display_settled(&mut self) -> Result<()> {
+        self.close_menu()?;
+        self.launchpad.close(false);
+        self.settings.close();
+        if let Some(genie) = &mut self.genie {
+            genie.display_changed();
+        }
+        log::info!("display changed: {} monitor(s)", monitors::list().len());
+        let displays = self.config.general.displays;
+        let results = [
+            self.docks.display_changed(&self.gfx, displays),
+            self.sync_bars(),
+            self.with_bars(MenuBar::display_changed),
+        ];
+        // A monitor that has just been plugged in gets a taskbar of Explorer's; hide it too.
+        if self.config.general.hide_taskbar {
+            self.soon(TIMER_HIDE, taskbar::SETTLE_MS);
+        }
+        let presence = self.update_presence();
+        let mut failed = None;
+        for result in results.into_iter().chain([presence]) {
+            if let Err(e) = result {
+                log::error!("after the display change: {e}");
+                failed.get_or_insert(e);
+            }
+        }
+        failed.map_or(Ok(()), Err)
     }
 
     fn retheme(&mut self) -> Result<()> {
@@ -994,6 +1036,7 @@ impl App {
                 Ok(())
             }
             TIMER_PRESENCE => self.update_presence(),
+            TIMER_DISPLAY => self.display_settled(),
             TIMER_BAR_COLOR => {
                 let result = self.follow_window_color();
                 if std::mem::take(&mut self.recolor_again) {
@@ -1035,19 +1078,11 @@ impl App {
                 }
                 Ok(())
             }
-            Command::DisplayChanged => self
-                .close_menu()
-                .map(|()| {
-                    self.launchpad.close(false);
-                    self.settings.close();
-                    if let Some(genie) = &mut self.genie {
-                        genie.display_changed();
-                    }
-                    log::info!("display changed");
-                })
-                .and_then(|()| self.docks.display_changed(&self.gfx, self.config.general.displays))
-                .and_then(|()| self.sync_bars())
-                .and_then(|()| self.with_bars(MenuBar::display_changed)),
+            Command::DisplayChanged => {
+                // Not `soon`: every message restarts the wait, so the last one decides.
+                self.start_timer(TIMER_DISPLAY, DISPLAY_QUIET_MS);
+                Ok(())
+            }
             Command::Retheme => self.retheme(),
             Command::Dock(window, event) => self.dock_event(window, event),
             Command::Bar(window, event) => self.bar_event(window, event),
