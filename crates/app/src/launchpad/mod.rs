@@ -2,7 +2,7 @@
 //! or by typing.
 
 mod grid;
-mod loader;
+pub(crate) mod loader;
 pub(crate) mod search;
 
 use std::collections::{HashMap, HashSet};

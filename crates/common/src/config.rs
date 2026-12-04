@@ -77,6 +77,12 @@ hotkey = "ctrl+alt+space"
 # Nama aplikasi yang tidak ditampilkan
 hidden = []
 
+[spotlight]
+# Kotak pencarian di tengah layar: aplikasi, hitungan, konversi satuan, dan perintah sistem
+enabled = true
+# Shortcut global; kosongkan untuk mematikan
+hotkey = "alt+space"
+
 [windows]
 # Animasi minimize/restore: "genie", "scale", atau "system" (bawaan Windows, tanpa DLL)
 minimize_effect = "genie"
@@ -100,6 +106,7 @@ pub struct Config {
     pub dock: Dock,
     pub menubar: MenuBar,
     pub launchpad: Launchpad,
+    pub spotlight: Spotlight,
     pub windows: Windows,
 }
 
@@ -322,6 +329,23 @@ impl Default for Launchpad {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Spotlight {
+    pub enabled: bool,
+    /// Global shortcut such as `alt+space`; empty for none.
+    pub hotkey: String,
+}
+
+impl Default for Spotlight {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            hotkey: "alt+space".into(),
+        }
+    }
+}
+
 /// The menu bar takes the colour of the window under it when its `color` is `window`.
 pub fn follows_window(color: &str) -> bool {
     color.trim().eq_ignore_ascii_case("window")
@@ -500,5 +524,17 @@ mod tests {
             Displays::All
         );
         assert!(parse("[general]\ndisplays = \"some\"").is_err());
+    }
+
+    #[test]
+    fn spotlight_is_on_and_answers_to_alt_space() {
+        let spotlight = parse("").unwrap().spotlight;
+        assert!(spotlight.enabled);
+        assert_eq!(spotlight.hotkey, "alt+space");
+        let off = parse("[spotlight]\nenabled = false\nhotkey = \"\"")
+            .unwrap()
+            .spotlight;
+        assert!(!off.enabled && off.hotkey.is_empty());
+        assert!(parse("[spotlight]\nnope = 1").is_err());
     }
 }

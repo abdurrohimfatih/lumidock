@@ -27,6 +27,7 @@ pub enum Setting {
     Autostart,
     HideTaskbar,
     Displays,
+    Spotlight,
     Theme,
     TransparencyEnabled,
     Transparency,
@@ -65,6 +66,7 @@ impl Setting {
             Setting::Autostart => return None,
             Setting::HideTaskbar => ("general", "hide_taskbar"),
             Setting::Displays => ("general", "displays"),
+            Setting::Spotlight => ("spotlight", "enabled"),
             Setting::Theme => ("appearance", "theme"),
             Setting::TransparencyEnabled => ("appearance", "transparency_enabled"),
             Setting::Transparency => ("appearance", "transparency"),
@@ -272,6 +274,12 @@ pub fn rows(page: Page, config: &Config, autostart: bool, themes: &[String]) -> 
                         Displays::All => "all",
                     },
                 ),
+            ),
+            row(
+                Setting::Spotlight,
+                "Spotlight",
+                "Apps, sums, units, commands",
+                Toggle(config.spotlight.enabled),
             ),
             row(
                 Setting::Theme,

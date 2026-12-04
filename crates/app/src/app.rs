@@ -37,11 +37,13 @@ use crate::overflow::{self, Overflow, OverflowEvent};
 use crate::panel::{Panel, PanelEvent};
 use crate::popup::{Anchor, Entry, Menu, Outcome, Popup, PopupEvent};
 use crate::settings::{Settings, SettingsEvent};
+use crate::spotlight::{self, Spotlight, SpotlightEvent};
 
 const CONTROLLER_CLASS: PCWSTR = w!("Lumidock.Controller");
 const INSTANCE_MUTEX: PCWSTR = w!(r"Local\Lumidock.Instance");
 const HOTKEY_QUIT: i32 = 1;
 const HOTKEY_LAUNCHPAD: i32 = 2;
+const HOTKEY_SPOTLIGHT: i32 = 3;
 const WM_APP_SHELL_CHANGE: u32 = WM_APP + 1;
 const WM_APP_TRAY: u32 = WM_APP + 2;
 const WM_APP_AUDIO: u32 = WM_APP + 3;
@@ -53,6 +55,7 @@ const WM_APP_APPS: u32 = WM_APP + 8;
 /// Something started or stopped moving into or out of the dock.
 const WM_APP_ANIMATING: u32 = WM_APP + 9;
 const WM_APP_SETTINGS: u32 = WM_APP + 10;
+const WM_APP_SPOTLIGHT_APPS: u32 = WM_APP + 11;
 
 const TIMER_HIDE: usize = 1;
 /// Window events come in bursts: act once, shortly after the first.
@@ -89,6 +92,10 @@ pub enum Command {
     Preview(isize, PreviewEvent),
     Launchpad(LaunchpadEvent),
     ToggleLaunchpad,
+    Spotlight(SpotlightEvent),
+    ToggleSpotlight,
+    /// The app loader of Spotlight has results.
+    SpotlightApps,
     /// Choose a picture for the app known by these names (see `custom_icons::keys`).
     ChangeIcon(Vec<String>),
     /// Back to the app's own icon.
@@ -176,6 +183,8 @@ extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         WM_CLOSE => push(Command::Quit),
         WM_HOTKEY if wp.0 == HOTKEY_QUIT as usize => push(Command::Quit),
         WM_HOTKEY if wp.0 == HOTKEY_LAUNCHPAD as usize => push(Command::ToggleLaunchpad),
+        WM_HOTKEY if wp.0 == HOTKEY_SPOTLIGHT as usize => push(Command::ToggleSpotlight),
+        WM_APP_SPOTLIGHT_APPS => push(Command::SpotlightApps),
         WM_APP_LAUNCHPAD => push(Command::ToggleLaunchpad),
         WM_APP_APPS => push(Command::AppsLoaded),
         WM_APP_ANIMATING => push(Command::Animating(wp.0 != 0)),
@@ -320,6 +329,7 @@ struct App {
     overflow: Overflow,
     settings: Settings,
     launchpad: Launchpad,
+    spotlight: Spotlight,
     bar: Option<MenuBar>,
     /// The menu bars of the other monitors, which have a few segments only.
     extra_bars: Vec<MenuBar>,
@@ -558,6 +568,7 @@ impl App {
     fn display_settled(&mut self) -> Result<()> {
         self.close_menu()?;
         self.launchpad.close(false);
+        self.spotlight.close(false);
         self.settings.close();
         if let Some(genie) = &mut self.genie {
             genie.display_changed();
@@ -619,6 +630,7 @@ impl App {
         let dock_changed = new.dock != self.config.dock
             || new.launchpad.show_in_dock != self.config.launchpad.show_in_dock;
         let hotkey_changed = new.launchpad.hotkey != self.config.launchpad.hotkey;
+        let spotlight_changed = new.spotlight != self.config.spotlight;
         let bar_changed = new.menubar != self.config.menubar;
         let windows_changed = new.windows != self.config.windows;
         self.config = new;
@@ -639,6 +651,12 @@ impl App {
         }
         if hotkey_changed {
             register_launchpad_hotkey(self.controller, &self.config.launchpad.hotkey);
+        }
+        if spotlight_changed {
+            register_spotlight_hotkey(self.controller, &self.config.spotlight);
+            if !self.config.spotlight.enabled {
+                self.spotlight.close(false);
+            }
         }
         self.retheme()?;
         if bar_changed {
@@ -921,6 +939,54 @@ impl App {
         )
     }
 
+    // ----- spotlight -----
+
+    fn toggle_spotlight(&mut self) -> Result<()> {
+        if self.spotlight.is_open() {
+            self.spotlight.close(true);
+            return Ok(());
+        }
+        if !self.config.spotlight.enabled {
+            return Ok(());
+        }
+        self.close_menu()?;
+        self.launchpad.close(false);
+        // On the monitor the pointer is on, where the shortcut was pressed.
+        let monitor = monitors::at_cursor();
+        let hidden = self.config.launchpad.hidden.clone();
+        self.spotlight
+            .open(&self.gfx, self.theme, monitor.scale(), monitor.rect, hidden)
+    }
+
+    fn spotlight_event(&mut self, event: SpotlightEvent) -> Result<()> {
+        match self.spotlight.handle(&self.gfx, event)? {
+            Some(spotlight::Request::Run(command)) => self.run_spotlight_command(command),
+            None => Ok(()),
+        }
+    }
+
+    /// Spotlight has closed; this does what it was asked.
+    fn run_spotlight_command(&mut self, command: spotlight::engine::Command) -> Result<()> {
+        use spotlight::engine::Command as Do;
+        match command {
+            Do::Session(action) => self.session(action),
+            Do::EmptyTrash => {
+                shell::recycle::empty(self.controller);
+                Ok(())
+            }
+            Do::WindowsSettings => {
+                shell::apps::launch(self.controller, "ms-settings:", "", false);
+                Ok(())
+            }
+            Do::Settings => self.open_settings(),
+            Do::Launchpad => self.toggle_launchpad(),
+            Do::Quit => {
+                push(Command::Quit);
+                Ok(())
+            }
+        }
+    }
+
     fn launchpad_request(&mut self, request: Option<launchpad::Request>) -> Result<()> {
         match request {
             Some(launchpad::Request::Menu(menu, anchor)) => {
@@ -989,6 +1055,7 @@ impl App {
             || self.panel.is_open()
             || self.overflow.is_open()
             || self.launchpad.is_open()
+            || self.spotlight.is_open()
         {
             return Ok(());
         }
@@ -1094,6 +1161,9 @@ impl App {
             Command::Preview(window, event) => self.docks.preview_event(&self.gfx, window, event),
             Command::Launchpad(event) => self.launchpad_event(event),
             Command::ToggleLaunchpad => self.toggle_launchpad(),
+            Command::Spotlight(event) => self.spotlight_event(event),
+            Command::ToggleSpotlight => self.toggle_spotlight(),
+            Command::SpotlightApps => self.spotlight.loaded(&self.gfx),
             Command::ChangeIcon(keys) => self.change_icon(keys),
             Command::ResetIcon(keys) => self.reset_icon(keys),
             Command::AppsLoaded => self.launchpad.loaded(&self.gfx),
@@ -1274,22 +1344,36 @@ fn strip_of(frame: RECT, screen: RECT, bar: i32, scale: f32) -> Option<RECT> {
 
 /// Replaces the Launchpad shortcut; empty text means none.
 fn register_launchpad_hotkey(controller: HWND, shortcut: &str) {
+    register_hotkey(controller, HOTKEY_LAUNCHPAD, "launchpad", shortcut);
+}
+
+/// Replaces the Spotlight shortcut; none while Spotlight is off.
+fn register_spotlight_hotkey(controller: HWND, spotlight: &config::Spotlight) {
+    let shortcut = if spotlight.enabled {
+        spotlight.hotkey.as_str()
+    } else {
+        ""
+    };
+    register_hotkey(controller, HOTKEY_SPOTLIGHT, "spotlight", shortcut);
+}
+
+fn register_hotkey(controller: HWND, id: i32, what: &str, shortcut: &str) {
     unsafe {
         // Fails if none was registered, which is fine.
-        let _ = UnregisterHotKey(Some(controller), HOTKEY_LAUNCHPAD);
+        let _ = UnregisterHotKey(Some(controller), id);
     }
     if shortcut.trim().is_empty() {
         return;
     }
     let Some((modifiers, key)) = shell::keys::hotkey(shortcut) else {
-        log::warn!("launchpad hotkey {shortcut:?} is not a shortcut");
+        log::warn!("{what} hotkey {shortcut:?} is not a shortcut");
         return;
     };
     let modifiers = modifiers | MOD_NOREPEAT;
     let registered =
-        unsafe { RegisterHotKey(Some(controller), HOTKEY_LAUNCHPAD, modifiers, key.into()) };
+        unsafe { RegisterHotKey(Some(controller), id, modifiers, key.into()) };
     if let Err(e) = registered {
-        log::warn!("launchpad hotkey {shortcut} is taken by another program: {e}");
+        log::warn!("{what} hotkey {shortcut} is taken by another program: {e}");
     }
 }
 
@@ -1450,6 +1534,13 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
     // Created after the dock and bar, so it covers them.
     let launchpad = Launchpad::new(&gfx, controller, theme, apps_loaded)?;
     register_launchpad_hotkey(controller, &config.launchpad.hotkey);
+    let spotlight = Spotlight::new(
+        &gfx,
+        controller,
+        theme,
+        system::Notify::new(controller, WM_APP_SPOTLIGHT_APPS),
+    )?;
+    register_spotlight_hotkey(controller, &config.spotlight);
     let notify = system::Notify::new(controller, WM_APP_WORKER);
     let panel = Panel::new(&gfx, controller, theme, notify)?;
     let overflow = Overflow::new(&gfx, theme)?;
@@ -1472,6 +1563,7 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
         popup,
         dialog,
         launchpad,
+        spotlight,
         panel,
         overflow,
         settings,
