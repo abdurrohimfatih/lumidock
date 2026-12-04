@@ -92,7 +92,18 @@ The reason is recorded in the log: `no animation for <program>: <reason>`.
 | `it has no dock icon` | a dialog or tool window |
 | `too many at once` | 6 animations are already running |
 
-Administrator programs and games are not hooked, so they are not logged.
+Games are not hooked, so they are not logged. A program that runs as administrator while
+lumidock does not (Task Manager, Services, Registry Editor) is logged as
+`no animation for <program>: it runs as administrator and lumidock does not`.
+
+**Why administrator programs have no animation.** Windows (UIPI) accepts `SetWindowsHookEx` for
+such a thread but never loads the DLL into it, so nothing announces the minimize or restore;
+this used to be logged as "hooked" although nothing happened (measured with Task Manager and
+Services: no `minimize animation` line, against one for an ordinary window). DWM also refuses
+`DWMWA_TRANSITIONS_FORCEDISABLED` for such a window (`E_HANDLE`), so the built-in animation
+cannot be switched off from here either. Running lumidock as administrator would lift both
+limits, but it has other costs (drag and drop from ordinary programs stops working) and is not
+done. Clicking their Dock icon still minimizes and restores them, without the animation.
 
 ## Limitations
 

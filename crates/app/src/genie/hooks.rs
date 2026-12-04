@@ -79,7 +79,7 @@ fn beside_us(name: &str) -> Option<PathBuf> {
     path.exists().then_some(path)
 }
 
-/// Whether the process is 32-bit; `None` if it cannot even be asked (elevated).
+/// Whether the process is 32-bit; `None` if it cannot be asked.
 fn is_32_bit(process: u32) -> Option<bool> {
     unsafe {
         let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process).ok()?;
@@ -189,6 +189,16 @@ impl Hooks {
     }
 
     fn install(&mut self, thread: u32, process: u32) -> Hook {
+        // Windows accepts a hook for such a thread and then never loads the DLL into it, so
+        // it would look hooked and do nothing; say so instead.
+        if shell::integrity::outranks_us(process) {
+            let exe = shell::tasks::executable_of(process);
+            let name = std::path::Path::new(&exe)
+                .file_name()
+                .map_or_else(|| process.to_string(), |n| n.to_string_lossy().into_owned());
+            log::info!("no animation for {name}: it runs as administrator and lumidock does not");
+            return Hook::Failed;
+        }
         match is_32_bit(process) {
             None => Hook::Failed,
             Some(false) => {
