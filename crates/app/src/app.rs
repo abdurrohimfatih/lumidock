@@ -755,9 +755,10 @@ impl App {
             shell::session::perform(action);
             return Ok(());
         }
-        let scale = unsafe { GetDpiForWindow(self.controller) }.max(96) as f32 / 96.0;
+        // On the monitor the pointer is on: the menu that asked is there.
+        let monitor = monitors::at_cursor();
         self.dialog
-            .open(&self.gfx, &self.theme, scale, primary_screen(), action)
+            .open(&self.gfx, &self.theme, monitor.scale(), monitor.rect, action)
     }
 
     fn dialog_event(&mut self, event: DialogEvent) -> Result<()> {
@@ -844,13 +845,13 @@ impl App {
     fn open_settings(&mut self) -> Result<()> {
         self.close_menu()?;
         self.launchpad.close(false);
-        let scale = unsafe { GetDpiForWindow(self.controller) }.max(96) as f32 / 96.0;
+        let monitor = monitors::at_cursor();
         self.settings.open(
             &self.gfx,
             self.theme,
             self.config.clone(),
-            scale,
-            primary_screen(),
+            monitor.scale(),
+            monitor.rect,
         )?;
         // Our own windows raise no events for the dock.
         self.soon(TIMER_REFRESH, 120);
@@ -865,14 +866,15 @@ impl App {
             return Ok(());
         }
         self.close_menu()?;
-        let scale = unsafe { GetDpiForWindow(self.controller) }.max(96) as f32 / 96.0;
+        // On the monitor the pointer is on: where the hotkey was pressed or the dock clicked.
+        let monitor = monitors::at_cursor();
         let hidden = self.config.launchpad.hidden.clone();
         self.launchpad.open(
             &self.gfx,
             self.theme,
             self.docks.icon_theme(),
-            scale,
-            primary_screen(),
+            monitor.scale(),
+            monitor.rect,
             hidden,
         )
     }
