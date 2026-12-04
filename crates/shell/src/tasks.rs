@@ -306,8 +306,11 @@ pub fn foreground() -> isize {
 pub fn activate(hwnd: isize) {
     let window = handle(hwnd);
     unsafe {
-        if IsIconic(window).as_bool() {
-            let _ = ShowWindowAsync(window, SW_RESTORE);
+        if IsIconic(window).as_bool() && !ShowWindowAsync(window, SW_RESTORE).as_bool() {
+            // Windows refuses that for a window of a program with more rights than ours (Task
+            // Manager), and the window stays minimized although the focus call below succeeds.
+            // The window takes a system command from us, as it does for minimize.
+            system_command(hwnd, SC_RESTORE);
         }
         if !SetForegroundWindow(window).as_bool() {
             SwitchToThisWindow(window, true);
