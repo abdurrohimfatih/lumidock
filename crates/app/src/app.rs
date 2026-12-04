@@ -1317,6 +1317,7 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
     let dock = Dock::new(
         &gfx,
         controller,
+        shell::monitors::primary(),
         config.dock.clone(),
         theme.tinted(&config.dock.color),
         pins,

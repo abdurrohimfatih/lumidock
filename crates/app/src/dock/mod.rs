@@ -32,7 +32,6 @@ use ui::theme::Theme;
 use ui::warp::Frame;
 use windows::UI::Composition::{CompositionSurfaceBrush, ContainerVisual, SpriteVisual};
 use windows::Win32::Foundation::*;
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::{
     DragAcceptFiles, DragFinish, DragQueryFileW, DragQueryPoint, HDROP,
@@ -273,6 +272,8 @@ pub struct Dock {
     settings: config::Dock,
     theme: Theme,
     pins: Vec<Pin>,
+    /// The monitor this dock stands on (an `HMONITOR`).
+    monitor: isize,
     screen: RECT,
     scale: f32,
     metrics: Metrics,
@@ -357,6 +358,7 @@ impl Dock {
     pub fn new(
         gfx: &Gfx,
         owner: HWND,
+        monitor: monitors::Monitor,
         settings: config::Dock,
         theme: Theme,
         pins: Vec<Pin>,
@@ -398,6 +400,7 @@ impl Dock {
             settings,
             theme,
             pins,
+            monitor: monitor.handle,
             screen: RECT::default(),
             scale: 1.0,
             metrics: Metrics {
@@ -497,8 +500,12 @@ impl Dock {
     }
 
     fn measure_screen(&mut self) -> Result<()> {
-        self.screen = monitors::primary().rect;
-        self.scale = unsafe { GetDpiForWindow(self.window.hwnd()) }.max(96) as f32 / 96.0;
+        // A monitor that has just been unplugged: fall back to the primary one until
+        // whoever owns this dock removes it.
+        let monitor = monitors::info(self.monitor).unwrap_or_else(monitors::primary);
+        self.screen = monitor.rect;
+        // The DPI of the monitor, not of the window: the window may not have moved there yet.
+        self.scale = monitor.scale();
         Ok(())
     }
 
