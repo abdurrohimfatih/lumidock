@@ -9,6 +9,10 @@ use crate::launchpad::search;
 /// The most hits shown.
 pub const MAX_HITS: usize = 8;
 
+/// Commands are offered only from this many typed characters on. One letter and Enter must
+/// never put the computer to sleep or quit lumidock.
+const MIN_COMMAND_QUERY: usize = 2;
+
 /// A thing the box can do besides opening an app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
@@ -99,10 +103,12 @@ pub fn find(query: &str, apps: &[&str]) -> Vec<Hit> {
     // One list for apps and commands, so that one search ranks them against each other.
     let mut names: Vec<&str> = apps.to_vec();
     let mut targets: Vec<Target> = (0..apps.len()).map(Target::App).collect();
-    for (index, (_, aliases)) in COMMANDS.iter().enumerate() {
-        for alias in *aliases {
-            names.push(alias);
-            targets.push(Target::Command(index));
+    if query.chars().count() >= MIN_COMMAND_QUERY {
+        for (index, (_, aliases)) in COMMANDS.iter().enumerate() {
+            for alias in *aliases {
+                names.push(alias);
+                targets.push(Target::Command(index));
+            }
         }
     }
     let mut seen_commands = Vec::new();
@@ -253,6 +259,22 @@ mod tests {
         let hits = find("2+2", &names);
         assert_eq!(hits.len(), MAX_HITS);
         assert_eq!(hits[0].action, Action::Copy("4".into()));
+    }
+
+    #[test]
+    fn one_letter_never_offers_a_command() {
+        // "s" would put "Sleep" and "Shut Down" in front of Enter.
+        for letter in ["s", "q", "l", "r", "e"] {
+            assert!(
+                find(letter, &[])
+                    .iter()
+                    .all(|h| !matches!(h.action, Action::Run(_))),
+                "{letter}"
+            );
+        }
+        // Two letters are enough.
+        assert!(matches!(find("sl", &[])[0].action, Action::Run(_)));
+        assert!(matches!(find("qu", &[])[0].action, Action::Run(_)));
     }
 
     #[test]
