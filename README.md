@@ -114,7 +114,7 @@ cargo clippy --workspace --all-targets
 .\scripts\e2e-flicker.ps1   # no flicker on minimize/restore
 .\scripts\e2e-dockclick.ps1 # clicking a Dock icon: preview closes, Dock shows during the animation
 .\scripts\e2e-settings.ps1  # Settings window, full screen, display changes
-.scriptse2e-multimon.ps1 # one Dock and bar per monitor (the two-monitor checks need two)
+.\scripts\e2e-multimon.ps1 # one Dock and bar per monitor (the two-monitor checks need two)
 .\scripts\soak.ps1 -Minutes 120 # endurance test; run it while the computer is left alone
 cargo test -p system --test hardware -- --ignored --nocapture --test-threads=1
 .\scripts\measure.ps1       # RAM, handles, threads, idle CPU
