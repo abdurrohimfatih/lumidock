@@ -1911,10 +1911,17 @@ impl Dock {
 
     /// `dock.toml` was changed on disk.
     pub fn set_pins(&mut self, gfx: &Gfx, pins: Vec<Pin>) -> Result<()> {
+        if pins != self.pins {
+            log::info!("dock.toml reloaded");
+        }
+        self.adopt_pins(gfx, pins)
+    }
+
+    /// Takes over `pins` (from the file, or from another dock) without saying so.
+    pub fn adopt_pins(&mut self, gfx: &Gfx, pins: Vec<Pin>) -> Result<()> {
         if pins == self.pins {
             return Ok(());
         }
-        log::info!("dock pins updated");
         self.pins = pins;
         self.rebuild(gfx)?;
         self.update_region();

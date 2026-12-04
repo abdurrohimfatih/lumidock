@@ -67,7 +67,7 @@ impl Docks {
         let pins = self.panes[from].pins().to_vec();
         for (slot, pane) in self.panes.iter_mut().enumerate() {
             if slot != from && pane.pins() != pins {
-                pane.set_pins(gfx, pins.clone())?;
+                pane.adopt_pins(gfx, pins.clone())?;
             }
         }
         Ok(())
@@ -139,8 +139,10 @@ impl Docks {
 
     /// `dock.toml` was changed on disk.
     pub fn set_pins(&mut self, gfx: &Gfx, pins: Vec<Pin>) -> Result<()> {
-        for pane in &mut self.panes {
-            pane.set_pins(gfx, pins.clone())?;
+        // Only the first says so in the log.
+        self.primary().set_pins(gfx, pins.clone())?;
+        for pane in self.panes.iter_mut().skip(1) {
+            pane.adopt_pins(gfx, pins.clone())?;
         }
         Ok(())
     }
