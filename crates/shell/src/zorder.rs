@@ -29,7 +29,8 @@ fn hides(window: RECT, bar: RECT, screen: RECT, ex_style: u32) -> bool {
 
 /// The first window of another program above `own` that hides `bar` (screen pixels).
 pub fn covering(own: isize, bar: RECT) -> Option<isize> {
-    let screen = monitors::primary().rect;
+    // The monitor the bar is on: a window is big enough to hide it by its share of that one.
+    let screen = monitors::at_point((bar.left + bar.right) / 2, (bar.top + bar.bottom) / 2).rect;
     let ours = std::process::id();
     let mut next = unsafe { GetWindow(handle(own), GW_HWNDPREV) };
     // Bounded: the order can change under our feet.

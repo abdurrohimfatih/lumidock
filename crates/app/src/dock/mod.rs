@@ -1966,6 +1966,16 @@ impl Dock {
         Ok(())
     }
 
+    /// The monitor this dock stands on (an `HMONITOR`).
+    pub fn monitor(&self) -> isize {
+        self.monitor
+    }
+
+    /// Which of the docks this is; see [`TIMER_STRIDE`].
+    pub fn slot(&self) -> usize {
+        self.slot
+    }
+
     /// Whether `hwnd` is this dock's window or its preview.
     pub fn owns(&self, hwnd: isize) -> bool {
         self.window.hwnd().0 as isize == hwnd || self.preview.hwnd().0 as isize == hwnd
@@ -2332,6 +2342,15 @@ impl Dock {
             x as i32
         );
         self.moved(gfx, x, self.baseline() - 4.0)
+    }
+}
+
+impl Drop for Dock {
+    /// A repeating timer would otherwise keep firing at a dock that is no longer there.
+    fn drop(&mut self) {
+        for base in TIMER_SETTLE..=TIMER_PEEK_CHECK {
+            self.stop_timer(base);
+        }
     }
 }
 

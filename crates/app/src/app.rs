@@ -509,6 +509,7 @@ impl App {
         log::info!("config reloaded");
         self.close_menu()?;
         let hide_changed = new.general.hide_taskbar != self.config.general.hide_taskbar;
+        let displays_changed = new.general.displays != self.config.general.displays;
         let dock_changed = new.dock != self.config.dock
             || new.launchpad.show_in_dock != self.config.launchpad.show_in_dock;
         let hotkey_changed = new.launchpad.hotkey != self.config.launchpad.hotkey;
@@ -521,6 +522,10 @@ impl App {
             } else {
                 self.show_taskbar();
             }
+        }
+        if displays_changed {
+            self.docks
+                .sync_monitors(&self.gfx, self.config.general.displays)?;
         }
         if dock_changed {
             self.configure_dock()?;
@@ -961,7 +966,7 @@ impl App {
                     }
                     log::info!("display changed");
                 })
-                .and_then(|()| self.docks.display_changed(&self.gfx))
+                .and_then(|()| self.docks.display_changed(&self.gfx, self.config.general.displays))
                 .and_then(|()| self.with_bar(MenuBar::display_changed)),
             Command::Retheme => self.retheme(),
             Command::Dock(window, event) => self.dock_event(window, event),
@@ -1305,6 +1310,7 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
     let docks = Docks::new(
         &gfx,
         controller,
+        config.general.displays,
         config.dock.clone(),
         theme.tinted(&config.dock.color),
         pins,

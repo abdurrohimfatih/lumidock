@@ -1,7 +1,7 @@
 //! What the settings window offers, and how a choice is written into `config.toml`
 //! without disturbing the user's comments. Pure.
 
-use common::config::{self, AutoHide, Config, MinimizeEffect, ThemeMode};
+use common::config::{self, AutoHide, Config, Displays, MinimizeEffect, ThemeMode};
 use toml_edit::{DocumentMut, Item, Table, value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +26,7 @@ pub enum Setting {
     /// Not in `config.toml`: a scheduled task.
     Autostart,
     HideTaskbar,
+    Displays,
     Theme,
     TransparencyEnabled,
     Transparency,
@@ -63,6 +64,7 @@ impl Setting {
         Some(match self {
             Setting::Autostart => return None,
             Setting::HideTaskbar => ("general", "hide_taskbar"),
+            Setting::Displays => ("general", "displays"),
             Setting::Theme => ("appearance", "theme"),
             Setting::TransparencyEnabled => ("appearance", "transparency_enabled"),
             Setting::Transparency => ("appearance", "transparency"),
@@ -108,6 +110,7 @@ pub type Options = &'static [(&'static str, &'static str)];
 
 const THEMES: Options = &[("Auto", "auto"), ("Light", "light"), ("Dark", "dark")];
 const HIDE: Options = &[("Never", "never"), ("Smart", "smart"), ("Always", "always")];
+const DISPLAYS: Options = &[("Primary only", "primary"), ("All displays", "all")];
 /// Themes that fit in the segments; any other can be written in `config.toml`.
 const SHOWN_THEMES: usize = 3;
 /// Letters of a theme's name that fit in a segment.
@@ -257,6 +260,18 @@ pub fn rows(page: Page, config: &Config, autostart: bool, themes: &[String]) -> 
                 "Hide the Windows taskbar",
                 "While lumidock is running",
                 Toggle(config.general.hide_taskbar),
+            ),
+            row(
+                Setting::Displays,
+                "Dock on",
+                "Which monitors get a Dock",
+                segments(
+                    DISPLAYS,
+                    match config.general.displays {
+                        Displays::Primary => "primary",
+                        Displays::All => "all",
+                    },
+                ),
             ),
             row(
                 Setting::Theme,

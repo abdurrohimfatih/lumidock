@@ -142,12 +142,27 @@ impl Default for Windows {
 #[serde(default, deny_unknown_fields)]
 pub struct General {
     pub hide_taskbar: bool,
+    /// Which monitors get a Dock (and, later, a menu bar).
+    pub displays: Displays,
 }
 
 impl Default for General {
     fn default() -> Self {
-        Self { hide_taskbar: true }
+        Self {
+            hide_taskbar: true,
+            displays: Displays::Primary,
+        }
     }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Displays {
+    /// Only the primary monitor.
+    #[default]
+    Primary,
+    /// Every connected monitor.
+    All,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -472,5 +487,18 @@ mod tests {
                 .auto_hide,
             AutoHide::Never
         );
+    }
+
+    #[test]
+    fn displays_default_to_the_primary_monitor_only() {
+        assert_eq!(parse("").unwrap().general.displays, Displays::Primary);
+        assert_eq!(
+            parse("[general]\ndisplays = \"all\"")
+                .unwrap()
+                .general
+                .displays,
+            Displays::All
+        );
+        assert!(parse("[general]\ndisplays = \"some\"").is_err());
     }
 }

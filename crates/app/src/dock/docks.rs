@@ -2,13 +2,14 @@
 //! happens to one (a pin added, a setting changed, a window opened) is passed on to the
 //! others; an event is handled by the dock whose window it came from.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
-use common::config;
+use common::config::{self, Displays};
 use common::custom_icons::CustomIcons;
 use common::dock_file::{AppPin, Pin};
 use shell::icon_theme::IconTheme;
-use shell::monitors;
+use shell::monitors::{self, Monitor};
 use ui::gfx::Gfx;
 use ui::theme::Theme;
 use windows::Win32::Foundation::HWND;
@@ -18,16 +19,31 @@ use super::{Dock, DockEvent, PreviewEvent, Request, Seat, dock_timer};
 use crate::genie;
 
 pub struct Docks {
-    /// The dock of the primary monitor first; the slot of a dock is its index.
+    /// The dock of the primary monitor first, then the others from left to right.
     panes: Vec<Dock>,
-    /// The dock whose context menu is open.
+    /// The slot of the dock whose context menu is open.
     menu: Option<usize>,
+    owner: HWND,
+    /// What a dock created later starts with.
+    settings: config::Dock,
+    theme: Theme,
+    show_launchpad: bool,
+    custom_icons: Arc<CustomIcons>,
+}
+
+/// The monitors that get a dock, the primary one first.
+fn wanted(displays: Displays) -> Vec<Monitor> {
+    match displays {
+        Displays::Primary => vec![monitors::primary()],
+        Displays::All => monitors::list(),
+    }
 }
 
 impl Docks {
     pub fn new(
         gfx: &Gfx,
         owner: HWND,
+        displays: Displays,
         settings: config::Dock,
         theme: Theme,
         pins: Vec<Pin>,
@@ -40,15 +56,22 @@ impl Docks {
                 monitor: monitors::primary(),
                 slot: 0,
             },
-            settings,
+            settings.clone(),
             theme,
             pins,
             show_launchpad,
         )?;
-        Ok(Self {
+        let mut docks = Self {
             panes: vec![primary],
             menu: None,
-        })
+            owner,
+            settings,
+            theme,
+            show_launchpad,
+            custom_icons: Arc::default(),
+        };
+        docks.sync_monitors(gfx, displays)?;
+        Ok(docks)
     }
 
     fn primary(&mut self) -> &mut Dock {
@@ -59,49 +82,102 @@ impl Docks {
         self.panes.iter().position(|pane| pane.owns(hwnd))
     }
 
-    /// Gives the other docks the pins of dock `from`, which the user may just have changed.
+    fn slot_of(&self, slot: usize) -> Option<usize> {
+        self.panes.iter().position(|pane| pane.slot() == slot)
+    }
+
+    /// Gives the other docks the pins of dock number `from`, which the user may just have
+    /// changed.
     fn share_pins(&mut self, gfx: &Gfx, from: usize) -> Result<()> {
         if self.panes.len() < 2 {
             return Ok(());
         }
         let pins = self.panes[from].pins().to_vec();
-        for (slot, pane) in self.panes.iter_mut().enumerate() {
-            if slot != from && pane.pins() != pins {
+        for (index, pane) in self.panes.iter_mut().enumerate() {
+            if index != from && pane.pins() != pins {
                 pane.adopt_pins(gfx, pins.clone())?;
             }
         }
         Ok(())
     }
 
+    /// Makes the docks match the monitors: one for each that should have one, and none for a
+    /// monitor that has been unplugged or is no longer wanted. Docks that stay are not laid
+    /// out again; that is [`Docks::display_changed`].
+    pub fn sync_monitors(&mut self, gfx: &Gfx, displays: Displays) -> Result<()> {
+        let wanted = wanted(displays);
+        let pins = self.panes[0].pins().to_vec();
+        self.panes
+            .retain(|pane| wanted.iter().any(|m| m.handle == pane.monitor()));
+        for monitor in &wanted {
+            if self.panes.iter().any(|pane| pane.monitor() == monitor.handle) {
+                continue;
+            }
+            let slot = (0..)
+                .find(|&slot| self.slot_of(slot).is_none())
+                .unwrap_or_default();
+            log::info!(
+                "dock for the monitor at ({}, {}), {}x{}",
+                monitor.rect.left,
+                monitor.rect.top,
+                monitor.width(),
+                monitor.height()
+            );
+            let mut pane = Dock::new(
+                gfx,
+                self.owner,
+                Seat {
+                    monitor: *monitor,
+                    slot,
+                },
+                self.settings.clone(),
+                self.theme,
+                pins.clone(),
+                self.show_launchpad,
+            )?;
+            pane.set_custom_icons(gfx, self.custom_icons.clone())?;
+            pane.refresh(gfx)?;
+            self.panes.push(pane);
+        }
+        // Never empty: the primary monitor is always wanted.
+        let place: HashMap<isize, usize> = wanted
+            .iter()
+            .enumerate()
+            .map(|(index, m)| (m.handle, index))
+            .collect();
+        self.panes.sort_by_key(|pane| place[&pane.monitor()]);
+        Ok(())
+    }
+
     // ----- one dock: whichever the event came from -----
 
     pub fn handle(&mut self, gfx: &Gfx, hwnd: isize, event: DockEvent) -> Result<Option<Request>> {
-        let Some(slot) = self.pane_of(hwnd) else {
+        let Some(index) = self.pane_of(hwnd) else {
             return Ok(None);
         };
-        let request = self.panes[slot].handle(gfx, event)?;
+        let request = self.panes[index].handle(gfx, event)?;
         if request.is_some() {
-            self.menu = Some(slot);
+            self.menu = Some(self.panes[index].slot());
         }
-        self.share_pins(gfx, slot)?;
+        self.share_pins(gfx, index)?;
         Ok(request)
     }
 
     pub fn preview_event(&mut self, gfx: &Gfx, hwnd: isize, event: PreviewEvent) -> Result<()> {
-        let Some(slot) = self.pane_of(hwnd) else {
+        let Some(index) = self.pane_of(hwnd) else {
             return Ok(());
         };
-        self.panes[slot].preview_event(gfx, event)?;
-        self.share_pins(gfx, slot)
+        self.panes[index].preview_event(gfx, event)?;
+        self.share_pins(gfx, index)
     }
 
-    /// A controller timer went off; false if it is not one of the docks'.
+    /// A controller timer went off; `None` if it is not one of the docks'.
     pub fn timer(&mut self, gfx: &Gfx, id: usize) -> Option<Result<()>> {
         let (slot, base) = dock_timer(id)?;
         // A dock that is gone has nothing left to do.
-        let pane = self.panes.get_mut(slot)?;
-        let result = pane.timer(gfx, base);
-        Some(result.and_then(|()| self.share_pins(gfx, slot)))
+        let index = self.slot_of(slot)?;
+        let result = self.panes[index].timer(gfx, base);
+        Some(result.and_then(|()| self.share_pins(gfx, index)))
     }
 
     pub fn is_menu_open(&self) -> bool {
@@ -109,11 +185,11 @@ impl Docks {
     }
 
     pub fn menu_closed(&mut self, gfx: &Gfx, choice: Option<usize>) -> Result<()> {
-        let Some(slot) = self.menu.take().filter(|&slot| slot < self.panes.len()) else {
+        let Some(index) = self.menu.take().and_then(|slot| self.slot_of(slot)) else {
             return Ok(());
         };
-        self.panes[slot].menu_closed(gfx, choice)?;
-        self.share_pins(gfx, slot)
+        self.panes[index].menu_closed(gfx, choice)?;
+        self.share_pins(gfx, index)
     }
 
     /// A program from Launchpad is pinned.
@@ -131,6 +207,9 @@ impl Docks {
         theme: Theme,
         show_launchpad: bool,
     ) -> Result<()> {
+        self.settings = settings.clone();
+        self.theme = theme;
+        self.show_launchpad = show_launchpad;
         for pane in &mut self.panes {
             pane.configure(gfx, settings.clone(), theme, show_launchpad)?;
         }
@@ -148,6 +227,7 @@ impl Docks {
     }
 
     pub fn set_custom_icons(&mut self, gfx: &Gfx, icons: Arc<CustomIcons>) -> Result<()> {
+        self.custom_icons = icons.clone();
         for pane in &mut self.panes {
             pane.set_custom_icons(gfx, icons.clone())?;
         }
@@ -182,8 +262,9 @@ impl Docks {
         Ok(())
     }
 
-    /// Resolution or scaling changed.
-    pub fn display_changed(&mut self, gfx: &Gfx) -> Result<()> {
+    /// Monitors, resolution or scaling changed.
+    pub fn display_changed(&mut self, gfx: &Gfx, displays: Displays) -> Result<()> {
+        self.sync_monitors(gfx, displays)?;
         for pane in &mut self.panes {
             pane.display_changed(gfx)?;
         }
@@ -203,16 +284,31 @@ impl Docks {
         Ok(())
     }
 
-    /// Where each window's icon is, for the minimize and restore animation.
+    /// Where each window's icon is, for the minimize and restore animation: in the dock on
+    /// the monitor the window is on, or in the first dock if that monitor has none.
     pub fn targets(&self) -> Vec<genie::Target> {
-        self.panes[0].targets()
+        let mut by_window: HashMap<isize, genie::Target> = self.panes[0]
+            .targets()
+            .into_iter()
+            .map(|target| (target.window, target))
+            .collect();
+        for pane in &self.panes[1..] {
+            for target in pane.targets() {
+                let on_it = monitors::of_window(HWND(target.window as *mut _))
+                    .is_some_and(|monitor| monitor.handle == pane.monitor());
+                if on_it {
+                    by_window.insert(target.window, target);
+                }
+            }
+        }
+        by_window.into_values().collect()
     }
 
     pub fn icon_theme(&self) -> Option<Arc<IconTheme>> {
         self.panes[0].icon_theme()
     }
 
-    // ----- for screenshots and tests, on the primary dock -----
+    // ----- for screenshots and tests, on the first dock -----
 
     pub fn preview_pointer(&mut self, gfx: &Gfx, offset: f32) -> Result<()> {
         self.primary().preview_pointer(gfx, offset)
