@@ -7,19 +7,27 @@ pub mod calc;
 pub mod engine;
 pub mod units;
 
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::time::Duration;
+
+use common::custom_icons::CustomIcons;
 
 use shell::apps;
 use shell::catalog::App;
 use shell::clipboard;
+use shell::icon_theme::IconTheme;
+use shell::monitors::Monitor;
 use shell::session;
 use system::Notify;
 use ui::anim;
-use ui::gfx::{Align, Face, Font, Gfx};
+use ui::gfx::{Align, Face, Font, Gfx, Pixels};
 use ui::glass::{Area, GlassWindow};
 use ui::theme::Theme;
 use windows::UI::Color;
-use windows::UI::Composition::{CompositionBrush, ContainerVisual, SpriteVisual};
+use windows::UI::Composition::{
+    CompositionBrush, CompositionSurfaceBrush, ContainerVisual, SpriteVisual,
+};
 use windows::Win32::Foundation::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -130,6 +138,11 @@ impl Layout {
         (logical * self.scale).round()
     }
 
+    /// The side of an app's picture.
+    fn icon(&self) -> f32 {
+        self.px(30.0)
+    }
+
     /// The line the text is typed on.
     fn query(&self) -> Rect {
         Rect {
@@ -213,6 +226,14 @@ pub struct Spotlight {
     /// Window position of the top left corner, in screen pixels.
     origin: (i32, i32),
     theme: Theme,
+    /// The pictures of apps, by app id, made for the scale in `layout`.
+    icons: HashMap<String, CompositionSurfaceBrush>,
+    /// Apps whose picture was asked for in this go.
+    requested: HashSet<String>,
+    icon_theme: Option<Arc<IconTheme>>,
+    custom_icons: Arc<CustomIcons>,
+    /// Counts the times the pictures were thrown away, so that late answers can be told.
+    epoch: u32,
     /// The size the background picture was last made for.
     background_for: (f32, f32),
     /// Where the pointer last was, so that a window that moves under it is not taken for
@@ -247,6 +268,11 @@ impl Spotlight {
             hits: Vec::new(),
             selected: 0,
             layout: Layout::new(0, 1.0),
+            icons: HashMap::new(),
+            requested: HashSet::new(),
+            icon_theme: None,
+            custom_icons: Arc::default(),
+            epoch: 0,
             origin: (0, 0),
             theme,
             background_for: (0.0, 0.0),
@@ -267,10 +293,29 @@ impl Spotlight {
         &mut self,
         gfx: &Gfx,
         theme: Theme,
-        scale: f32,
-        screen: RECT,
+        icon_theme: Option<Arc<IconTheme>>,
+        custom_icons: Arc<CustomIcons>,
+        monitor: &Monitor,
         hidden: Vec<String>,
     ) -> Result<()> {
+        let (scale, screen) = (monitor.scale(), monitor.rect);
+        // The dock hands out the same `Arc` until its icon theme changes.
+        let same_theme = match (&self.icon_theme, &icon_theme) {
+            (None, None) => true,
+            (Some(old), Some(new)) => Arc::ptr_eq(old, new),
+            _ => false,
+        };
+        if theme != self.theme
+            || scale != self.layout.scale
+            || !same_theme
+            || custom_icons != self.custom_icons
+        {
+            self.epoch = self.epoch.wrapping_add(1);
+            self.icons.clear();
+        }
+        self.requested.clear();
+        self.icon_theme = icon_theme;
+        self.custom_icons = custom_icons;
         self.theme = theme;
         self.hidden = hidden;
         self.query.clear();
@@ -327,6 +372,8 @@ impl Spotlight {
         }
         // The thread rests while the box is shut; the list stays for the next time.
         self.loader = None;
+        // Pictures asked for and not yet delivered will not come.
+        self.requested.clear();
     }
 
     fn has_focus(&self) -> bool {
@@ -349,20 +396,47 @@ impl Spotlight {
         let Some(loader) = &self.loader else {
             return Ok(());
         };
-        let mut changed = false;
+        let (mut listed, mut pictured) = (false, false);
         for done in loader.collect() {
-            if let Done::Apps(apps) = done
-                && apps != self.apps
-            {
-                self.apps = apps;
-                changed = true;
+            match done {
+                Done::Apps(apps) if apps != self.apps => {
+                    self.apps = apps;
+                    listed = true;
+                }
+                Done::Apps(_) => {}
+                Done::Icon {
+                    id,
+                    image,
+                    themed,
+                    epoch,
+                } => {
+                    let Some(image) = image.filter(|_| epoch == self.epoch) else {
+                        continue;
+                    };
+                    // A theme's picture is a finished icon: no tile, no extra rounding.
+                    let brush = gfx.icon(
+                        Pixels {
+                            width: image.width,
+                            height: image.height,
+                            bgra: &image.pixels,
+                        },
+                        self.layout.icon(),
+                        !themed,
+                    )?;
+                    self.icons.insert(id, brush);
+                    pictured = true;
+                }
             }
         }
-        if changed {
+        if listed {
             log::info!("spotlight: {} applications", self.apps.len());
             self.list_visible();
-            if self.open {
+        }
+        if self.open {
+            if listed {
                 self.search(gfx)?;
+            } else if pictured {
+                self.render(gfx)?;
             }
         }
         Ok(())
@@ -380,6 +454,23 @@ impl Spotlight {
     }
 
     // ----- drawing -----
+
+    /// Asks the loader for the picture of `app`, once per opening.
+    fn request_picture(&mut self, app: &App) {
+        if !self.requested.insert(app.id.clone()) {
+            return;
+        }
+        if let Some(loader) = &self.loader {
+            loader.send(Job::Icon {
+                id: app.id.clone(),
+                source: app.target(),
+                theme: self.icon_theme.clone(),
+                custom: self.custom_icons.clone(),
+                dark: self.theme.dark,
+                epoch: self.epoch,
+            });
+        }
+    }
 
     fn render(&mut self, gfx: &Gfx) -> Result<()> {
         let scale = self.layout.scale;
@@ -483,6 +574,7 @@ impl Spotlight {
             .CreateColorBrushWithColor(with_alpha(theme.text, 36))?;
         place(&hairline.cast()?, layout.line())?;
 
+        let mut wanted: Vec<App> = Vec::new();
         for (index, hit) in self.hits.iter().enumerate() {
             let row = layout.row(index);
             let chosen = index == self.selected;
@@ -501,15 +593,37 @@ impl Spotlight {
                 width: layout.px(30.0),
                 ..row
             };
-            let brush = gfx.text(
-                glyph(&hit.action),
-                font(Face::Icons, 18.0),
-                ink,
-                icon.width,
-                icon.height,
-                Align::Center,
-            )?;
-            place(&brush.cast()?, icon)?;
+            // An app shows its own picture once it is there, a glyph until then.
+            let app = match &hit.action {
+                Action::Open(index) => self.visible.get(*index).and_then(|&i| self.apps.get(i)),
+                _ => None,
+            };
+            let picture = app.and_then(|app| self.icons.get(&app.id));
+            if let Some(picture) = picture {
+                let side = layout.icon();
+                let square = Rect {
+                    y: row.y + (row.height - side) / 2.0,
+                    width: side,
+                    height: side,
+                    ..icon
+                };
+                place(&picture.cast()?, square)?;
+            } else {
+                let brush = gfx.text(
+                    glyph(&hit.action),
+                    font(Face::Icons, 18.0),
+                    ink,
+                    icon.width,
+                    icon.height,
+                    Align::Center,
+                )?;
+                place(&brush.cast()?, icon)?;
+                if let Some(app) = app
+                    && !self.requested.contains(&app.id)
+                {
+                    wanted.push(app.clone());
+                }
+            }
 
             let title = Rect {
                 x: icon.x + icon.width + layout.px(10.0),
@@ -538,6 +652,9 @@ impl Spotlight {
                 Align::Right,
             )?;
             place(&brush.cast()?, detail)?;
+        }
+        for app in wanted {
+            self.request_picture(&app);
         }
         Ok(())
     }

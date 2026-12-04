@@ -954,8 +954,14 @@ impl App {
         // On the monitor the pointer is on, where the shortcut was pressed.
         let monitor = monitors::at_cursor();
         let hidden = self.config.launchpad.hidden.clone();
-        self.spotlight
-            .open(&self.gfx, self.theme, monitor.scale(), monitor.rect, hidden)
+        self.spotlight.open(
+            &self.gfx,
+            self.theme,
+            self.docks.icon_theme(),
+            self.custom_icons.clone(),
+            &monitor,
+            hidden,
+        )
     }
 
     fn spotlight_event(&mut self, event: SpotlightEvent) -> Result<()> {
