@@ -11,6 +11,7 @@ use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+use crate::monitors;
 use crate::tasks::handle;
 
 /// Whether a window with this rectangle and extended style hides `bar`.
@@ -28,14 +29,7 @@ fn hides(window: RECT, bar: RECT, screen: RECT, ex_style: u32) -> bool {
 
 /// The first window of another program above `own` that hides `bar` (screen pixels).
 pub fn covering(own: isize, bar: RECT) -> Option<isize> {
-    let screen = unsafe {
-        RECT {
-            left: 0,
-            top: 0,
-            right: GetSystemMetrics(SM_CXSCREEN),
-            bottom: GetSystemMetrics(SM_CYSCREEN),
-        }
-    };
+    let screen = monitors::primary().rect;
     let ours = std::process::id();
     let mut next = unsafe { GetWindow(handle(own), GW_HWNDPREV) };
     // Bounded: the order can change under our feet.

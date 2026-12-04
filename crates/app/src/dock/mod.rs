@@ -17,6 +17,7 @@ use common::dock_file::{self, AppPin, DockFile, Pin};
 use shell::appbar::{Edge, Strip};
 use shell::apps::{self, APPS_FOLDER, RECYCLE_BIN};
 use shell::icon_theme::IconTheme;
+use shell::monitors;
 use shell::peek::Peek;
 use shell::recycle;
 use shell::tasks::{self, Scanner, WindowInfo};
@@ -31,7 +32,6 @@ use ui::theme::Theme;
 use ui::warp::Frame;
 use windows::UI::Composition::{CompositionSurfaceBrush, ContainerVisual, SpriteVisual};
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::{
@@ -497,15 +497,7 @@ impl Dock {
     }
 
     fn measure_screen(&mut self) -> Result<()> {
-        let mut monitor = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        unsafe {
-            let primary = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
-            GetMonitorInfoW(primary, &mut monitor).ok()?;
-        }
-        self.screen = monitor.rcMonitor;
+        self.screen = monitors::primary().rect;
         self.scale = unsafe { GetDpiForWindow(self.window.hwnd()) }.max(96) as f32 / 96.0;
         Ok(())
     }

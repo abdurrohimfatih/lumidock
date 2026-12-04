@@ -286,16 +286,15 @@ fn can_picture(window: HWND) -> bool {
             return false;
         }
         let mut rect = RECT::default();
-        let screen = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+        // The monitor the window is on, not the primary one: a game on the second monitor
+        // covers that one.
+        let Some(monitor) = shell::monitors::of_window(window) else {
+            return false;
+        };
         GetWindowRect(window, &mut rect).is_ok()
             && !shell::tasks::covers_as_fullscreen(
                 rect,
-                RECT {
-                    left: 0,
-                    top: 0,
-                    right: screen.0,
-                    bottom: screen.1,
-                },
+                monitor.rect,
                 GetWindowLongW(window, GWL_STYLE) as u32,
             )
     }

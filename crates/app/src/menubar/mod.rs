@@ -14,6 +14,7 @@ use shell::appbar::{Edge, Strip};
 use shell::apps::{self, APPS_FOLDER};
 use shell::desktop;
 use shell::keys;
+use shell::monitors;
 use shell::recycle;
 use shell::session;
 use shell::tasks::{self, WindowInfo};
@@ -426,15 +427,7 @@ impl MenuBar {
     }
 
     fn arrange_window(&mut self, gfx: &Gfx) -> Result<()> {
-        let mut monitor = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        unsafe {
-            let primary = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
-            GetMonitorInfoW(primary, &mut monitor).ok()?;
-        }
-        self.screen = monitor.rcMonitor;
+        self.screen = monitors::primary().rect;
         self.scale = unsafe { GetDpiForWindow(self.window.hwnd()) }.max(96) as f32 / 96.0;
         self.height = self.px(self.settings.height);
         self.window.set_window(RECT {

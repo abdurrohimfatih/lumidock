@@ -603,12 +603,7 @@ impl App {
 
     fn open_menu(&mut self, owner: MenuOwner, entries: Vec<Entry>, anchor: Anchor) -> Result<()> {
         let scale = unsafe { GetDpiForWindow(self.controller) }.max(96) as f32 / 96.0;
-        let screen = RECT {
-            left: 0,
-            top: 0,
-            right: unsafe { GetSystemMetrics(SM_CXSCREEN) },
-            bottom: unsafe { GetSystemMetrics(SM_CYSCREEN) },
-        };
+        let screen = primary_screen();
         self.menu_owner = Some(owner);
         self.popup
             .open(&self.gfx, &self.theme, scale, screen, entries, anchor)
@@ -1131,14 +1126,7 @@ impl Drop for App {
 }
 
 fn primary_screen() -> RECT {
-    unsafe {
-        RECT {
-            left: 0,
-            top: 0,
-            right: GetSystemMetrics(SM_CXSCREEN),
-            bottom: GetSystemMetrics(SM_CYSCREEN),
-        }
-    }
+    shell::monitors::primary().rect
 }
 
 fn overlaps(a: RECT, b: RECT) -> bool {

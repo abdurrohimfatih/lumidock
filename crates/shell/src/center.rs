@@ -5,9 +5,9 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
-use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+use crate::monitors;
 use crate::tasks;
 
 /// How long a new window must stay where it is before it is moved. Many programs (Qt,
@@ -181,23 +181,14 @@ fn center(hwnd: HWND) -> bool {
         return false;
     };
     let mut frame = RECT::default();
-    let mut monitor = MONITORINFO {
-        cbSize: size_of::<MONITORINFO>() as u32,
-        ..Default::default()
+    let Some(monitor) = monitors::of_window(hwnd) else {
+        return false;
     };
-    unsafe {
-        if GetWindowRect(hwnd, &mut frame).is_err()
-            || !GetMonitorInfoW(
-                MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST),
-                &mut monitor,
-            )
-            .as_bool()
-        {
-            return false;
-        }
+    if unsafe { GetWindowRect(hwnd, &mut frame) }.is_err() {
+        return false;
     }
     let (width, height) = (visible.right - visible.left, visible.bottom - visible.top);
-    let work = monitor.rcWork;
+    let work = monitor.work;
     // Not yet sized, or as large as the screen: nothing to center.
     if width <= 0
         || height <= 0

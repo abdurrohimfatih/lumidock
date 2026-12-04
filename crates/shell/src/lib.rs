@@ -9,6 +9,7 @@ pub mod conflicts;
 pub mod desktop;
 pub mod icon_theme;
 pub mod keys;
+pub mod monitors;
 pub mod peek;
 pub mod picker;
 pub mod recycle;

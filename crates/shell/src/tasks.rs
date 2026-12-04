@@ -5,7 +5,6 @@ use std::collections::HashMap;
 
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
-use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
 use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
 use windows::Win32::System::Com::CoTaskMemFree;
@@ -15,6 +14,8 @@ use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, PWSTR};
+
+use crate::monitors;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WindowInfo {
@@ -364,22 +365,11 @@ pub fn is_fullscreen(window: isize) -> bool {
     let hwnd = handle(window);
     unsafe {
         let mut rect = RECT::default();
-        let mut monitor = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
         !IsIconic(hwnd).as_bool()
             && GetWindowRect(hwnd, &mut rect).is_ok()
-            && GetMonitorInfoW(
-                MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST),
-                &mut monitor,
-            )
-            .as_bool()
-            && covers_as_fullscreen(
-                rect,
-                monitor.rcMonitor,
-                GetWindowLongW(hwnd, GWL_STYLE) as u32,
-            )
+            && monitors::of_window(hwnd).is_some_and(|monitor| {
+                covers_as_fullscreen(rect, monitor.rect, GetWindowLongW(hwnd, GWL_STYLE) as u32)
+            })
     }
 }
 
@@ -417,7 +407,7 @@ fn frame_of(hwnd: HWND) -> Option<RECT> {
 /// active one; `None` when every window is smaller or minimized, so the desktop shows.
 pub fn maximized_backdrop() -> Option<Backdrop> {
     let own = std::process::id();
-    let primary = unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) };
+    let primary = monitors::primary();
     let mut in_front = Vec::new();
     for hwnd in top_level_windows() {
         unsafe {
@@ -433,20 +423,15 @@ pub fn maximized_backdrop() -> Option<Backdrop> {
                 continue;
             };
             if !IsZoomed(hwnd).as_bool()
-                || MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) != primary
+                || monitors::of_window(hwnd).map(|m| m.handle) != Some(primary.handle)
             {
                 in_front.push(rect);
                 continue;
             }
-            let mut monitor = MONITORINFO {
-                cbSize: size_of::<MONITORINFO>() as u32,
-                ..Default::default()
-            };
             let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
             return Some(Backdrop {
                 rect,
-                fullscreen: GetMonitorInfoW(primary, &mut monitor).as_bool()
-                    && covers_as_fullscreen(rect, monitor.rcMonitor, style),
+                fullscreen: covers_as_fullscreen(rect, primary.rect, style),
                 in_front,
             });
         }
@@ -480,19 +465,11 @@ pub fn foreground_state() -> Foreground {
         {
             return Foreground::default();
         }
-        let mut monitor = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        let known = GetMonitorInfoW(
-            MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST),
-            &mut monitor,
-        )
-        .as_bool();
         let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
         Foreground {
             rect: Some(rect),
-            fullscreen: known && covers_as_fullscreen(rect, monitor.rcMonitor, style),
+            fullscreen: monitors::of_window(hwnd)
+                .is_some_and(|monitor| covers_as_fullscreen(rect, monitor.rect, style)),
         }
     }
 }

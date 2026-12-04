@@ -8,9 +8,6 @@ use std::path::Path;
 
 use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
-use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
-};
 use windows::Win32::UI::Accessibility::{
     HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent, WINEVENTPROC,
 };
@@ -19,6 +16,8 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, w};
+
+use crate::monitors;
 
 const CLASSES: [PCWSTR; 2] = [w!("Shell_TrayWnd"), w!("Shell_SecondaryTrayWnd")];
 
@@ -165,10 +164,6 @@ impl Placement {
     fn of(hwnd: HWND) -> Self {
         let mut rect = RECT::default();
         let mut cloaked = 0u32;
-        let mut monitor = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
         unsafe {
             let _ = GetWindowRect(hwnd, &mut rect);
             let _ = DwmGetWindowAttribute(
@@ -177,22 +172,12 @@ impl Placement {
                 (&mut cloaked as *mut u32).cast(),
                 size_of::<u32>() as u32,
             );
-            let _ = GetMonitorInfoW(
-                MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST),
-                &mut monitor,
-            );
             Self {
                 shown: IsWindowVisible(hwnd).as_bool(),
                 cloaked: cloaked != 0,
                 rect,
-                visible: (
-                    (rect.right.min(monitor.rcMonitor.right)
-                        - rect.left.max(monitor.rcMonitor.left))
-                    .max(0),
-                    (rect.bottom.min(monitor.rcMonitor.bottom)
-                        - rect.top.max(monitor.rcMonitor.top))
-                    .max(0),
-                ),
+                visible: monitors::of_window(hwnd)
+                    .map_or((0, 0), |monitor| monitors::visible_part(rect, monitor.rect)),
             }
         }
     }
