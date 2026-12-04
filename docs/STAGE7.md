@@ -31,7 +31,7 @@ Also through `lumidock.exe --autostart on` / `off`.
 
 ## Multiple displays
 
-Postponed (you use one display). The Dock and menu bar are always on the primary display.
+Added in stage 8: see [STAGE8.md](STAGE8.md). By default the Dock and menu bar are still on the primary display only.
 
 ## Fixes
 

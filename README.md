@@ -6,7 +6,7 @@ This program used to be called im-dock. On first run, Lumidock copies the conten
 `%APPDATA%\im-dock` (settings, pins, icons, themes) to `%APPDATA%\lumidock` and replaces the
 `im-dock` autostart task with `lumidock` if it was enabled. The old folder is not deleted.
 
-**Status:** Stage 7 (Settings, autostart, polish). What is done, what is not, and notes: [docs/STAGE7.md](docs/STAGE7.md), [STAGE6](docs/STAGE6.md), [STAGE5](docs/STAGE5.md), [STAGE4](docs/STAGE4.md), [STAGE3](docs/STAGE3.md), [STAGE2](docs/STAGE2.md).
+**Status:** Stage 8 (multiple monitors, written and tested on one monitor only). What is done, what is not, and notes: [docs/STAGE8.md](docs/STAGE8.md), [STAGE7](docs/STAGE7.md), [STAGE6](docs/STAGE6.md), [STAGE5](docs/STAGE5.md), [STAGE4](docs/STAGE4.md), [STAGE3](docs/STAGE3.md), [STAGE2](docs/STAGE2.md).
 
 ## Running
 
@@ -74,6 +74,14 @@ Purple, Pink, Green), or `color = "#RRGGBB"` under `[dock]` and `[menubar]` for 
 Empty = theme color. How solid or clear it is still follows the transparency slider; the text
 automatically turns dark or light to match the color.
 
+Multiple monitors: by default the Dock and menu bar are on the primary monitor only. Settings >
+General > Dock on > All displays, or `displays = "all"` under `[general]`, gives every monitor a
+Dock (a mirror: same pins, same programs) and every monitor but the primary one a reduced menu
+bar (logo, menus, clock; the tray, status icons and Control Center stay on the main bar). It
+switches while lumidock runs, and monitors can be plugged in and out. Launchpad, Settings and the
+Restart/Shut Down question open on the monitor the pointer is on. This has not yet been seen on
+two monitors; see [docs/STAGE8.md](docs/STAGE8.md).
+
 Quit: logo menu > Quit lumidock, or `Ctrl+Alt+Shift+Q`, or `lumidock.exe --quit`.
 
 If the Windows taskbar does not come back: `.\target\release\lumidock.exe --restore-taskbar`
@@ -106,6 +114,7 @@ cargo clippy --workspace --all-targets
 .\scripts\e2e-flicker.ps1   # no flicker on minimize/restore
 .\scripts\e2e-dockclick.ps1 # clicking a Dock icon: preview closes, Dock shows during the animation
 .\scripts\e2e-settings.ps1  # Settings window, full screen, display changes
+.scriptse2e-multimon.ps1 # one Dock and bar per monitor (the two-monitor checks need two)
 .\scripts\soak.ps1 -Minutes 120 # endurance test; run it while the computer is left alone
 cargo test -p system --test hardware -- --ignored --nocapture --test-threads=1
 .\scripts\measure.ps1       # RAM, handles, threads, idle CPU

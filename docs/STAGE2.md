@@ -13,7 +13,7 @@
 ## Not done
 
 - Folders as a grid/fan (folders currently open in Explorer)
-- Dock on the left, right, or top; multiple monitors
+- Dock on the left, right, or top; multiple monitors (monitors: done in stage 8, see STAGE8.md)
 - Glass-style menus (currently the built-in Windows menus)
 - Launchpad (stage 5)
 
