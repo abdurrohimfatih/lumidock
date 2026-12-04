@@ -3,6 +3,7 @@
 
 mod layout;
 mod model;
+mod docks;
 mod preview;
 mod view;
 mod visibility;
@@ -44,12 +45,20 @@ use crate::app::{Command, push};
 use crate::popup::{Anchor, Menu};
 use layout::{Layout, Metrics};
 use model::{Item, Key, Kind};
+pub use docks::Docks;
 pub use preview::PreviewEvent;
 
 use crate::genie;
 use preview::{Aim, Choice, Preview, Under};
 use view::{GLIDE, Glides, View};
 use visibility::Presence;
+
+/// Where a dock stands.
+pub struct Seat {
+    pub monitor: monitors::Monitor,
+    /// Counting from 0 (the primary monitor's dock).
+    pub slot: usize,
+}
 
 /// Controller timer IDs the dock owns.
 pub const TIMER_SETTLE: usize = 10;
@@ -60,6 +69,9 @@ pub const TIMER_PREVIEW: usize = 14;
 pub const TIMER_PREVIEW_HIDE: usize = 15;
 pub const TIMER_PEEK: usize = 16;
 pub const TIMER_PEEK_CHECK: usize = 17;
+/// The timers of the dock on monitor number `n` (the slot) are these plus `n * TIMER_STRIDE`;
+/// every other timer of the controller is below it.
+pub const TIMER_STRIDE: usize = 100;
 const PEEK_CHECK_MS: u32 = 400;
 /// How long a preview outlives the pointer leaving it.
 const PREVIEW_GRACE_MS: u32 = 450;
@@ -107,8 +119,17 @@ fn dropped_files(drop: HDROP) -> DockEvent {
     DockEvent::Drop(paths, at.x as f32, at.y as f32)
 }
 
+/// Splits a controller timer ID into the slot of the dock it belongs to and its `TIMER_*`;
+/// `None` for the timers of everything else.
+pub fn dock_timer(id: usize) -> Option<(usize, usize)> {
+    let base = id % TIMER_STRIDE;
+    (TIMER_SETTLE..=TIMER_PEEK_CHECK)
+        .contains(&base)
+        .then_some((id / TIMER_STRIDE, base))
+}
+
 extern "system" fn dock_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    let send = |event| push(Command::Dock(event));
+    let send = |event| push(Command::Dock(hwnd.0 as isize, event));
     let (x, y) = point_of(lp);
     match msg {
         WM_MOUSEMOVE => {
@@ -272,6 +293,8 @@ pub struct Dock {
     settings: config::Dock,
     theme: Theme,
     pins: Vec<Pin>,
+    /// Which of the docks this is, counting from 0 (the primary monitor's).
+    slot: usize,
     /// The monitor this dock stands on (an `HMONITOR`).
     monitor: isize,
     screen: RECT,
@@ -358,7 +381,7 @@ impl Dock {
     pub fn new(
         gfx: &Gfx,
         owner: HWND,
-        monitor: monitors::Monitor,
+        seat: Seat,
         settings: config::Dock,
         theme: Theme,
         pins: Vec<Pin>,
@@ -400,7 +423,8 @@ impl Dock {
             settings,
             theme,
             pins,
-            monitor: monitor.handle,
+            slot: seat.slot,
+            monitor: seat.monitor.handle,
             screen: RECT::default(),
             scale: 1.0,
             metrics: Metrics {
@@ -688,9 +712,7 @@ impl Dock {
             added.push(key);
         }
         self.relayout()?;
-        unsafe {
-            SetTimer(Some(self.owner), TIMER_NAMES, 300, None);
-        }
+        self.start_timer(TIMER_NAMES, 300);
         for key in added {
             if let Some(view) = self.views.get(&key) {
                 view.set_gliding(self.gliding.then_some(&self.glides))?;
@@ -1013,15 +1035,21 @@ impl Dock {
 
     // ----- window previews -----
 
-    fn start_timer(&self, id: usize, delay_ms: u32) {
+    /// The controller timer for `base` (one of the `TIMER_*` above), told apart from the
+    /// same timer of the docks on the other monitors.
+    fn timer_id(&self, base: usize) -> usize {
+        base + self.slot * TIMER_STRIDE
+    }
+
+    fn start_timer(&self, base: usize, delay_ms: u32) {
         unsafe {
-            SetTimer(Some(self.owner), id, delay_ms, None);
+            SetTimer(Some(self.owner), self.timer_id(base), delay_ms, None);
         }
     }
 
-    fn stop_timer(&self, id: usize) {
+    fn stop_timer(&self, base: usize) {
         unsafe {
-            let _ = KillTimer(Some(self.owner), id);
+            let _ = KillTimer(Some(self.owner), self.timer_id(base));
         }
     }
 
@@ -1439,9 +1467,7 @@ impl Dock {
     }
 
     fn settle_later(&self) {
-        unsafe {
-            SetTimer(Some(self.owner), TIMER_SETTLE, SETTLE_MS, None);
-        }
+        self.start_timer(TIMER_SETTLE, SETTLE_MS);
     }
 
     /// Runs a moment after the dock fell out of use, once animations have finished.
@@ -1607,14 +1633,7 @@ impl Dock {
     }
 
     fn track_later(&self) {
-        unsafe {
-            SetTimer(
-                Some(self.owner),
-                TIMER_TRACK,
-                GLIDE.as_millis() as u32 + 20,
-                None,
-            );
-        }
+        self.start_timer(TIMER_TRACK, GLIDE.as_millis() as u32 + 20);
     }
 
     /// The entry animation is over: follow the pointer directly from now on.
@@ -1895,7 +1914,7 @@ impl Dock {
         if pins == self.pins {
             return Ok(());
         }
-        log::info!("dock.toml reloaded");
+        log::info!("dock pins updated");
         self.pins = pins;
         self.rebuild(gfx)?;
         self.update_region();
@@ -1940,6 +1959,36 @@ impl Dock {
         Ok(())
     }
 
+    /// Whether `hwnd` is this dock's window or its preview.
+    pub fn owns(&self, hwnd: isize) -> bool {
+        self.window.hwnd().0 as isize == hwnd || self.preview.hwnd().0 as isize == hwnd
+    }
+
+    pub fn pins(&self) -> &[Pin] {
+        &self.pins
+    }
+
+    /// A timer of this dock went off; `base` is the `TIMER_*` it was started as.
+    pub fn timer(&mut self, gfx: &Gfx, base: usize) -> Result<()> {
+        match base {
+            TIMER_SETTLE => self.settle(),
+            TIMER_LAUNCH => self.check_launches(gfx),
+            TIMER_TRACK => self.start_tracking(),
+            TIMER_NAMES => self.prepare_names(gfx),
+            TIMER_PREVIEW => self.preview_due(gfx),
+            TIMER_PREVIEW_HIDE => self.hide_preview(),
+            TIMER_PEEK => {
+                self.peek_due();
+                Ok(())
+            }
+            TIMER_PEEK_CHECK => {
+                self.peek_check();
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// Resolution or scaling changed.
     pub fn display_changed(&mut self, gfx: &Gfx) -> Result<()> {
         self.rebuild(gfx)?;
@@ -1963,9 +2012,7 @@ impl Dock {
             );
             self.update_indicators(gfx)?;
             self.update_region();
-            unsafe {
-                SetTimer(Some(self.owner), TIMER_LAUNCH, LAUNCH_POLL_MS, None);
-            }
+            self.start_timer(TIMER_LAUNCH, LAUNCH_POLL_MS);
         }
         apps::launch(self.owner, &target, &args, elevated);
         Ok(())
@@ -1977,9 +2024,7 @@ impl Dock {
         self.launching.retain(|_, deadline| *deadline > now);
         self.update_indicators(gfx)?;
         if self.launching.is_empty() {
-            unsafe {
-                let _ = KillTimer(Some(self.owner), TIMER_LAUNCH);
-            }
+            self.stop_timer(TIMER_LAUNCH);
             self.settle_later();
         }
         Ok(())
@@ -2280,5 +2325,37 @@ impl Dock {
             x as i32
         );
         self.moved(gfx, x, self.baseline() - 4.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_dock_keeps_its_timer_ids() {
+        assert_eq!(dock_timer(TIMER_SETTLE), Some((0, TIMER_SETTLE)));
+        assert_eq!(dock_timer(TIMER_PEEK_CHECK), Some((0, TIMER_PEEK_CHECK)));
+    }
+
+    #[test]
+    fn other_docks_have_their_own_timer_ids() {
+        assert_eq!(
+            dock_timer(TIMER_NAMES + TIMER_STRIDE),
+            Some((1, TIMER_NAMES))
+        );
+        assert_eq!(
+            dock_timer(TIMER_LAUNCH + 3 * TIMER_STRIDE),
+            Some((3, TIMER_LAUNCH))
+        );
+    }
+
+    #[test]
+    fn timers_of_everything_else_are_not_the_docks() {
+        // The controller's own (1..=6), the menu bar clock (20) and Launchpad (30).
+        for id in [1, 2, 3, 4, 5, 6, 20, 30] {
+            assert_eq!(dock_timer(id), None, "{id}");
+            assert_eq!(dock_timer(id + TIMER_STRIDE), None, "{id}");
+        }
     }
 }

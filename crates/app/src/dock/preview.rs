@@ -158,7 +158,7 @@ fn contains(rect: RECT, x: f32, y: f32) -> bool {
 extern "system" fn preview_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let x = f32::from((lp.0 & 0xFFFF) as u16 as i16);
     let y = f32::from(((lp.0 >> 16) & 0xFFFF) as u16 as i16);
-    let send = |event| push(Command::Preview(event));
+    let send = |event| push(Command::Preview(hwnd.0 as isize, event));
     match msg {
         WM_MOUSEMOVE => {
             let mut track = TRACKMOUSEEVENT {

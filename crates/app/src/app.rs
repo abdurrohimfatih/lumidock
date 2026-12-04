@@ -28,7 +28,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
 use crate::dialog::{self, Dialog, DialogEvent};
-use crate::dock::{self, Dock, DockEvent, PreviewEvent};
+use crate::dock::{self, DockEvent, Docks, PreviewEvent};
 use crate::genie::{self, Genie};
 use crate::launchpad::{self, Launchpad, LaunchpadEvent};
 use crate::menubar::{self, BarEvent, MenuBar};
@@ -70,7 +70,8 @@ pub enum Command {
     ExplorerRestarted,
     DisplayChanged,
     Retheme,
-    Dock(DockEvent),
+    /// From the dock whose window this is.
+    Dock(isize, DockEvent),
     Bar(BarEvent),
     Popup(PopupEvent),
     /// Restart, shut down or sign out: asked about first, then done.
@@ -78,7 +79,7 @@ pub enum Command {
     Dialog(DialogEvent),
     Panel(PanelEvent),
     Overflow(OverflowEvent),
-    Preview(PreviewEvent),
+    Preview(isize, PreviewEvent),
     Launchpad(LaunchpadEvent),
     ToggleLaunchpad,
     /// Choose a picture for the app known by these names (see `custom_icons::keys`).
@@ -123,9 +124,9 @@ pub fn push(command: Command) {
         // Only the newest pointer position matters, and a repeated notice is one notice.
         match (queue.last_mut(), command) {
             (
-                Some(Command::Dock(last @ DockEvent::Move(..))),
-                Command::Dock(new @ DockEvent::Move(..)),
-            ) => *last = new,
+                Some(Command::Dock(window, last @ DockEvent::Move(..))),
+                Command::Dock(new_window, new @ DockEvent::Move(..)),
+            ) if *window == new_window => *last = new,
             (Some(Command::WindowsChanged), Command::WindowsChanged)
             | (Some(Command::ForegroundMoved), Command::ForegroundMoved) => {}
             (_, command) => queue.push(command),
@@ -174,7 +175,7 @@ extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         WM_APP_SETTINGS => push(Command::OpenSettings),
         WM_TIMER => {
             // The launch timer repeats until the dock stops it; the rest fire once.
-            if wp.0 != dock::TIMER_LAUNCH {
+            if wp.0 % dock::TIMER_STRIDE != dock::TIMER_LAUNCH {
                 unsafe {
                     let _ = KillTimer(Some(hwnd), wp.0);
                 }
@@ -315,7 +316,7 @@ struct App {
     bar: Option<MenuBar>,
     /// Minimize and restore animations; `None` when switched off.
     genie: Option<Genie>,
-    dock: Dock,
+    docks: Docks,
     gfx: Gfx,
 }
 
@@ -380,7 +381,7 @@ impl App {
 
     fn configure_dock(&mut self) -> Result<()> {
         self.theme = self.current_theme();
-        self.dock.configure(
+        self.docks.configure(
             &self.gfx,
             self.config.dock.clone(),
             self.theme.tinted(&self.config.dock.color),
@@ -491,7 +492,7 @@ impl App {
     /// Something changed in the config directory.
     fn reload(&mut self) -> Result<()> {
         match dock_file::load(&common::dock_file()) {
-            Ok(file) => self.dock.set_pins(&self.gfx, file.items)?,
+            Ok(file) => self.docks.set_pins(&self.gfx, file.items)?,
             Err(e) => log::warn!("keeping the previous dock: {e}"),
         }
         self.reload_custom_icons()?;
@@ -560,7 +561,7 @@ impl App {
         }
         log::info!("icons.toml: pictures changed");
         self.custom_icons = Arc::new(icons);
-        self.dock
+        self.docks
             .set_custom_icons(&self.gfx, self.custom_icons.clone())?;
         self.launchpad
             .set_custom_icons(&self.gfx, self.custom_icons.clone())
@@ -657,7 +658,7 @@ impl App {
     /// The popup is gone; tell its owner what was chosen.
     fn menu_finished(&mut self, choice: Option<usize>) -> Result<()> {
         match self.menu_owner.take() {
-            Some(MenuOwner::Dock) => self.dock.menu_closed(&self.gfx, choice),
+            Some(MenuOwner::Dock) => self.docks.menu_closed(&self.gfx, choice),
             Some(MenuOwner::Bar(actions)) => {
                 let Some(bar) = &mut self.bar else {
                     return Ok(());
@@ -708,13 +709,13 @@ impl App {
         self.menu_owner.is_some() || self.panel.is_open() || self.overflow.is_open()
     }
 
-    fn dock_event(&mut self, event: DockEvent) -> Result<()> {
+    fn dock_event(&mut self, window: isize, event: DockEvent) -> Result<()> {
         // A click on the dock closes whatever menu is open.
         let click = matches!(event, DockEvent::Down(..) | DockEvent::Menu(..));
         if click && self.floating_open() {
             self.close_menu()?;
         }
-        if let Some(request) = self.dock.handle(&self.gfx, event)? {
+        if let Some(request) = self.docks.handle(&self.gfx, window, event)? {
             self.open_menu(MenuOwner::Dock, request.menu.entries, request.anchor)?;
         }
         Ok(())
@@ -722,7 +723,7 @@ impl App {
 
     fn bar_event(&mut self, event: BarEvent) -> Result<()> {
         let press = matches!(event, BarEvent::Press(..));
-        if press && self.dock.is_menu_open() {
+        if press && self.docks.is_menu_open() {
             self.close_menu()?;
         }
         let Some(bar) = &self.bar else {
@@ -801,7 +802,7 @@ impl App {
         self.launchpad.open(
             &self.gfx,
             self.theme,
-            self.dock.icon_theme(),
+            self.docks.icon_theme(),
             scale,
             primary_screen(),
             hidden,
@@ -823,7 +824,7 @@ impl App {
                     target,
                     ..Default::default()
                 };
-                self.dock.add_pin(&self.gfx, pin)
+                self.docks.add_pin(&self.gfx, pin)
             }
             Some(launchpad::Request::ChangeIcon(keys)) => {
                 push(Command::ChangeIcon(keys));
@@ -874,7 +875,7 @@ impl App {
         if let Some(bar) = &mut self.bar {
             bar.update_presence();
         }
-        self.dock.update_presence()
+        self.docks.update_presence()
     }
 
     /// Puts windows that have just opened in the middle of the screen, once they have
@@ -901,7 +902,7 @@ impl App {
                 Ok(())
             }
             TIMER_REFRESH => {
-                self.dock.refresh(&self.gfx)?;
+                self.docks.refresh(&self.gfx)?;
                 self.update_presence()
             }
             TIMER_CENTER => {
@@ -916,21 +917,8 @@ impl App {
                 }
                 result
             }
-            TIMER_TRASH => self.dock.trash_changed(&self.gfx),
-            dock::TIMER_SETTLE => self.dock.settle(),
-            dock::TIMER_LAUNCH => self.dock.check_launches(&self.gfx),
-            dock::TIMER_TRACK => self.dock.start_tracking(),
-            dock::TIMER_NAMES => self.dock.prepare_names(&self.gfx),
-            dock::TIMER_PREVIEW => self.dock.preview_due(&self.gfx),
-            dock::TIMER_PREVIEW_HIDE => self.dock.hide_preview(),
-            dock::TIMER_PEEK => {
-                self.dock.peek_due();
-                Ok(())
-            }
-            dock::TIMER_PEEK_CHECK => {
-                self.dock.peek_check();
-                Ok(())
-            }
+            TIMER_TRASH => self.docks.trash_changed(&self.gfx),
+            id if dock::dock_timer(id).is_some() => self.docks.timer(&self.gfx, id).unwrap_or(Ok(())),
             launchpad::TIMER_RELEASE => self.launchpad.release(),
             menubar::TIMER_CLOCK => self.with_bar(MenuBar::tick),
             _ => Ok(()),
@@ -973,23 +961,23 @@ impl App {
                     }
                     log::info!("display changed");
                 })
-                .and_then(|()| self.dock.display_changed(&self.gfx))
+                .and_then(|()| self.docks.display_changed(&self.gfx))
                 .and_then(|()| self.with_bar(MenuBar::display_changed)),
             Command::Retheme => self.retheme(),
-            Command::Dock(event) => self.dock_event(event),
+            Command::Dock(window, event) => self.dock_event(window, event),
             Command::Bar(event) => self.bar_event(event),
             Command::Popup(event) => self.popup_event(event),
             Command::Session(action) => self.session(action),
             Command::Dialog(event) => self.dialog_event(event),
             Command::Panel(event) => self.panel_event(event),
             Command::Overflow(event) => self.overflow_event(event),
-            Command::Preview(event) => self.dock.preview_event(&self.gfx, event),
+            Command::Preview(window, event) => self.docks.preview_event(&self.gfx, window, event),
             Command::Launchpad(event) => self.launchpad_event(event),
             Command::ToggleLaunchpad => self.toggle_launchpad(),
             Command::ChangeIcon(keys) => self.change_icon(keys),
             Command::ResetIcon(keys) => self.reset_icon(keys),
             Command::AppsLoaded => self.launchpad.loaded(&self.gfx),
-            Command::Animating(animating) => self.dock.hold_visible(animating),
+            Command::Animating(animating) => self.docks.hold_visible(animating),
             Command::Settings(event) => {
                 let was_open = self.settings.is_open();
                 let result = self.settings.handle(&self.gfx, event);
@@ -1049,7 +1037,7 @@ impl App {
             let pending = COMMANDS.with_borrow_mut(std::mem::take);
             if pending.is_empty() {
                 if let Some(genie) = &mut self.genie {
-                    genie.update(&self.dock.targets());
+                    genie.update(&self.docks.targets());
                 }
                 return true;
             }
@@ -1067,8 +1055,8 @@ impl App {
             if !self.drain() {
                 return Ok(());
             }
-            if self.dock.animating() {
-                if let Err(e) = self.dock.frame(&self.gfx) {
+            if self.docks.animating() {
+                if let Err(e) = self.docks.frame(&self.gfx) {
                     log::error!("dock frame failed: {e}");
                 }
                 // Handling messages hands the new frame to the compositor.
@@ -1314,10 +1302,9 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
     } else {
         None
     };
-    let dock = Dock::new(
+    let docks = Docks::new(
         &gfx,
         controller,
-        shell::monitors::primary(),
         config.dock.clone(),
         theme.tinted(&config.dock.color),
         pins,
@@ -1357,7 +1344,7 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
         settings,
         bar,
         genie,
-        dock,
+        docks,
         gfx,
     };
     app.reload_custom_icons()?;
@@ -1369,14 +1356,14 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
         .ok()
         .and_then(|value| value.parse().ok())
     {
-        app.dock.preview_pointer(&app.gfx, offset)?;
+        app.docks.preview_pointer(&app.gfx, offset)?;
     }
     // For the peek test: peek at the previewed window without a pointer on it.
     if std::env::var_os("LUMIDOCK_PREVIEW_PEEK").is_some() {
-        app.dock.peek_on_preview();
+        app.docks.peek_on_preview();
     }
     if let Ok(name) = std::env::var("LUMIDOCK_PREVIEW_ITEM") {
-        app.dock.preview_named(&app.gfx, &name)?;
+        app.docks.preview_named(&app.gfx, &name)?;
     }
     // For screenshots and tests: show the question asked before a restart, shut down or
     // sign out. Nothing is confirmed by this.
