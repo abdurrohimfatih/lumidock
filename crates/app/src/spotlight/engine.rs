@@ -1,0 +1,262 @@
+//! What the Spotlight box shows for what was typed: a sum or a conversion first, then the
+//! apps and commands whose names match. Pure; the window only draws and acts on the hits.
+
+use shell::session;
+
+use super::{calc, units};
+use crate::launchpad::search;
+
+/// The most hits shown.
+pub const MAX_HITS: usize = 8;
+
+/// A thing the box can do besides opening an app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Command {
+    Session(session::Action),
+    EmptyTrash,
+    /// The Windows Settings app.
+    WindowsSettings,
+    /// Lumidock's own settings window.
+    Settings,
+    Launchpad,
+    Quit,
+}
+
+/// Each command with the names it answers to; the first is shown.
+const COMMANDS: &[(Command, &[&str])] = &[
+    (
+        Command::Session(session::Action::Lock),
+        &["Lock Screen", "Lock"],
+    ),
+    (Command::Session(session::Action::Sleep), &["Sleep"]),
+    (
+        Command::Session(session::Action::Restart),
+        &["Restart", "Reboot"],
+    ),
+    (
+        Command::Session(session::Action::ShutDown),
+        &["Shut Down", "Shutdown", "Power Off"],
+    ),
+    (
+        Command::Session(session::Action::SignOut),
+        &["Sign Out", "Log Out", "Logout"],
+    ),
+    (Command::EmptyTrash, &["Empty Recycle Bin", "Empty Trash"]),
+    (Command::WindowsSettings, &["Windows Settings"]),
+    (Command::Settings, &["Lumidock Settings", "Preferences"]),
+    (Command::Launchpad, &["Launchpad"]),
+    (Command::Quit, &["Quit Lumidock"]),
+];
+
+/// What Enter does with a hit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Action {
+    /// Starts the app at this index of the list the search was given.
+    Open(usize),
+    /// Puts this text on the clipboard.
+    Copy(String),
+    Run(Command),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hit {
+    pub title: String,
+    /// The line under the title.
+    pub detail: String,
+    pub action: Action,
+}
+
+/// Where a name in the list that is searched leads.
+#[derive(Clone, Copy)]
+enum Target {
+    App(usize),
+    Command(usize),
+}
+
+/// The hits for `query`, best first, at most [`MAX_HITS`]. `apps` are the names of the
+/// installed apps.
+pub fn find(query: &str, apps: &[&str]) -> Vec<Hit> {
+    let query = query.trim();
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let mut hits = Vec::new();
+    if let Some(value) = calc::eval(query) {
+        let number = calc::format(value);
+        hits.push(Hit {
+            title: number.clone(),
+            detail: format!("{query} = {number}  \u{00B7}  Enter copies"),
+            action: Action::Copy(number),
+        });
+    } else if let Some(conversion) = units::convert(query) {
+        hits.push(Hit {
+            title: conversion.answer,
+            detail: format!("{}  \u{00B7}  Enter copies", conversion.question),
+            action: Action::Copy(conversion.number),
+        });
+    }
+
+    // One list for apps and commands, so that one search ranks them against each other.
+    let mut names: Vec<&str> = apps.to_vec();
+    let mut targets: Vec<Target> = (0..apps.len()).map(Target::App).collect();
+    for (index, (_, aliases)) in COMMANDS.iter().enumerate() {
+        for alias in *aliases {
+            names.push(alias);
+            targets.push(Target::Command(index));
+        }
+    }
+    let mut seen_commands = Vec::new();
+    for found in search::filter(names.iter().copied(), query) {
+        if hits.len() >= MAX_HITS {
+            break;
+        }
+        match targets[found] {
+            Target::App(index) => hits.push(Hit {
+                title: apps[index].to_string(),
+                detail: "Application".into(),
+                action: Action::Open(index),
+            }),
+            // A command answers to several names but is listed once.
+            Target::Command(index) if !seen_commands.contains(&index) => {
+                seen_commands.push(index);
+                hits.push(Hit {
+                    title: COMMANDS[index].1[0].to_string(),
+                    detail: "Command".into(),
+                    action: Action::Run(COMMANDS[index].0),
+                });
+            }
+            Target::Command(_) => {}
+        }
+    }
+    hits
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const APPS: [&str; 6] = [
+        "Brave",
+        "Calculator",
+        "Clock",
+        "Command Prompt",
+        "Visual Studio Code",
+        "Windows PowerShell",
+    ];
+
+    fn titles(query: &str) -> Vec<String> {
+        find(query, &APPS).into_iter().map(|h| h.title).collect()
+    }
+
+    #[test]
+    fn nothing_typed_shows_nothing() {
+        assert!(find("", &APPS).is_empty());
+        assert!(find("   ", &APPS).is_empty());
+    }
+
+    #[test]
+    fn a_sum_comes_first_and_is_copied() {
+        let hits = find("12*(3+4)", &APPS);
+        assert_eq!(hits[0].title, "84");
+        assert_eq!(hits[0].action, Action::Copy("84".into()));
+        assert!(hits[0].detail.contains("12*(3+4) = 84"));
+    }
+
+    #[test]
+    fn a_conversion_comes_first_and_copies_the_number_only() {
+        let hits = find("5 km in mi", &APPS);
+        assert_eq!(hits[0].title, "3.106855961 mi");
+        assert_eq!(hits[0].action, Action::Copy("3.106855961".into()));
+        assert_eq!(hits[0].detail, "5 km  \u{00B7}  Enter copies");
+    }
+
+    #[test]
+    fn a_lone_number_is_not_a_sum() {
+        assert!(find("42", &APPS).is_empty());
+    }
+
+    #[test]
+    fn apps_are_found_by_name_by_word_and_by_initials() {
+        assert_eq!(find("brav", &APPS)[0].action, Action::Open(0));
+        assert_eq!(find("studio", &APPS)[0].action, Action::Open(4));
+        assert_eq!(find("vsc", &APPS)[0].action, Action::Open(4));
+        assert_eq!(find("shell", &APPS)[0].action, Action::Open(5));
+    }
+
+    #[test]
+    fn an_app_hit_names_the_app() {
+        let hit = &find("calc", &APPS)[0];
+        assert_eq!(hit.title, "Calculator");
+        assert_eq!(hit.detail, "Application");
+    }
+
+    #[test]
+    fn commands_answer_to_their_other_names() {
+        let command = |query: &str| match find(query, &[])[0].action {
+            Action::Run(command) => command,
+            _ => panic!("{query} is not a command"),
+        };
+        assert_eq!(
+            command("shutdown"),
+            Command::Session(session::Action::ShutDown)
+        );
+        assert_eq!(
+            command("power"),
+            Command::Session(session::Action::ShutDown)
+        );
+        assert_eq!(
+            command("log out"),
+            Command::Session(session::Action::SignOut)
+        );
+        assert_eq!(
+            command("reboot"),
+            Command::Session(session::Action::Restart)
+        );
+        assert_eq!(command("trash"), Command::EmptyTrash);
+        assert_eq!(command("sleep"), Command::Session(session::Action::Sleep));
+        assert_eq!(command("quit"), Command::Quit);
+    }
+
+    #[test]
+    fn a_command_is_listed_once_however_many_of_its_names_match() {
+        // "Shut Down", "Shutdown" and "Power Off" all start with a word that begins with "s",
+        // "sh" or "po"; only one hit comes out for them.
+        let hits = find("sh", &[]);
+        let shut_down = hits
+            .iter()
+            .filter(|h| h.action == Action::Run(Command::Session(session::Action::ShutDown)))
+            .count();
+        assert_eq!(shut_down, 1);
+        assert_eq!(hits[0].title, "Shut Down");
+    }
+
+    #[test]
+    fn a_name_that_starts_with_the_text_beats_one_that_only_contains_it() {
+        // The command "Lock Screen" starts with "lock"; the app "Clock" only contains it.
+        let titles = titles("lock");
+        let command = titles.iter().position(|t| t == "Lock Screen").unwrap();
+        let app = titles.iter().position(|t| t == "Clock").unwrap();
+        assert!(command < app, "{titles:?}");
+    }
+
+    #[test]
+    fn at_most_eight_hits() {
+        let many: Vec<String> = (0..30).map(|i| format!("App {i}")).collect();
+        let names: Vec<&str> = many.iter().map(String::as_str).collect();
+        assert_eq!(find("app", &names).len(), MAX_HITS);
+    }
+
+    #[test]
+    fn a_sum_counts_towards_the_limit_and_comes_before_the_apps() {
+        let names: Vec<String> = (0..30).map(|i| format!("2+2 {i}")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let hits = find("2+2", &names);
+        assert_eq!(hits.len(), MAX_HITS);
+        assert_eq!(hits[0].action, Action::Copy("4".into()));
+    }
+
+    #[test]
+    fn nothing_matches_nothing() {
+        assert!(titles("zzzzzz").is_empty());
+    }
+}

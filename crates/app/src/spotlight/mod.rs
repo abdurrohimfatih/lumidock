@@ -2,4 +2,5 @@
 //! converts a unit or runs a command.
 
 pub mod calc;
+pub mod engine;
 pub mod units;

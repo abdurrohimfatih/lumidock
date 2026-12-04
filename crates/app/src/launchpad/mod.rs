@@ -3,7 +3,7 @@
 
 mod grid;
 mod loader;
-mod search;
+pub(crate) mod search;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
