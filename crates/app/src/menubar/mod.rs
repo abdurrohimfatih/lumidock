@@ -14,7 +14,7 @@ use shell::appbar::{Edge, Strip};
 use shell::apps::{self, APPS_FOLDER};
 use shell::desktop;
 use shell::keys;
-use shell::monitors;
+use shell::monitors::{self, Monitor};
 use shell::recycle;
 use shell::session;
 use shell::tasks::{self, WindowInfo};
@@ -30,7 +30,6 @@ use windows::UI::Color;
 use windows::UI::Composition::{CompositionSurfaceBrush, ContainerVisual, SpriteVisual};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{Result, w};
@@ -204,7 +203,7 @@ struct ActiveApp {
 extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let x = f32::from((lp.0 & 0xFFFF) as u16 as i16);
     let y = f32::from(((lp.0 >> 16) & 0xFFFF) as u16 as i16);
-    let send = |event| push(Command::Bar(event));
+    let send = |event| push(Command::Bar(hwnd.0 as isize, event));
     match msg {
         WM_MOUSEMOVE => {
             let mut track = TRACKMOUSEEVENT {
@@ -309,6 +308,9 @@ pub struct MenuBar {
     wheel: Fine,
     logged_tray: String,
     fullscreen: bool,
+    /// The monitor of a secondary bar; `None` for the main one, which is always on the primary
+    /// monitor and alone has the tray, the status icons and the Control Center.
+    secondary: Option<isize>,
     controller: HWND,
 }
 
@@ -341,6 +343,7 @@ impl MenuBar {
         messages: Messages,
         settings: config::MenuBar,
         theme: Theme,
+        secondary: Option<Monitor>,
     ) -> Result<Self> {
         let window = GlassWindow::new(gfx, w!("Lumidock.MenuBar"), Some(bar_proc))?;
         window.set_edge_visible(false)?;
@@ -356,17 +359,33 @@ impl MenuBar {
         layers.InsertAtTop(&tooltip)?;
 
         let notify = |message| Notify::new(controller, message);
-        // Each source is optional: one that fails leaves its indicator out.
-        let speaker = Speaker::new(notify(messages.audio))
-            .inspect_err(|e| log::warn!("no volume indicator: {e}"))
-            .ok();
-        let network_watch = network::Watch::new(notify(messages.network))
-            .inspect_err(|e| log::warn!("network changes will show late: {e}"))
-            .ok();
-        bluetooth::query(notify(messages.bluetooth));
-        let tray = TrayHost::start(controller, messages.tray)
-            .inspect_err(|e| log::error!("no tray icons: {e}"))
-            .ok();
+        // Each source is optional: one that fails leaves its indicator out. A secondary bar has
+        // none of them: they belong to the main bar, and there can be only one tray host.
+        let main = secondary.is_none();
+        let speaker = main
+            .then(|| {
+                Speaker::new(notify(messages.audio))
+                    .inspect_err(|e| log::warn!("no volume indicator: {e}"))
+                    .ok()
+            })
+            .flatten();
+        let network_watch = main
+            .then(|| {
+                network::Watch::new(notify(messages.network))
+                    .inspect_err(|e| log::warn!("network changes will show late: {e}"))
+                    .ok()
+            })
+            .flatten();
+        if main {
+            bluetooth::query(notify(messages.bluetooth));
+        }
+        let tray = main
+            .then(|| {
+                TrayHost::start(controller, messages.tray)
+                    .inspect_err(|e| log::error!("no tray icons: {e}"))
+                    .ok()
+            })
+            .flatten();
 
         let mut bar = Self {
             strip: None,
@@ -389,7 +408,7 @@ impl MenuBar {
                 name: "Desktop".into(),
             },
             desktop: false,
-            battery: power::battery(),
+            battery: main.then(power::battery).flatten(),
             network: network::status(),
             _network_watch: network_watch,
             bluetooth_on: false,
@@ -404,12 +423,15 @@ impl MenuBar {
             wheel: Fine::default(),
             logged_tray: String::new(),
             fullscreen: false,
+            secondary: secondary.map(|monitor| monitor.handle),
             controller,
         };
         bar.follow(tasks::foreground());
         bar.arrange_window(gfx)?;
         bar.window.set_visible(true);
-        bar.schedule_clock();
+        if main {
+            bar.schedule_clock();
+        }
         Ok(bar)
     }
 
@@ -426,9 +448,28 @@ impl MenuBar {
         self.px(36.0)
     }
 
+    /// The monitor this bar is on. The main bar follows the primary monitor, whichever it is.
+    fn monitor(&self) -> Monitor {
+        match self.secondary {
+            // Unplugged: the primary one until whoever owns this bar removes it.
+            Some(handle) => monitors::info(handle).unwrap_or_else(monitors::primary),
+            None => monitors::primary(),
+        }
+    }
+
+    pub fn monitor_handle(&self) -> isize {
+        self.monitor().handle
+    }
+
+    pub fn hwnd(&self) -> HWND {
+        self.window.hwnd()
+    }
+
     fn arrange_window(&mut self, gfx: &Gfx) -> Result<()> {
-        self.screen = monitors::primary().rect;
-        self.scale = unsafe { GetDpiForWindow(self.window.hwnd()) }.max(96) as f32 / 96.0;
+        let monitor = self.monitor();
+        self.screen = monitor.rect;
+        // The DPI of the monitor, not of the window: it may not have moved there yet.
+        self.scale = monitor.scale();
         self.height = self.px(self.settings.height);
         self.window.set_window(RECT {
             bottom: self.screen.top + (self.height + self.tooltip_room()) as i32,
@@ -540,16 +581,23 @@ impl MenuBar {
             return;
         }
         let active = tasks::foreground_state();
+        // A fullscreen window covers its whole monitor, and only then hides this bar: one on
+        // another monitor leaves it alone.
+        let screen = self.screen;
         let fullscreen = active.fullscreen
-            && active
-                .rect
-                .is_some_and(|r| r.left <= self.screen.left && r.top <= self.screen.top);
+            && active.rect.is_some_and(|r| {
+                r.left <= screen.left
+                    && r.top <= screen.top
+                    && r.right >= screen.right
+                    && r.bottom >= screen.bottom
+            });
         if fullscreen != self.fullscreen {
             self.fullscreen = fullscreen;
             self.window.set_visible(!fullscreen);
         }
     }
 
+    /// Only the main bar owns the clock timer; it ticks the others too.
     fn schedule_clock(&self) {
         unsafe {
             SetTimer(
@@ -563,9 +611,11 @@ impl MenuBar {
 
     /// Once a minute: the time, and anything that changes without telling.
     pub fn tick(&mut self, gfx: &Gfx) -> Result<()> {
-        self.schedule_clock();
-        self.battery = power::battery();
-        self.network = network::status();
+        if self.secondary.is_none() {
+            self.schedule_clock();
+            self.battery = power::battery();
+            self.network = network::status();
+        }
         self.render(gfx)
     }
 
@@ -641,6 +691,10 @@ impl MenuBar {
         let clock = time::now(&self.settings.date_format, &self.settings.time_format);
         if !clock.is_empty() {
             right.push((Id::Clock, text(&clock, false)));
+        }
+        // A secondary bar has the clock only; the rest is on the main bar.
+        if self.secondary.is_some() {
+            return (left, right);
         }
         right.push((Id::Controls, glyph(glyph::CONTROLS)));
         if self.settings.show_search {

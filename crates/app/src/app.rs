@@ -12,6 +12,7 @@ use common::config::{self, Config};
 use common::custom_icons::{self, CustomIcons};
 use common::dock_file::{self, AppPin};
 use shell::center::Centerer;
+use shell::monitors::{self, Monitor};
 use shell::taskbar::{self, ShowWatcher};
 use shell::tasks::{self, EventHooks};
 use ui::gfx::Gfx;
@@ -72,7 +73,8 @@ pub enum Command {
     Retheme,
     /// From the dock whose window this is.
     Dock(isize, DockEvent),
-    Bar(BarEvent),
+    /// From the menu bar whose window this is.
+    Bar(isize, BarEvent),
     Popup(PopupEvent),
     /// Restart, shut down or sign out: asked about first, then done.
     Session(shell::session::Action),
@@ -109,8 +111,8 @@ pub enum Command {
 /// Who asked for the open menu.
 enum MenuOwner {
     Dock,
-    /// The bar's actions, by entry.
-    Bar(Menu<menubar::Action>),
+    /// The actions of the menu bar with this window, by entry.
+    Bar(isize, Menu<menubar::Action>),
     Launchpad(Menu<launchpad::MenuAction>),
 }
 
@@ -314,6 +316,8 @@ struct App {
     settings: Settings,
     launchpad: Launchpad,
     bar: Option<MenuBar>,
+    /// The menu bars of the other monitors, which have a few segments only.
+    extra_bars: Vec<MenuBar>,
     /// Minimize and restore animations; `None` when switched off.
     genie: Option<Genie>,
     docks: Docks,
@@ -325,6 +329,7 @@ fn new_bar(
     controller: HWND,
     settings: config::MenuBar,
     theme: Theme,
+    secondary: Option<Monitor>,
 ) -> Result<MenuBar> {
     let messages = menubar::Messages {
         tray: WM_APP_TRAY,
@@ -332,7 +337,7 @@ fn new_bar(
         network: WM_APP_NETWORK,
         bluetooth: WM_APP_BLUETOOTH,
     };
-    let bar = MenuBar::new(gfx, controller, messages, settings, theme)?;
+    let bar = MenuBar::new(gfx, controller, messages, settings, theme, secondary)?;
     log::info!("menu bar: {}", bar.describe());
     Ok(bar)
 }
@@ -456,8 +461,67 @@ impl App {
         self.with_bar(|bar, gfx| bar.retint(gfx, theme))
     }
 
-    /// Creates, reconfigures or removes the menu bar to match the settings.
+    /// Creates, reconfigures or removes the menu bars to match the settings.
     fn configure_bar(&mut self) -> Result<()> {
+        self.configure_main_bar()?;
+        self.sync_bars()
+    }
+
+    /// The theme of the menu bars of the other monitors. They have no window of their own to
+    /// follow: with a colour that follows the window, they keep the plain theme.
+    fn secondary_bar_theme(&self) -> Theme {
+        let color = &self.config.menubar.color;
+        if config::follows_window(color) {
+            self.theme
+        } else {
+            self.theme.tinted(color)
+        }
+    }
+
+    /// Gives each monitor that should have a secondary menu bar one, and takes it from the
+    /// others: those that are the primary monitor, are unplugged, or are not wanted.
+    fn sync_bars(&mut self) -> Result<()> {
+        let primary = monitors::primary().handle;
+        let wanted: Vec<Monitor> = if self.bar.is_some()
+            && self.config.menubar.enabled
+            && self.config.general.displays == config::Displays::All
+        {
+            monitors::list()
+                .into_iter()
+                .filter(|m| m.handle != primary)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        self.extra_bars
+            .retain(|bar| wanted.iter().any(|m| m.handle == bar.monitor_handle()));
+        let settings = self.config.menubar.clone();
+        let theme = self.secondary_bar_theme();
+        for bar in &mut self.extra_bars {
+            bar.configure(&self.gfx, settings.clone(), theme)?;
+        }
+        for monitor in wanted {
+            if self
+                .extra_bars
+                .iter()
+                .any(|bar| bar.monitor_handle() == monitor.handle)
+            {
+                continue;
+            }
+            log::info!("menu bar for the monitor at ({}, {})", monitor.rect.left, monitor.rect.top);
+            let bar = new_bar(
+                &self.gfx,
+                self.controller,
+                settings.clone(),
+                theme,
+                Some(monitor),
+            )?;
+            self.extra_bars.push(bar);
+        }
+        Ok(())
+    }
+
+    fn configure_main_bar(&mut self) -> Result<()> {
         let settings = self.config.menubar.clone();
         let bar_theme = self.bar_theme();
         match &mut self.bar {
@@ -471,7 +535,7 @@ impl App {
                 Ok(())
             }
             None if settings.enabled => {
-                self.bar = Some(new_bar(&self.gfx, self.controller, settings, bar_theme)?);
+                self.bar = Some(new_bar(&self.gfx, self.controller, settings, bar_theme, None)?);
                 Ok(())
             }
             None => Ok(()),
@@ -526,6 +590,7 @@ impl App {
         if displays_changed {
             self.docks
                 .sync_monitors(&self.gfx, self.config.general.displays)?;
+            self.sync_bars()?;
         }
         if dock_changed {
             self.configure_dock()?;
@@ -608,8 +673,9 @@ impl App {
     // ----- menus -----
 
     fn open_menu(&mut self, owner: MenuOwner, entries: Vec<Entry>, anchor: Anchor) -> Result<()> {
-        let scale = unsafe { GetDpiForWindow(self.controller) }.max(96) as f32 / 96.0;
-        let screen = primary_screen();
+        // On the monitor the menu opens on, which is the one of the bar or dock it came from.
+        let monitor = monitors::at_point(anchor.x, anchor.y);
+        let (scale, screen) = (monitor.scale(), monitor.rect);
         self.menu_owner = Some(owner);
         self.popup
             .open(&self.gfx, &self.theme, scale, screen, entries, anchor)
@@ -664,8 +730,8 @@ impl App {
     fn menu_finished(&mut self, choice: Option<usize>) -> Result<()> {
         match self.menu_owner.take() {
             Some(MenuOwner::Dock) => self.docks.menu_closed(&self.gfx, choice),
-            Some(MenuOwner::Bar(actions)) => {
-                let Some(bar) = &mut self.bar else {
+            Some(MenuOwner::Bar(window, actions)) => {
+                let Some(bar) = pick_bar(&mut self.bar, &mut self.extra_bars, window) else {
                     return Ok(());
                 };
                 bar.menu_closed()?;
@@ -726,20 +792,17 @@ impl App {
         Ok(())
     }
 
-    fn bar_event(&mut self, event: BarEvent) -> Result<()> {
+    fn bar_event(&mut self, window: isize, event: BarEvent) -> Result<()> {
         let press = matches!(event, BarEvent::Press(..));
         if press && self.docks.is_menu_open() {
             self.close_menu()?;
         }
-        let Some(bar) = &self.bar else {
+        let Some(bar) = pick_bar(&mut self.bar, &mut self.extra_bars, window) else {
             return Ok(());
         };
         if bar.is_open_title(&event) {
             return self.close_menu();
         }
-        let Some(bar) = &mut self.bar else {
-            return Ok(());
-        };
         // Moving from one drop-down to another replaces it: closing first would lose
         // track of which segment is open and flicker the focus.
         match bar.handle(&self.gfx, event)? {
@@ -747,7 +810,7 @@ impl App {
                 self.panel.close();
                 self.overflow.close();
                 let entries = request.menu.entries.clone();
-                self.open_menu(MenuOwner::Bar(request.menu), entries, request.anchor)
+                self.open_menu(MenuOwner::Bar(window, request.menu), entries, request.anchor)
             }
             Some(menubar::Request::Panel(page, corner)) => {
                 let (screen, scale) = bar.screen();
@@ -862,6 +925,17 @@ impl App {
         }
     }
 
+    /// Like `with_bar`, for the menu bars of the other monitors as well.
+    fn with_bars(&mut self, act: impl Fn(&mut MenuBar, &Gfx) -> Result<()>) -> Result<()> {
+        if let Some(bar) = &mut self.bar {
+            act(bar, &self.gfx)?;
+        }
+        for bar in &mut self.extra_bars {
+            act(bar, &self.gfx)?;
+        }
+        Ok(())
+    }
+
     // ----- events -----
 
     fn update_presence(&mut self) -> Result<()> {
@@ -878,6 +952,9 @@ impl App {
             genie.set_fullscreen(tasks::foreground_state().fullscreen);
         }
         if let Some(bar) = &mut self.bar {
+            bar.update_presence();
+        }
+        for bar in &mut self.extra_bars {
             bar.update_presence();
         }
         self.docks.update_presence()
@@ -925,7 +1002,7 @@ impl App {
             TIMER_TRASH => self.docks.trash_changed(&self.gfx),
             id if dock::dock_timer(id).is_some() => self.docks.timer(&self.gfx, id).unwrap_or(Ok(())),
             launchpad::TIMER_RELEASE => self.launchpad.release(),
-            menubar::TIMER_CLOCK => self.with_bar(MenuBar::tick),
+            menubar::TIMER_CLOCK => self.with_bars(MenuBar::tick),
             _ => Ok(()),
         }
     }
@@ -967,10 +1044,11 @@ impl App {
                     log::info!("display changed");
                 })
                 .and_then(|()| self.docks.display_changed(&self.gfx, self.config.general.displays))
-                .and_then(|()| self.with_bar(MenuBar::display_changed)),
+                .and_then(|()| self.sync_bars())
+                .and_then(|()| self.with_bars(MenuBar::display_changed)),
             Command::Retheme => self.retheme(),
             Command::Dock(window, event) => self.dock_event(window, event),
-            Command::Bar(event) => self.bar_event(event),
+            Command::Bar(window, event) => self.bar_event(window, event),
             Command::Popup(event) => self.popup_event(event),
             Command::Session(action) => self.session(action),
             Command::Dialog(event) => self.dialog_event(event),
@@ -1003,7 +1081,7 @@ impl App {
                 self.soon(TIMER_REFRESH, 120);
                 self.recolor_again = true;
                 self.soon(TIMER_BAR_COLOR, 150);
-                self.with_bar(|bar, gfx| bar.foreground_changed(gfx, window))
+                self.with_bars(|bar, gfx| bar.foreground_changed(gfx, window))
                     .and_then(|()| self.update_presence())
             }
             Command::ForegroundMoved => {
@@ -1120,6 +1198,17 @@ impl Drop for App {
 
 fn primary_screen() -> RECT {
     shell::monitors::primary().rect
+}
+
+/// The menu bar with this window: the main one, or one of the other monitors'.
+fn pick_bar<'a>(
+    main: &'a mut Option<MenuBar>,
+    extra: &'a mut [MenuBar],
+    window: isize,
+) -> Option<&'a mut MenuBar> {
+    main.iter_mut()
+        .chain(extra.iter_mut())
+        .find(|bar| bar.hwnd().0 as isize == window)
 }
 
 fn overlaps(a: RECT, b: RECT) -> bool {
@@ -1301,6 +1390,7 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
             controller,
             config.menubar.clone(),
             theme.tinted(&config.menubar.color),
+            None,
         )
         .inspect_err(|e| log::error!("no menu bar: {e}"))
         .ok()
@@ -1349,11 +1439,13 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
         overflow,
         settings,
         bar,
+        extra_bars: Vec::new(),
         genie,
         docks,
         gfx,
     };
     app.reload_custom_icons()?;
+    app.sync_bars()?;
     app.follow_foreground();
     app.hide_taskbar();
     app.soon(TIMER_BAR_COLOR, 600);
