@@ -83,6 +83,16 @@ enabled = true
 # Shortcut global; kosongkan untuk mematikan
 hotkey = "alt+space"
 
+[hotcorners]
+# Aksi saat kursor menetap di sudut layar: "none", "task_view", "desktop", "launchpad",
+# atau "spotlight". Tidak aktif selama tidak ada yang diatur
+top_left = "none"
+top_right = "none"
+bottom_left = "none"
+bottom_right = "none"
+# Berapa lama kursor harus menetap di sudut sebelum aksinya jalan (milidetik)
+delay_ms = 300
+
 [windows]
 # Animasi minimize/restore: "genie", "scale", atau "system" (bawaan Windows, tanpa DLL)
 minimize_effect = "genie"
@@ -107,6 +117,7 @@ pub struct Config {
     pub menubar: MenuBar,
     pub launchpad: Launchpad,
     pub spotlight: Spotlight,
+    pub hotcorners: HotCorners,
     pub windows: Windows,
 }
 
@@ -329,6 +340,52 @@ impl Default for Launchpad {
     }
 }
 
+/// What a corner of the screen does when the pointer rests in it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CornerAction {
+    #[default]
+    None,
+    /// Windows' Task View, as Win+Tab.
+    TaskView,
+    /// Show or hide the desktop, as Win+D.
+    Desktop,
+    Launchpad,
+    Spotlight,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct HotCorners {
+    pub top_left: CornerAction,
+    pub top_right: CornerAction,
+    pub bottom_left: CornerAction,
+    pub bottom_right: CornerAction,
+    /// How long the pointer must rest in the corner.
+    pub delay_ms: u32,
+}
+
+impl Default for HotCorners {
+    fn default() -> Self {
+        Self {
+            top_left: CornerAction::None,
+            top_right: CornerAction::None,
+            bottom_left: CornerAction::None,
+            bottom_right: CornerAction::None,
+            delay_ms: 300,
+        }
+    }
+}
+
+impl HotCorners {
+    /// Whether any corner does something, so that the pointer has to be watched at all.
+    pub fn any(&self) -> bool {
+        [self.top_left, self.top_right, self.bottom_left, self.bottom_right]
+            .iter()
+            .any(|&a| a != CornerAction::None)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Spotlight {
@@ -524,6 +581,38 @@ mod tests {
             Displays::All
         );
         assert!(parse("[general]\ndisplays = \"some\"").is_err());
+    }
+
+    #[test]
+    fn hot_corners_do_nothing_until_set() {
+        let corners = parse("").unwrap().hotcorners;
+        assert!(!corners.any());
+        assert_eq!(corners.delay_ms, 300);
+        assert_eq!(corners.top_left, CornerAction::None);
+    }
+
+    #[test]
+    fn a_corner_takes_any_of_the_actions() {
+        let corners = parse(
+            "[hotcorners]\ntop_left = \"launchpad\"\ntop_right = \"task_view\"\n\
+             bottom_left = \"desktop\"\nbottom_right = \"spotlight\"\ndelay_ms = 150",
+        )
+        .unwrap()
+        .hotcorners;
+        assert_eq!(corners.top_left, CornerAction::Launchpad);
+        assert_eq!(corners.top_right, CornerAction::TaskView);
+        assert_eq!(corners.bottom_left, CornerAction::Desktop);
+        assert_eq!(corners.bottom_right, CornerAction::Spotlight);
+        assert_eq!(corners.delay_ms, 150);
+        assert!(corners.any());
+        // One is enough to need watching.
+        assert!(parse("[hotcorners]\nbottom_right = \"desktop\"").unwrap().hotcorners.any());
+    }
+
+    #[test]
+    fn an_unknown_corner_action_is_an_error() {
+        assert!(parse("[hotcorners]\ntop_left = \"sleep\"").is_err());
+        assert!(parse("[hotcorners]\ncenter = \"desktop\"").is_err());
     }
 
     #[test]
