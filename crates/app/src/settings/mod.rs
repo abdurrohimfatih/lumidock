@@ -46,6 +46,7 @@ mod size {
     pub const LETTER: f32 = 6.0;
     pub const CHOICE_PAD: f32 = 14.0;
     /// What a row's label keeps, however wide the control.
+    #[cfg(test)]
     pub const LABEL_MIN: f32 = 120.0;
     pub const SWITCH_WIDTH: f32 = 40.0;
     pub const SWITCH_HEIGHT: f32 = 22.0;
