@@ -4,8 +4,8 @@ Rest the pointer in a corner of the screen and something happens, as on macOS.
 
 ## Using it
 
-Off until a corner is given an action, in `config.toml` (there is no Settings page for it; four
-rows of five choices do not fit the window):
+Off until a corner is given an action: in Settings > Hot Corners (four rows of five choices and
+a delay), or in `config.toml`:
 
 ```
 [hotcorners]
@@ -55,7 +55,6 @@ the monitors are read again after every display change.
 
 ## Not done
 
-- Nothing in the Settings window.
 - One delay for all corners; no modifier key ("only with Ctrl held"); no corner of one monitor
   that differs from another's: the four are the corners of the whole screen.
 - No lock, sleep or screen saver actions, and no custom command.
@@ -67,9 +66,19 @@ the monitors are read again after every display change.
 ## Verification
 
 `cargo test` (the corner arithmetic on one and two monitors including negative coordinates and
-seams, the dwell counter, the settings), `scripts\e2e-hotcorners.ps1` (19 checks on a real
+seams, the dwell counter, the settings), `scripts\e2e-hotcorners.ps1` (23 checks on a real
 screen: a rest in a corner does its action, once; leaving and returning does it again; passing
 through, a corner without an action, and a held button do nothing; the desktop corner shows the
 desktop and the next rest brings the windows back; the delay follows the file; switching the
-corners off and on while running). It moves the real pointer and shows the desktop, so leave the
+corners off and on while running; choosing a corner and the delay in the Settings window). It moves the real pointer and shows the desktop, so leave the
 mouse alone while it runs.
+
+## The Settings window changed with it
+
+Five choices per row did not fit the old window, whose pages were tabs along the top. The pages
+are now a column at the left (General, Dock, Menu Bar, Windows, Glass, Hot Corners) and the rows
+are to the right of it, so the window is wider (700 instead of 480 logical pixels) and not as
+tall. A row of choices is as wide as its longest word needs, at least 210 px, and the label keeps
+at least 120 px next to it (both are tested); a switch takes only its own width, so the notes
+under the labels are cut off later than before. `scripts\e2e-settings.ps1` clicks at the new
+places.

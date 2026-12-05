@@ -90,7 +90,7 @@ shortcut with `hotkey` there (empty for none). If another program has `Alt+Space
 so. There is no file search yet; see [docs/STAGE9.md](docs/STAGE9.md).
 
 Hot corners: rest the pointer in a corner of the screen to open Spotlight or Launchpad, show
-the desktop, or open Task View. Off until `top_left`, `top_right`, `bottom_left` or
+the desktop, or open Task View. Off until a corner is chosen in Settings > Hot Corners, or `top_left`, `top_right`, `bottom_left` or
 `bottom_right` under `[hotcorners]` is set (to `spotlight`, `launchpad`, `desktop` or `task_view`);
 `delay_ms` is how long to rest. Not while a mouse button is held down or a window is in full
 screen. See [docs/STAGE10.md](docs/STAGE10.md).
