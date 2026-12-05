@@ -21,6 +21,7 @@ dependencies = [
  "toml_edit",
  "ui",
  "windows",
+ "windows-core",
  "windows-numerics",
 ]
 

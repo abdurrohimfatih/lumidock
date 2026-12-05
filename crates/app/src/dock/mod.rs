@@ -2,6 +2,7 @@
 //! it currently occupies takes the mouse (see [`GlassWindow::set_clickable`]).
 
 mod docks;
+mod droptarget;
 mod layout;
 mod model;
 mod preview;
@@ -95,6 +96,11 @@ pub enum DockEvent {
     /// Middle click.
     NewInstance(f32, f32),
     Drop(Vec<String>, f32, f32),
+    /// Files are being dragged over the dock from another program: the paths, and where.
+    FileEnter(Vec<String>, f32, f32),
+    FileOver(f32, f32),
+    /// The drag went away without dropping.
+    FileLeave,
 }
 
 fn point_of(lp: LPARAM) -> (f32, f32) {
@@ -166,6 +172,11 @@ extern "system" fn dock_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
         _ => return unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
     }
     LRESULT(0)
+}
+
+/// What can be pinned: a program, a shortcut or a folder.
+fn pinnable(path: &String) -> bool {
+    is_program(path) || std::path::Path::new(path).is_dir()
 }
 
 fn is_program(path: &str) -> bool {
@@ -270,6 +281,16 @@ struct Pending {
     x: f32,
 }
 
+/// What the dock knows of files being dragged over it.
+struct FileDrag {
+    /// Every one can be pinned (a program or a folder); otherwise dropping on an app opens them
+    /// with it.
+    all_pinnable: bool,
+    /// Where the row opens up for them, in display order; none over the Recycle Bin and over an
+    /// app that would open them.
+    gap: Option<usize>,
+}
+
 struct Press {
     key: Key,
     from: (f32, f32),
@@ -283,6 +304,8 @@ pub struct Dock {
     owner: HWND,
     // Declared before the window: the reservation must be released first.
     strip: Option<Strip>,
+    /// Lets other programs drag files over the window; revoked before the window goes.
+    _drop_target: Option<droptarget::Registration>,
     window: GlassWindow,
     /// Holds the item visuals, below the name tag.
     row: ContainerVisual,
@@ -321,6 +344,8 @@ pub struct Dock {
     /// Pointer x relative to the dock centre while hovering.
     pointer: Option<f32>,
     hovering: bool,
+    /// Files from another program are being dragged over the dock.
+    file_drag: Option<FileDrag>,
     /// Strength of the magnification now, 0 to 1.
     amount: f32,
     /// Swelling or subsiding: from, to, since.
@@ -398,7 +423,11 @@ impl Dock {
         window.content().Children()?.InsertAtTop(&row)?;
         window.content().Children()?.InsertAtTop(&label)?;
         window.animate(&gfx.compositor, GLIDE)?;
-        unsafe { DragAcceptFiles(window.hwnd(), true) };
+        // A drag in progress is seen by the OLE target; the plain message only reports the drop.
+        let drop_target = droptarget::register(window.hwnd());
+        if drop_target.is_none() {
+            unsafe { DragAcceptFiles(window.hwnd(), true) };
+        }
 
         // Created after the dock window, so it is above it.
         let preview = Preview::new(gfx)?;
@@ -416,6 +445,7 @@ impl Dock {
             raiser: Raiser::default(),
             owner,
             strip: None,
+            _drop_target: drop_target,
             window,
             row,
             label,
@@ -458,6 +488,7 @@ impl Dock {
             order: Vec::new(),
             pointer: None,
             hovering: false,
+            file_drag: None,
             amount: 0.0,
             ramp: None,
             menu: None,
@@ -1003,15 +1034,37 @@ impl Dock {
             .as_ref()
             .filter(|p| p.dragging)
             .map(|p| (p.key.clone(), p.at));
-        let pointer = self.pointer.filter(|_| dragged.is_none());
+        // Nothing magnifies while something is being dragged over the dock.
+        let pointer = self
+            .pointer
+            .filter(|_| dragged.is_none() && self.file_drag.is_none());
         let metrics = layout::scaled(&self.metrics, self.amount);
+        // What the rest of the dock goes by (where an icon is, where a drop would insert) is the
+        // row as it is; what is drawn has a gap in it for files being dragged in.
         let placed = layout::layout(&separators, &metrics, pointer);
+        let gap = self
+            .file_drag
+            .as_ref()
+            .and_then(|d| d.gap)
+            .map(|g| g.min(separators.len()));
+        let shown = match gap {
+            Some(at) => {
+                let mut with_gap = separators.clone();
+                with_gap.insert(at, false);
+                layout::layout(&with_gap, &metrics, pointer)
+            }
+            None => placed.clone(),
+        };
+        let mut slots = shown.slots.clone();
+        if let Some(at) = gap {
+            slots.remove(at);
+        }
 
         let (center, baseline, pad) = (self.center(), self.baseline(), self.pad());
         let dot = (4.0 * self.scale).round().max(3.0);
         let drop = ((pad - dot) / 2.0).round();
         let line = self.scale.round().max(1.0);
-        for (slot, &index) in placed.slots.iter().zip(&order) {
+        for (slot, &index) in slots.iter().zip(&order) {
             let entry = &self.items[index];
             let Some(view) = self.views.get(&entry.key) else {
                 continue;
@@ -1030,9 +1083,9 @@ impl Dock {
         }
         self.window.set_glass(
             Area {
-                x: center + placed.left - pad,
+                x: center + shown.left - pad,
                 y: self.glass_top(),
-                width: (placed.right - placed.left + 2.0 * pad).max(self.glass_height()),
+                width: (shown.right - shown.left + 2.0 * pad).max(self.glass_height()),
                 height: self.glass_height(),
             },
             self.glass_height() * 0.32,
@@ -1044,7 +1097,11 @@ impl Dock {
     // ----- auto-hide and input region -----
 
     fn in_use(&self) -> bool {
-        self.hovering || self.menu.is_some() || self.press.is_some() || self.preview.is_open()
+        self.hovering
+            || self.menu.is_some()
+            || self.press.is_some()
+            || self.file_drag.is_some()
+            || self.preview.is_open()
     }
 
     // ----- window previews -----
@@ -1487,7 +1544,8 @@ impl Dock {
             top: top.floor() as i32,
             bottom: height.ceil() as i32,
         };
-        let region = if self.press.as_ref().is_some_and(|p| p.dragging) {
+        let region = if self.press.as_ref().is_some_and(|p| p.dragging) || self.file_drag.is_some()
+        {
             RECT {
                 left: 0,
                 top: 0,
@@ -1734,6 +1792,9 @@ impl Dock {
                 Ok(())
             }
             DockEvent::Drop(paths, x, y) => self.dropped(gfx, &paths, x, y),
+            DockEvent::FileEnter(paths, x, y) => self.file_enter(gfx, &paths, x, y),
+            DockEvent::FileOver(x, y) => self.file_over(x, y),
+            DockEvent::FileLeave => self.file_left(),
         }?;
         Ok(None)
     }
@@ -2344,10 +2405,67 @@ impl Dock {
         );
     }
 
+    // ----- files dragged in from other programs -----
+
+    /// Where the row opens up for files dragged to (x, y): at the pointer, but not over the
+    /// Recycle Bin and not over an app that would open them.
+    fn gap_for(&self, x: f32, y: f32, all_pinnable: bool) -> Option<usize> {
+        match self.hit(x, y).map(|i| self.items[i].kind) {
+            Some(Kind::Trash) => None,
+            Some(Kind::App) if !all_pinnable => None,
+            _ => Some((self.lead() + self.insertion_at(x)).min(self.items.len())),
+        }
+    }
+
+    /// Files came over the dock: it comes up if it was hidden, and makes room.
+    fn file_enter(&mut self, _gfx: &Gfx, paths: &[String], x: f32, y: f32) -> Result<()> {
+        self.close_preview();
+        self.hide_label();
+        let all_pinnable = paths.iter().all(pinnable);
+        log::info!("files dragged over the dock");
+        self.file_drag = Some(FileDrag {
+            all_pinnable,
+            gap: None,
+        });
+        self.update_presence()?;
+        self.update_region();
+        self.file_over(x, y)
+    }
+
+    fn file_over(&mut self, x: f32, y: f32) -> Result<()> {
+        let Some(all_pinnable) = self.file_drag.as_ref().map(|d| d.all_pinnable) else {
+            return Ok(());
+        };
+        let gap = self.gap_for(x, y, all_pinnable);
+        if let Some(drag) = self.file_drag.as_mut()
+            && drag.gap != gap
+        {
+            drag.gap = gap;
+            self.relayout()?;
+        }
+        Ok(())
+    }
+
+    /// The files went away: the row closes up, and the dock hides again if it is meant to.
+    fn file_left(&mut self) -> Result<()> {
+        if self.file_drag.take().is_some() {
+            self.relayout()?;
+            self.update_region();
+            self.settle_later();
+        }
+        Ok(())
+    }
+
     /// Files dropped from Explorer: onto the trash, onto an app, or to pin them.
     fn dropped(&mut self, gfx: &Gfx, paths: &[String], x: f32, y: f32) -> Result<()> {
+        // Looked at before the row closes up again, so that it is the row the person saw.
         let hit = self.hit(x, y);
-        let pinnable = |path: &String| is_program(path) || std::path::Path::new(path).is_dir();
+        let at = self.insertion_at(x);
+        if self.file_drag.take().is_some() {
+            self.relayout()?;
+            self.update_region();
+            self.settle_later();
+        }
         match hit.map(|i| (i, self.items[i].kind)) {
             Some((_, Kind::Trash)) => {
                 recycle::discard(self.owner, paths);
@@ -2363,7 +2481,6 @@ impl Dock {
             }
             _ => {}
         }
-        let at = self.insertion_at(x);
         let new: Vec<Pin> = paths.iter().filter_map(|p| pin_for_path(p)).collect();
         if !new.is_empty() {
             self.pins.splice(at..at, new);

@@ -152,6 +152,10 @@ pub fn push(command: Command) {
                 Some(Command::Dock(window, last @ DockEvent::Move(..))),
                 Command::Dock(new_window, new @ DockEvent::Move(..)),
             ) if *window == new_window => *last = new,
+            (
+                Some(Command::Dock(window, last @ DockEvent::FileOver(..))),
+                Command::Dock(new_window, new @ DockEvent::FileOver(..)),
+            ) if *window == new_window => *last = new,
             (Some(Command::WindowsChanged), Command::WindowsChanged)
             | (Some(Command::ForegroundMoved), Command::ForegroundMoved) => {}
             (_, command) => queue.push(command),
@@ -527,7 +531,11 @@ impl App {
         } else {
             Vec::new()
         };
-        let have: Vec<isize> = self.extra_bars.iter().map(MenuBar::monitor_handle).collect();
+        let have: Vec<isize> = self
+            .extra_bars
+            .iter()
+            .map(MenuBar::monitor_handle)
+            .collect();
         let want: Vec<isize> = wanted.iter().map(|m| m.handle).collect();
         let changes = monitors::changes(&have, &want);
         self.extra_bars
@@ -540,7 +548,10 @@ impl App {
                 log::error!("menu bar of another monitor not configured: {e}");
             }
         }
-        for monitor in wanted.into_iter().filter(|m| changes.add.contains(&m.handle)) {
+        for monitor in wanted
+            .into_iter()
+            .filter(|m| changes.add.contains(&m.handle))
+        {
             log::info!(
                 "menu bar for the monitor at ({}, {})",
                 monitor.rect.left,
@@ -574,7 +585,13 @@ impl App {
                 Ok(())
             }
             None if settings.enabled => {
-                self.bar = Some(new_bar(&self.gfx, self.controller, settings, bar_theme, None)?);
+                self.bar = Some(new_bar(
+                    &self.gfx,
+                    self.controller,
+                    settings,
+                    bar_theme,
+                    None,
+                )?);
                 Ok(())
             }
             None => Ok(()),
@@ -842,8 +859,13 @@ impl App {
         }
         // On the monitor the pointer is on: the menu that asked is there.
         let monitor = monitors::at_cursor();
-        self.dialog
-            .open(&self.gfx, &self.theme, monitor.scale(), monitor.rect, action)
+        self.dialog.open(
+            &self.gfx,
+            &self.theme,
+            monitor.scale(),
+            monitor.rect,
+            action,
+        )
     }
 
     fn dialog_event(&mut self, event: DialogEvent) -> Result<()> {
@@ -896,7 +918,11 @@ impl App {
                 self.panel.close();
                 self.overflow.close();
                 let entries = request.menu.entries.clone();
-                self.open_menu(MenuOwner::Bar(window, request.menu), entries, request.anchor)
+                self.open_menu(
+                    MenuOwner::Bar(window, request.menu),
+                    entries,
+                    request.anchor,
+                )
             }
             Some(menubar::Request::Panel(page, corner)) => {
                 let (screen, scale) = bar.screen();
@@ -1211,7 +1237,9 @@ impl App {
                 result
             }
             TIMER_TRASH => self.docks.trash_changed(&self.gfx),
-            id if dock::dock_timer(id).is_some() => self.docks.timer(&self.gfx, id).unwrap_or(Ok(())),
+            id if dock::dock_timer(id).is_some() => {
+                self.docks.timer(&self.gfx, id).unwrap_or(Ok(()))
+            }
             launchpad::TIMER_RELEASE => self.launchpad.release(),
             menubar::TIMER_CLOCK => self.with_bars(MenuBar::tick),
             _ => Ok(()),
@@ -1475,8 +1503,7 @@ fn register_hotkey(controller: HWND, id: i32, what: &str, shortcut: &str) {
         return;
     };
     let modifiers = modifiers | MOD_NOREPEAT;
-    let registered =
-        unsafe { RegisterHotKey(Some(controller), id, modifiers, key.into()) };
+    let registered = unsafe { RegisterHotKey(Some(controller), id, modifiers, key.into()) };
     if let Err(e) = registered {
         log::warn!("{what} hotkey {shortcut} is taken by another program: {e}");
     }
@@ -1590,6 +1617,11 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
         Config::default()
     });
 
+    // OLE, for files dragged over the dock from other programs; before anything else may start
+    // COM on this thread in another way.
+    if let Err(e) = unsafe { windows::Win32::System::Ole::OleInitialize(None) } {
+        log::warn!("OLE did not start, so the dock only sees files dropped on it: {e}");
+    }
     let gfx = Gfx::new()?;
     TASKBAR_CREATED.set(unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) });
     let controller = create_controller()?;
