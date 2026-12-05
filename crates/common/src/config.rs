@@ -32,6 +32,8 @@ auto_hide = "smart"
 # Seragamkan bentuk ikon seperti macOS
 icon_mask = true
 show_trash = true
+# Klik folder di Dock: "stack" (daftar isi terbaru di atas ikon) atau "explorer"
+folder_click = "stack"
 # Thumbnail jendela saat kursor diam di ikon
 previews = true
 preview_delay_ms = 450
@@ -217,6 +219,17 @@ impl Default for Appearance {
     }
 }
 
+/// What clicking a folder pinned in the Dock does.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FolderClick {
+    /// The newest files of the folder, in a grid above the icon.
+    #[default]
+    Stack,
+    /// The folder in File Explorer.
+    Explorer,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AutoHide {
@@ -239,6 +252,8 @@ pub struct Dock {
     pub auto_hide: AutoHide,
     pub icon_mask: bool,
     pub show_trash: bool,
+    /// What clicking a folder in the Dock does.
+    pub folder_click: FolderClick,
     /// Thumbnails of an app's windows when the pointer rests on its icon.
     pub previews: bool,
     pub preview_delay_ms: u32,
@@ -266,6 +281,7 @@ impl Default for Dock {
             auto_hide: AutoHide::Smart,
             icon_mask: true,
             show_trash: true,
+            folder_click: FolderClick::Stack,
             previews: true,
             preview_delay_ms: 450,
             peek: true,
@@ -581,6 +597,16 @@ mod tests {
             Displays::All
         );
         assert!(parse("[general]\ndisplays = \"some\"").is_err());
+    }
+
+    #[test]
+    fn a_folder_opens_as_a_stack_unless_told_otherwise() {
+        assert_eq!(parse("").unwrap().dock.folder_click, FolderClick::Stack);
+        let explorer = parse("[dock]
+folder_click = \"explorer\"").unwrap();
+        assert_eq!(explorer.dock.folder_click, FolderClick::Explorer);
+        assert!(parse("[dock]
+folder_click = \"fan\"").is_err());
     }
 
     #[test]

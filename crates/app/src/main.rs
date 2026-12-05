@@ -27,6 +27,7 @@ mod popup;
 mod scroll;
 mod settings;
 mod spotlight;
+mod stack;
 mod watchdog;
 
 fn main() {
