@@ -39,6 +39,7 @@ use crate::panel::{Panel, PanelEvent};
 use crate::popup::{Anchor, Entry, Menu, Outcome, Popup, PopupEvent};
 use crate::settings::{Settings, SettingsEvent};
 use crate::spotlight::{self, Spotlight, SpotlightEvent};
+use crate::stack::{self, Stack, StackEvent};
 
 const CONTROLLER_CLASS: PCWSTR = w!("Lumidock.Controller");
 const INSTANCE_MUTEX: PCWSTR = w!(r"Local\Lumidock.Instance");
@@ -57,6 +58,7 @@ const WM_APP_APPS: u32 = WM_APP + 8;
 const WM_APP_ANIMATING: u32 = WM_APP + 9;
 const WM_APP_SETTINGS: u32 = WM_APP + 10;
 const WM_APP_SPOTLIGHT_APPS: u32 = WM_APP + 11;
+const WM_APP_STACK: u32 = WM_APP + 12;
 
 const TIMER_HIDE: usize = 1;
 /// Window events come in bursts: act once, shortly after the first.
@@ -100,6 +102,11 @@ pub enum Command {
     ToggleSpotlight,
     /// The app loader of Spotlight has results.
     SpotlightApps,
+    Stack(StackEvent),
+    /// Open the stack of a folder in the Dock.
+    OpenStack(stack::Anchor),
+    /// The loader of the stack has results.
+    StackLoaded,
     /// Choose a picture for the app known by these names (see `custom_icons::keys`).
     ChangeIcon(Vec<String>),
     /// Back to the app's own icon.
@@ -189,6 +196,7 @@ extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         WM_HOTKEY if wp.0 == HOTKEY_LAUNCHPAD as usize => push(Command::ToggleLaunchpad),
         WM_HOTKEY if wp.0 == HOTKEY_SPOTLIGHT as usize => push(Command::ToggleSpotlight),
         WM_APP_SPOTLIGHT_APPS => push(Command::SpotlightApps),
+        WM_APP_STACK => push(Command::StackLoaded),
         WM_APP_LAUNCHPAD => push(Command::ToggleLaunchpad),
         WM_APP_APPS => push(Command::AppsLoaded),
         WM_APP_ANIMATING => push(Command::Animating(wp.0 != 0)),
@@ -334,6 +342,7 @@ struct App {
     settings: Settings,
     launchpad: Launchpad,
     spotlight: Spotlight,
+    stack: Stack,
     /// How long the pointer has rested in a corner of the screen.
     dwell: Dwell,
     /// The monitors' rectangles, for telling the corners of the screen.
@@ -579,6 +588,7 @@ impl App {
         self.close_menu()?;
         self.launchpad.close(false);
         self.spotlight.close(false);
+        self.stack.close(false);
         self.settings.close();
         if let Some(genie) = &mut self.genie {
             genie.display_changed();
@@ -1143,6 +1153,7 @@ impl App {
             || self.overflow.is_open()
             || self.launchpad.is_open()
             || self.spotlight.is_open()
+            || self.stack.is_open()
         {
             return Ok(());
         }
@@ -1252,6 +1263,12 @@ impl App {
             Command::Spotlight(event) => self.spotlight_event(event),
             Command::ToggleSpotlight => self.toggle_spotlight(),
             Command::SpotlightApps => self.spotlight.loaded(&self.gfx),
+            Command::Stack(event) => self.stack.handle(&self.gfx, event),
+            Command::OpenStack(anchor) => {
+                self.stack.open(self.current_theme(), anchor);
+                Ok(())
+            }
+            Command::StackLoaded => self.stack.loaded(&self.gfx),
             Command::ChangeIcon(keys) => self.change_icon(keys),
             Command::ResetIcon(keys) => self.reset_icon(keys),
             Command::AppsLoaded => self.launchpad.loaded(&self.gfx),
@@ -1629,6 +1646,12 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
         system::Notify::new(controller, WM_APP_SPOTLIGHT_APPS),
     )?;
     register_spotlight_hotkey(controller, &config.spotlight);
+    let stack = Stack::new(
+        &gfx,
+        controller,
+        theme,
+        system::Notify::new(controller, WM_APP_STACK),
+    )?;
     let notify = system::Notify::new(controller, WM_APP_WORKER);
     let panel = Panel::new(&gfx, controller, theme, notify)?;
     let overflow = Overflow::new(&gfx, theme)?;
@@ -1652,6 +1675,7 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
         dialog,
         launchpad,
         spotlight,
+        stack,
         dwell: Dwell::default(),
         corner_rects: Vec::new(),
         started: std::time::Instant::now(),

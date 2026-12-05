@@ -1,7 +1,9 @@
 //! What the settings window offers, and how a choice is written into `config.toml`
 //! without disturbing the user's comments. Pure.
 
-use common::config::{self, AutoHide, Config, CornerAction, Displays, MinimizeEffect, ThemeMode};
+use common::config::{
+    self, AutoHide, Config, CornerAction, Displays, FolderClick, MinimizeEffect, ThemeMode,
+};
 use toml_edit::{DocumentMut, Item, Table, value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +48,7 @@ pub enum Setting {
     AutoHide,
     IconMask,
     ShowTrash,
+    FolderClick,
     Previews,
     Peek,
     IconTheme,
@@ -90,6 +93,7 @@ impl Setting {
             Setting::AutoHide => ("dock", "auto_hide"),
             Setting::IconMask => ("dock", "icon_mask"),
             Setting::ShowTrash => ("dock", "show_trash"),
+            Setting::FolderClick => ("dock", "folder_click"),
             Setting::Previews => ("dock", "previews"),
             Setting::Peek => ("dock", "peek"),
             Setting::IconTheme => ("dock", "icon_theme"),
@@ -123,6 +127,7 @@ pub enum Value {
 pub type Options = &'static [(&'static str, &'static str)];
 
 const THEMES: Options = &[("Auto", "auto"), ("Light", "light"), ("Dark", "dark")];
+const FOLDER_CLICKS: Options = &[("Stack", "stack"), ("Explorer", "explorer")];
 const HIDE: Options = &[("Never", "never"), ("Smart", "smart"), ("Always", "always")];
 const DISPLAYS: Options = &[("Primary only", "primary"), ("All displays", "all")];
 /// Themes that fit in the segments; any other can be written in `config.toml`.
@@ -369,6 +374,18 @@ pub fn rows(page: Page, config: &Config, autostart: bool, themes: &[String]) -> 
                 "Show Recycle Bin",
                 "",
                 Toggle(config.dock.show_trash),
+            ),
+            row(
+                Setting::FolderClick,
+                "Folder click",
+                "A folder in the Dock opens as",
+                segments(
+                    FOLDER_CLICKS,
+                    match config.dock.folder_click {
+                        FolderClick::Stack => "stack",
+                        FolderClick::Explorer => "explorer",
+                    },
+                ),
             ),
             row(
                 Setting::LaunchpadInDock,

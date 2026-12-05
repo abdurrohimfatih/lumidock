@@ -1,9 +1,9 @@
 //! The dock: one full-width window along the bottom of the primary screen. Only the part
 //! it currently occupies takes the mouse (see [`GlassWindow::set_clickable`]).
 
+mod docks;
 mod layout;
 mod model;
-mod docks;
 mod preview;
 mod view;
 mod visibility;
@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use common::config::{self, AutoHide};
+use common::config::{self, AutoHide, FolderClick};
 use common::custom_icons::{self, CustomIcons};
 use common::dock_file::{self, AppPin, DockFile, Pin};
 use shell::appbar::{Edge, Strip};
@@ -43,9 +43,9 @@ use windows_numerics::{Vector2, Vector3};
 
 use crate::app::{Command, push};
 use crate::popup::{Anchor, Menu};
+pub use docks::Docks;
 use layout::{Layout, Metrics};
 use model::{Item, Key, Kind};
-pub use docks::Docks;
 pub use preview::PreviewEvent;
 
 use crate::genie;
@@ -245,6 +245,10 @@ enum Action {
     ResetIcon,
     CloseAll,
     Open,
+    /// A folder's stack, whatever a click on it does.
+    ShowStack,
+    /// A folder in Explorer, whatever a click on it does.
+    OpenFolder,
     EmptyTrash,
     AddSeparator,
     EditConfig,
@@ -638,6 +642,16 @@ impl Dock {
                 // For the end-to-end test, which clicks it.
                 let x = self.screen.left + (self.center() + self.current.slots[0].center()) as i32;
                 log::info!("launchpad item at x={x}");
+            }
+            // The same for the first folder, which opens as a stack.
+            let order = self.display_order();
+            if let Some(position) = order
+                .iter()
+                .position(|&i| self.items[i].kind == Kind::Folder)
+                && let Some(slot) = self.current.slots.get(position)
+            {
+                let x = self.screen.left + (self.center() + slot.center()) as i32;
+                log::info!("folder item at x={x}");
             }
         }
         self.update_indicators(gfx)?;
@@ -1218,6 +1232,50 @@ impl Dock {
         }
     }
 
+    /// Where something hanging above the icon at `position` (in display order) goes: the
+    /// middle of the icon and the line to stand on, in screen pixels. That is above the
+    /// largest an icon gets, so it never covers one and the way up to it does not move while
+    /// the icons magnify.
+    fn above_icon(&self, position: usize) -> Option<(i32, i32)> {
+        let slot = self.current.slots.get(position)?;
+        let center = self.screen.left + (self.center() + slot.center()) as i32;
+        let tallest = self.height - self.baseline() + self.metrics.magnified;
+        let icon_top = self.screen.bottom - tallest as i32;
+        Some((center, icon_top - self.px(8.0) as i32))
+    }
+
+    /// Opens the stack of the folder at `index` above its icon.
+    fn show_stack(&mut self, index: usize) {
+        let Some(Pin::Folder { name, path }) = self.items[index].pin.and_then(|i| self.pins.get(i))
+        else {
+            return;
+        };
+        let Some((center, bottom)) = self
+            .display_order()
+            .iter()
+            .position(|&i| i == index)
+            .and_then(|position| self.above_icon(position))
+        else {
+            return;
+        };
+        push(Command::OpenStack(crate::stack::Anchor {
+            path: path.clone(),
+            name: name.clone(),
+            screen: self.screen,
+            scale: self.scale,
+            center,
+            bottom,
+        }));
+    }
+
+    /// Opens the folder at `index` in Explorer.
+    fn open_folder(&self, index: usize) {
+        if let Some(Pin::Folder { path, .. }) = self.items[index].pin.and_then(|i| self.pins.get(i))
+        {
+            apps::launch(self.owner, path, "", false);
+        }
+    }
+
     /// Shows the preview of `preview_item` above its icon.
     fn show_preview(&mut self, gfx: &Gfx) -> Result<()> {
         let Some(index) = self
@@ -1234,12 +1292,9 @@ impl Dock {
         let Some(position) = self.display_order().iter().position(|&i| i == index) else {
             return Ok(());
         };
-        let slot = self.current.slots[position];
-        let center = self.screen.left + (self.center() + slot.center()) as i32;
-        // Above the largest an icon gets, so it never covers one and the way up to it
-        // does not move while the icons magnify.
-        let tallest = self.height - self.baseline() + self.metrics.magnified;
-        let icon_top = self.screen.bottom - tallest as i32;
+        let Some((center, above)) = self.above_icon(position) else {
+            return Ok(());
+        };
         let windows = self.items[index].windows.clone();
         self.hide_label();
         self.end_peek();
@@ -1250,7 +1305,7 @@ impl Dock {
             self.screen,
             &windows,
             center,
-            icon_top - self.px(8.0) as i32,
+            above,
         )?;
         if std::mem::take(&mut self.peek_requested)
             && let Some(first) = windows.first()
@@ -2062,8 +2117,10 @@ impl Dock {
                 model::Click::Minimize(window) => tasks::minimize(window),
             },
             Kind::Folder => {
-                if let Some(Pin::Folder { path, .. }) = entry.pin.and_then(|i| self.pins.get(i)) {
-                    apps::launch(self.owner, path, "", false);
+                if self.settings.folder_click == FolderClick::Stack {
+                    self.show_stack(index);
+                } else {
+                    self.open_folder(index);
                 }
             }
             Kind::Trash => apps::launch(self.owner, RECYCLE_BIN, "", false),
@@ -2107,7 +2164,9 @@ impl Dock {
                 }
             }
             Kind::Folder => {
-                menu.item("Open", Action::Open);
+                menu.item("Show as Stack", Action::ShowStack);
+                menu.item("Open in Explorer", Action::OpenFolder);
+                menu.separator();
                 menu.item("Remove from Dock", Action::Remove);
             }
             Kind::App => {
@@ -2222,6 +2281,16 @@ impl Dock {
             Action::Open => {
                 if let Some(index) = index {
                     self.activate(gfx, index)?;
+                }
+            }
+            Action::ShowStack => {
+                if let Some(index) = index {
+                    self.show_stack(index);
+                }
+            }
+            Action::OpenFolder => {
+                if let Some(index) = index {
+                    self.open_folder(index);
                 }
             }
             Action::Keep => {
