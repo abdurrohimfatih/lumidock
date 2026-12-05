@@ -98,7 +98,7 @@ screen. See [docs/STAGE10.md](docs/STAGE10.md).
 Stacks: a folder pinned in the Dock (drop it there) opens, on a click, as a grid of its 20 newest
 items above its icon; Enter or a click opens one, "Open in Explorer" opens the folder, Esc closes.
 Settings > Dock > Folder click, or `folder_click = "explorer"` under `[dock]`, brings back opening
-it in Explorer; the right-click menu of the folder has both. Not yet tried on a real screen; see
+it in Explorer; the right-click menu of the folder has both. See
 [docs/STAGE11.md](docs/STAGE11.md).
 
 Quit: logo menu > Quit lumidock, or `Ctrl+Alt+Shift+Q`, or `lumidock.exe --quit`.

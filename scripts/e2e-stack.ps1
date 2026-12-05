@@ -6,6 +6,8 @@
 # alone while it runs; a small .cmd file is run once to prove that an item opens.
 #   .\scripts\build.ps1; .\scripts\e2e-stack.ps1
 $ErrorActionPreference = 'Stop'
+# What it says is also kept in a file, for whoever helps read it.
+Start-Transcript -Path (Join-Path $env:TEMP 'e2e-stack-result.txt') -Force | Out-Null
 . "$PSScriptRoot/keep-settings.ps1"
 # Never load the hook DLL into the programs of whoever runs this.
 $env:LUMIDOCK_HOOK_ONLY = '0'
@@ -27,11 +29,28 @@ public static class St {
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
     [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, IntPtr extra);
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Box r);
     [StructLayout(LayoutKind.Sequential)] public struct Box { public int L, T, R, B; }
     public static IntPtr Find(string cls) { return FindWindow(cls, null); }
-    public static IntPtr FindTitled(string title) { return FindWindow("CabinetWClass", title); }
+    delegate bool Each(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Each f, IntPtr l);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n);
+    // File Explorer titles its windows "<folder> - File Explorer", so match a part of the title.
+    public static IntPtr FindTitled(string part) {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows(delegate (IntPtr h, IntPtr l) {
+            var cls = new System.Text.StringBuilder(64); GetClassName(h, cls, 64);
+            if (cls.ToString() != "CabinetWClass") return true;
+            var title = new System.Text.StringBuilder(256); GetWindowText(h, title, 256);
+            if (!title.ToString().Contains(part)) return true;
+            found = h; return false;
+        }, IntPtr.Zero);
+        return found;
+    }
     public static bool Up(string cls) { var h = FindWindow(cls, null); return h != IntPtr.Zero && IsWindowVisible(h); }
 }
 '@
@@ -55,12 +74,19 @@ function Send-Dock([uint32]$message, [int]$w, [int]$x, [int]$y) {
     [void][St]::PostMessage([St]::Find('Lumidock.Dock'), $message, [IntPtr]$w, [IntPtr](($y -shl 16) -bor ($x -band 0xFFFF)))
 }
 function Click-Folder {
-    # A key press lets lumidock take the focus, as a real click would (posted messages do not).
-    [St]::keybd_event(0x11, 0, 0, [IntPtr]::Zero); [St]::keybd_event(0x11, 0, 2, [IntPtr]::Zero)
-    Send-Dock 0x200 0 $script:x $script:y
-    Start-Sleep -Milliseconds 200
-    Send-Dock 0x201 1 $script:x $script:y
-    Send-Dock 0x202 0 $script:x $script:y
+    # A real click, not posted messages: only real input gives lumidock the right to take the
+    # focus for the stack, as it has when someone uses the Dock.
+    # Where the icon is now: a program that was opened shows in the Dock and moves the folder,
+    # which the log tells each time the row changes.
+    Start-Sleep -Milliseconds 500
+    $line = Get-NewLog | Where-Object { $_ -match 'folder item at x=(\d+)' } | Select-Object -Last 1
+    [void]($line -match 'folder item at x=(\d+)')
+    $r = New-Object St+Box; [void][St]::GetWindowRect([St]::Find('Lumidock.Dock'), [ref]$r)
+    [void][St]::SetCursorPos([int]$Matches[1], $r.B - [int](30 * $scale))
+    Start-Sleep -Milliseconds 300
+    [St]::mouse_event(0x02, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 60
+    [St]::mouse_event(0x04, 0, 0, 0, [UIntPtr]::Zero)
 }
 function Right-Click-Folder { Send-Dock 0x205 2 $script:x $script:y }
 function Write-Settings([string]$folderClick, [string]$path) {
@@ -72,14 +98,14 @@ if (Get-Process lumidock -ErrorAction SilentlyContinue) { throw 'lumidock is alr
 if (Get-Process dock_64 -ErrorAction SilentlyContinue) { throw 'Another dock is running; quit it first' }
 $script:logStart = if (Test-Path $logFile) { @(Get-Content $logFile).Count } else { 0 }
 
-# 26 files of different ages (open-me.cmd the newest), and the noise a stack leaves out.
+# 26 files (small .cmd files, so that opening one starts nothing that stays in the Dock) of different ages (open-me.cmd the newest), and the noise a stack leaves out.
 Remove-Item -Recurse -Force $folder, $empty, $marker -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $folder, $empty | Out-Null
 [IO.File]::WriteAllText((Join-Path $folder 'open-me.cmd'), "@echo ok> `"$marker`"`r`n")
 (Get-Item (Join-Path $folder 'open-me.cmd')).LastWriteTime = (Get-Date).AddMinutes(-1)
 foreach ($i in 1..25) {
-    $file = Join-Path $folder ('file{0:00}.txt' -f $i)
-    [IO.File]::WriteAllText($file, 'x')
+    $file = Join-Path $folder ('file{0:00}.cmd' -f $i)
+    [IO.File]::WriteAllText($file, "@rem`r`n")
     (Get-Item $file).LastWriteTime = (Get-Date).AddMinutes(-10 - $i)
 }
 foreach ($noise in 'desktop.ini', '~$lock.docx', 'half.zip.crdownload') {
@@ -204,6 +230,7 @@ finally {
     if (Get-Process lumidock -ErrorAction SilentlyContinue) { Start-Process $exe -ArgumentList '--quit' -Wait; Start-Sleep -Seconds 2 }
     Remove-Item -Recurse -Force $folder, $empty, $marker -ErrorAction SilentlyContinue
     Restore-Settings
+    Stop-Transcript | Out-Null
 }
 if ($script:failures) { "$($script:failures) check(s) FAILED"; exit 1 }
 'all checks passed'

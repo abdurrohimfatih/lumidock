@@ -37,17 +37,27 @@ same time are ordered by name.
 The window takes the focus, so clicking anywhere else closes it. A folder that cannot be read
 (gone, no access) is opened in Explorer instead, which says what is wrong.
 
+## Verification
+
+`cargo test` (the list of a folder on temporary folders, the layout, the placement including
+negative coordinates, the arrow keys on a grid with a short last row, `folder_click`), clippy, and
+`scripts2e-stack.ps1` (21 checks, run on a real screen with real clicks): a click opens the stack
+and it lists 20 of the 27 things in a folder (the noise left out); Esc and a second click on the
+icon close it; Right, Right, Down and Enter open the seventh item; Enter with nothing chosen runs
+the newest item (a small `.cmd` writes a marker file); the footer button opens the folder in
+Explorer; an empty folder opens an empty stack; `folder_click = "explorer"` opens Explorer and no
+stack, and the file is read while running. It moves the real pointer and types, so leave the
+mouse and keyboard alone while it runs; it overwrites `config.toml` and `dock.toml` and puts them
+back (`keep-settings.ps1`). Two things the script had to learn: only a real mouse click gives
+lumidock the right to take the focus for the stack (a posted message did not, and the log said
+"the stack did not get the focus"), and a program that is opened shows in the Dock and moves the
+folder's icon, so the position is read again from the log before each click.
+
 ## Not done
 
-- **Not seen on a real screen yet.** `scripts\e2e-stack.ps1` is written (clicks the Dock with
-  messages, checks the list of 20 of 27 with the noise left out, Esc, the second click, the keys,
-  that an item really runs, the button, an empty folder, `folder_click` in the file) but has not
-  been run: it was not allowed to change the real settings and run a test file. The unit tests
-  (the list, the layout, the placement on a screen with negative coordinates, the arrow keys on
-  a grid with a short last row) and clippy pass. Run it with the Dock closed and the keyboard left
-  alone: `.\scripts\e2e-stack.ps1`. It overwrites `config.toml` and `dock.toml` and puts them
-  back at the end (`keep-settings.ps1`); to leave the real ones alone, point `APPDATA` and
-  `LOCALAPPDATA` at an empty folder first.
+- **Looks not judged.** The behaviour is checked on a real screen, but nobody has yet looked at the
+  grid itself (spacing, text, how it sits on the glass) on the author's screen or at another scale.
+  Only one monitor was used, at one scale.
 - No fan, no list view, no sorting by name, kind or date added; one size (20 items, five columns).
 - The Dock icon of a folder is the plain folder icon, not a picture of what is inside.
 - No dragging items out of the stack, no right-click menu on an item, no Quick Look.
