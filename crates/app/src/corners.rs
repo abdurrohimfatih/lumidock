@@ -88,7 +88,19 @@ impl Dwell {
         Some(held)
     }
 
-    /// Forgets the pointer being anywhere, for when it must not count (a button is down).
+    /// The pointer is in `corner` (or none) at a time when it must not count, such as with a
+    /// button down while dragging a window: the corner stays spent until the pointer leaves it,
+    /// so that letting go there does not set it off.
+    pub fn spent(&mut self, now_ms: u64, corner: Option<Corner>) {
+        *self = Self {
+            corner,
+            since_ms: now_ms,
+            done: corner.is_some(),
+        };
+    }
+
+    /// Forgets the pointer being anywhere.
+    #[cfg(test)]
     pub fn reset(&mut self) {
         *self = Self::default();
     }
@@ -237,6 +249,32 @@ mod tests {
         assert_eq!(dwell.feed(250, corner, 300), None);
         assert_eq!(dwell.feed(500, corner, 300), None);
         assert_eq!(dwell.feed(550, corner, 300), Some(Corner::BottomRight));
+    }
+
+    #[test]
+    fn letting_go_in_a_corner_does_not_set_it_off_but_leaving_and_returning_does() {
+        let mut dwell = Dwell::default();
+        let corner = Some(Corner::TopLeft);
+        // A window is dragged into the corner and dropped there.
+        dwell.spent(0, corner);
+        dwell.spent(200, corner);
+        assert_eq!(dwell.feed(300, corner, 300), None);
+        assert_eq!(dwell.feed(5000, corner, 300), None);
+        // Out and back in, with nothing held, counts as usual.
+        assert_eq!(dwell.feed(5100, None, 300), None);
+        assert_eq!(dwell.feed(5200, corner, 300), None);
+        assert_eq!(dwell.feed(5500, corner, 300), Some(Corner::TopLeft));
+    }
+
+    #[test]
+    fn a_button_down_outside_the_corners_leaves_nothing_spent() {
+        let mut dwell = Dwell::default();
+        dwell.spent(0, None);
+        assert_eq!(dwell.feed(10, Some(Corner::TopRight), 300), None);
+        assert_eq!(
+            dwell.feed(310, Some(Corner::TopRight), 300),
+            Some(Corner::TopRight)
+        );
     }
 
     #[test]

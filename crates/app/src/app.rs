@@ -28,6 +28,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
+use crate::corners::{self, Dwell};
 use crate::dialog::{self, Dialog, DialogEvent};
 use crate::dock::{self, DockEvent, Docks, PreviewEvent};
 use crate::genie::{self, Genie};
@@ -71,6 +72,9 @@ const TIMER_DISPLAY: usize = 7;
 /// How long the display must be quiet before it is laid out again. Windows reports one
 /// change as several messages, and the monitors are not all ready at the first.
 const DISPLAY_QUIET_MS: u32 = 500;
+/// Looks at where the pointer is, while some corner of the screen has an action.
+const TIMER_CORNERS: usize = 8;
+const CORNER_POLL_MS: u32 = 100;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
@@ -330,6 +334,12 @@ struct App {
     settings: Settings,
     launchpad: Launchpad,
     spotlight: Spotlight,
+    /// How long the pointer has rested in a corner of the screen.
+    dwell: Dwell,
+    /// The monitors' rectangles, for telling the corners of the screen.
+    corner_rects: Vec<RECT>,
+    /// For the clock `dwell` counts by.
+    started: std::time::Instant,
     bar: Option<MenuBar>,
     /// The menu bars of the other monitors, which have a few segments only.
     extra_bars: Vec<MenuBar>,
@@ -584,6 +594,7 @@ impl App {
         if self.config.general.hide_taskbar {
             self.soon(TIMER_HIDE, taskbar::SETTLE_MS);
         }
+        self.watch_corners();
         let presence = self.update_presence();
         let mut failed = None;
         for result in results.into_iter().chain([presence]) {
@@ -630,6 +641,7 @@ impl App {
         let dock_changed = new.dock != self.config.dock
             || new.launchpad.show_in_dock != self.config.launchpad.show_in_dock;
         let hotkey_changed = new.launchpad.hotkey != self.config.launchpad.hotkey;
+        let corners_changed = new.hotcorners != self.config.hotcorners;
         let spotlight_changed = new.spotlight != self.config.spotlight;
         let bar_changed = new.menubar != self.config.menubar;
         let windows_changed = new.windows != self.config.windows;
@@ -651,6 +663,9 @@ impl App {
         }
         if hotkey_changed {
             register_launchpad_hotkey(self.controller, &self.config.launchpad.hotkey);
+        }
+        if corners_changed {
+            self.watch_corners();
         }
         if spotlight_changed {
             register_spotlight_hotkey(self.controller, &self.config.spotlight);
@@ -993,6 +1008,72 @@ impl App {
         }
     }
 
+    // ----- hot corners -----
+
+    /// Starts or stops watching the pointer, as the corners have actions or not; and learns
+    /// where the monitors are.
+    fn watch_corners(&mut self) {
+        self.corner_rects = monitors::list().iter().map(|m| m.rect).collect();
+        if self.config.hotcorners.any() {
+            self.soon(TIMER_CORNERS, CORNER_POLL_MS);
+        } else {
+            self.dwell.spent(0, None);
+        }
+    }
+
+    fn corner_tick(&mut self) -> Result<()> {
+        let settings = self.config.hotcorners.clone();
+        if !settings.any() {
+            return Ok(());
+        }
+        // Again first, so that a failure below does not end the watching.
+        self.soon(TIMER_CORNERS, CORNER_POLL_MS);
+        let mut at = POINT::default();
+        if unsafe { GetCursorPos(&mut at) }.is_err() {
+            return Ok(());
+        }
+        let now = self.started.elapsed().as_millis() as u64;
+        let corner = corners::at(&self.corner_rects, at.x, at.y);
+        // With a button down a window is being dragged (to snap it, say): not a gesture.
+        let held = unsafe {
+            GetAsyncKeyState(i32::from(VK_LBUTTON.0)) < 0
+                || GetAsyncKeyState(i32::from(VK_RBUTTON.0)) < 0
+        };
+        if held {
+            self.dwell.spent(now, corner);
+            return Ok(());
+        }
+        let Some(corner) = self.dwell.feed(now, corner, settings.delay_ms.into()) else {
+            return Ok(());
+        };
+        use crate::corners::Corner;
+        use common::config::CornerAction;
+        let action = match corner {
+            Corner::TopLeft => settings.top_left,
+            Corner::TopRight => settings.top_right,
+            Corner::BottomLeft => settings.bottom_left,
+            Corner::BottomRight => settings.bottom_right,
+        };
+        // A game or video in full screen keeps its corners.
+        if action == CornerAction::None || tasks::foreground_state().fullscreen {
+            return Ok(());
+        }
+        log::info!("hot corner {corner:?}: {action:?}");
+        match action {
+            CornerAction::None => Ok(()),
+            CornerAction::TaskView => {
+                shell::keys::send("win+tab");
+                Ok(())
+            }
+            CornerAction::Desktop => {
+                shell::keys::send("win+d");
+                Ok(())
+            }
+            CornerAction::Launchpad => self.toggle_launchpad(),
+            CornerAction::Spotlight => self.toggle_spotlight(),
+        }
+    }
+
     fn launchpad_request(&mut self, request: Option<launchpad::Request>) -> Result<()> {
         match request {
             Some(launchpad::Request::Menu(menu, anchor)) => {
@@ -1110,6 +1191,7 @@ impl App {
             }
             TIMER_PRESENCE => self.update_presence(),
             TIMER_DISPLAY => self.display_settled(),
+            TIMER_CORNERS => self.corner_tick(),
             TIMER_BAR_COLOR => {
                 let result = self.follow_window_color();
                 if std::mem::take(&mut self.recolor_again) {
@@ -1570,6 +1652,9 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
         dialog,
         launchpad,
         spotlight,
+        dwell: Dwell::default(),
+        corner_rects: Vec::new(),
+        started: std::time::Instant::now(),
         panel,
         overflow,
         settings,
@@ -1581,6 +1666,7 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
     };
     app.reload_custom_icons()?;
     app.sync_bars()?;
+    app.watch_corners();
     app.follow_foreground();
     app.hide_taskbar();
     app.soon(TIMER_BAR_COLOR, 600);

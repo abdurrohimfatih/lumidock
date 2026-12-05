@@ -15,7 +15,6 @@
 
 mod app;
 mod crash;
-#[allow(dead_code)] // Until the application watches the pointer.
 mod corners;
 mod dialog;
 mod dock;
