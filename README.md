@@ -6,7 +6,7 @@ This program used to be called im-dock. On first run, Lumidock copies the conten
 `%APPDATA%\im-dock` (settings, pins, icons, themes) to `%APPDATA%\lumidock` and replaces the
 `im-dock` autostart task with `lumidock` if it was enabled. The old folder is not deleted.
 
-**Status:** Stage 10 (hot corners), Stage 9 (Spotlight). Stage 8 (multiple monitors) was written and tested on one monitor only. What is done, what is not, and notes: [docs/STAGE10.md](docs/STAGE10.md), [STAGE9](docs/STAGE9.md), [STAGE8](docs/STAGE8.md), [STAGE7](docs/STAGE7.md), [STAGE6](docs/STAGE6.md), [STAGE5](docs/STAGE5.md), [STAGE4](docs/STAGE4.md), [STAGE3](docs/STAGE3.md), [STAGE2](docs/STAGE2.md).
+**Status:** Stage 11 (stacks), Stage 10 (hot corners), Stage 9 (Spotlight). Stage 8 (multiple monitors) was written and tested on one monitor only. What is done, what is not, and notes: [docs/STAGE11.md](docs/STAGE11.md), [STAGE10](docs/STAGE10.md), [STAGE9](docs/STAGE9.md), [STAGE8](docs/STAGE8.md), [STAGE7](docs/STAGE7.md), [STAGE6](docs/STAGE6.md), [STAGE5](docs/STAGE5.md), [STAGE4](docs/STAGE4.md), [STAGE3](docs/STAGE3.md), [STAGE2](docs/STAGE2.md).
 
 ## Running
 
@@ -95,6 +95,12 @@ the desktop, or open Task View. Off until a corner is chosen in Settings > Hot C
 `delay_ms` is how long to rest. Not while a mouse button is held down or a window is in full
 screen. See [docs/STAGE10.md](docs/STAGE10.md).
 
+Stacks: a folder pinned in the Dock (drop it there) opens, on a click, as a grid of its 20 newest
+items above its icon; Enter or a click opens one, "Open in Explorer" opens the folder, Esc closes.
+Settings > Dock > Folder click, or `folder_click = "explorer"` under `[dock]`, brings back opening
+it in Explorer; the right-click menu of the folder has both. Not yet tried on a real screen; see
+[docs/STAGE11.md](docs/STAGE11.md).
+
 Quit: logo menu > Quit lumidock, or `Ctrl+Alt+Shift+Q`, or `lumidock.exe --quit`.
 
 If the Windows taskbar does not come back: `.\target\release\lumidock.exe --restore-taskbar`
@@ -130,6 +136,7 @@ cargo clippy --workspace --all-targets
 .\scripts\e2e-multimon.ps1 # one Dock and bar per monitor (the two-monitor checks need two)
 .\scripts\e2e-spotlight.ps1 # Spotlight: shortcut, sums, conversions, copying (types, uses the clipboard)
 .\scripts\e2e-hotcorners.ps1 # hot corners (moves the pointer, shows the desktop)
+.\scripts\e2e-stack.ps1     # stacks (clicks the Dock, runs a small test file; changes the settings and puts them back)
 .\scripts\soak.ps1 -Minutes 120 # endurance test; run it while the computer is left alone
 cargo test -p system --test hardware -- --ignored --nocapture --test-threads=1
 .\scripts\measure.ps1       # RAM, handles, threads, idle CPU
