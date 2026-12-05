@@ -1,7 +1,7 @@
 //! What the settings window offers, and how a choice is written into `config.toml`
 //! without disturbing the user's comments. Pure.
 
-use common::config::{self, AutoHide, Config, Displays, MinimizeEffect, ThemeMode};
+use common::config::{self, AutoHide, Config, CornerAction, Displays, MinimizeEffect, ThemeMode};
 use toml_edit::{DocumentMut, Item, Table, value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -11,14 +11,16 @@ pub enum Page {
     MenuBar,
     Windows,
     Glass,
+    Corners,
 }
 
-pub const PAGES: [(Page, &str); 5] = [
+pub const PAGES: [(Page, &str); 6] = [
     (Page::General, "General"),
     (Page::Dock, "Dock"),
     (Page::MenuBar, "Menu Bar"),
     (Page::Windows, "Windows"),
     (Page::Glass, "Glass"),
+    (Page::Corners, "Hot Corners"),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,6 +59,11 @@ pub enum Setting {
     MinimizeMs,
     ShowDesktopGenie,
     CenterNew,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+    CornerDelay,
 }
 
 impl Setting {
@@ -96,6 +103,11 @@ impl Setting {
             Setting::MinimizeMs => ("windows", "minimize_ms"),
             Setting::ShowDesktopGenie => ("windows", "animate_show_desktop"),
             Setting::CenterNew => ("windows", "center_new"),
+            Setting::TopLeft => ("hotcorners", "top_left"),
+            Setting::TopRight => ("hotcorners", "top_right"),
+            Setting::BottomLeft => ("hotcorners", "bottom_left"),
+            Setting::BottomRight => ("hotcorners", "bottom_right"),
+            Setting::CornerDelay => ("hotcorners", "delay_ms"),
         })
     }
 }
@@ -170,6 +182,15 @@ const BORDER_COLORS: Options = &[
     ("Blue", "#1E64E6"),
     ("Pink", "#D9467A"),
 ];
+/// What a corner of the screen can do.
+const CORNER_ACTIONS: Options = &[
+    ("None", "none"),
+    ("Task View", "task_view"),
+    ("Desktop", "desktop"),
+    ("Launchpad", "launchpad"),
+    ("Spotlight", "spotlight"),
+];
+
 const EFFECTS: Options = &[
     ("Genie", "genie"),
     ("Scale", "scale"),
@@ -233,6 +254,16 @@ fn slider(value: f32, min: f32, max: f32, step: f32, unit: &'static str) -> Cont
         value,
         range: Range { min, max, step },
         unit,
+    }
+}
+
+fn corner_action(action: CornerAction) -> &'static str {
+    match action {
+        CornerAction::None => "none",
+        CornerAction::TaskView => "task_view",
+        CornerAction::Desktop => "desktop",
+        CornerAction::Launchpad => "launchpad",
+        CornerAction::Spotlight => "spotlight",
     }
 }
 
@@ -452,6 +483,29 @@ pub fn rows(page: Page, config: &Config, autostart: bool, themes: &[String]) -> 
                 slider(config.dock.border_width, 0.5, 4.0, 0.25, " px"),
             ),
         ],
+        Page::Corners => {
+            let corners = &config.hotcorners;
+            let corner = |setting, label, action| {
+                row(
+                    setting,
+                    label,
+                    "",
+                    segments(CORNER_ACTIONS, corner_action(action)),
+                )
+            };
+            vec![
+                corner(Setting::TopLeft, "Top left", corners.top_left),
+                corner(Setting::TopRight, "Top right", corners.top_right),
+                corner(Setting::BottomLeft, "Bottom left", corners.bottom_left),
+                corner(Setting::BottomRight, "Bottom right", corners.bottom_right),
+                row(
+                    Setting::CornerDelay,
+                    "Delay",
+                    "How long the pointer rests there",
+                    slider(corners.delay_ms as f32, 100.0, 1000.0, 50.0, " ms"),
+                ),
+            ]
+        }
         Page::Windows => vec![
             row(
                 Setting::MinimizeEffect,

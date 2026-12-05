@@ -3,7 +3,8 @@
 # nothing, that an action happens once until the pointer has left, that a button held down
 # (dragging a window) does not count, and that the settings follow the file while running.
 # It moves the real mouse pointer and, for the desktop corner, shows and brings back the
-# desktop, so leave the mouse alone while it runs.
+# desktop, so leave the mouse alone while it runs. Also clicks through the Settings window's
+# Hot Corners page.
 #   .\scripts\build.ps1; .\scripts\e2e-hotcorners.ps1
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/keep-settings.ps1"
@@ -20,6 +21,9 @@ using System.Runtime.InteropServices;
 using System.Text;
 public static class Hc {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string cls, string title);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
+    public static IntPtr Find(string cls) { return FindWindow(cls, null); }
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
@@ -56,6 +60,14 @@ $corner = @{
 }
 function Go([string]$name) { [void][Hc]::SetCursorPos($corner[$name][0], $corner[$name][1]) }
 function Away { [void][Hc]::SetCursorPos(($screen.Left + $screen.Width / 2), ($screen.Top + $screen.Height / 2)) }
+# Logical coordinates inside the settings window.
+function Click-Settings([double]$x, [double]$y) {
+    $h = [Hc]::Find('Lumidock.Settings')
+    $scale = [Hc]::GetDpiForWindow($h) / 96
+    $at = [IntPtr](([int]($y * $scale) -shl 16) -bor [int]($x * $scale))
+    [void][Hc]::PostMessage($h, 0x201, [IntPtr]1, $at)
+    [void][Hc]::PostMessage($h, 0x202, [IntPtr]0, $at)
+}
 function Press([string]$keys) { [System.Windows.Forms.SendKeys]::SendWait($keys); Start-Sleep -Milliseconds 400 }
 
 if (Get-Process lumidock -ErrorAction SilentlyContinue) { throw 'lumidock is already running; quit it first' }
@@ -141,6 +153,30 @@ try {
     Start-Sleep -Seconds 2
     Go 'top_left'
     Assert-That 'and setting one again starts the watching again' (Wait-For { [Hc]::Up('Lumidock.Spotlight') } 3)
+    Press '{ESC}'
+    Away
+
+    '9. the Settings window has a page for it'
+    Set-Corners "top_left = `"none`"`ndelay_ms = 300"
+    Start-Sleep -Seconds 2
+    Start-Process $exe -ArgumentList '--settings' -Wait
+    Assert-That 'Settings opens' (Wait-For { [Hc]::Up('Lumidock.Settings') } 5)
+    # The fifth page's name is at x = 76, y = 238 (a page every 34 from y = 68); the first row's
+    # five choices are 68 wide and end at x = 672, so Spotlight is centred at 638.
+    Click-Settings 76 238
+    Start-Sleep -Milliseconds 600
+    Click-Settings 638 75
+    Start-Sleep -Milliseconds 1500
+    Assert-That 'choosing Spotlight for the top left is written to the file' ([IO.File]::ReadAllText($configFile) -match '(?m)^top_left = "spotlight"')
+    # The delay slider's track runs from x = 470 to 606 on the fifth row.
+    Click-Settings 470 259
+    Start-Sleep -Milliseconds 1500
+    Assert-That 'the shortest delay is written' ([IO.File]::ReadAllText($configFile) -match '(?m)^delay_ms = 100')
+    [void][Hc]::PostMessage([Hc]::Find('Lumidock.Settings'), 0x100, [IntPtr]0x1B, [IntPtr]::Zero)
+    Start-Sleep -Milliseconds 600
+    Away; Start-Sleep -Milliseconds 300
+    Go 'top_left'
+    Assert-That 'and the running program acts on it' (Wait-For { [Hc]::Up('Lumidock.Spotlight') } 3)
     Press '{ESC}'
     Away
 

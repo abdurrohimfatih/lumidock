@@ -38,7 +38,8 @@ function Get-NewLog { Get-Content $logFile | Select-Object -Skip $script:logStar
 function Measure-Log([string]$pattern) { @(Get-NewLog | Where-Object { $_ -match $pattern }).Count }
 function Get-Window([string]$class) { [Win]::FindWindow($class, [NullString]::Value) }
 function Test-Visible([string]$class) { $h = Get-Window $class; $h -ne [IntPtr]::Zero -and [Win]::IsWindowVisible($h) }
-# Logical coordinates inside the settings window (480 wide).
+# Logical coordinates inside the settings window (700 wide). The pages are a column at the left,
+# one every 34 from y = 68; the rows are 46 high from y = 52, with their controls ending at x = 672.
 function Click-Settings([double]$x, [double]$y) {
     $h = Get-Window 'Lumidock.Settings'
     $scale = [Win]::GetDpiForWindow($h) / 96
@@ -84,46 +85,50 @@ try {
     Start-Sleep -Milliseconds 1500
     Assert-That 'opens from the command line' (Test-Visible 'Lumidock.Settings')
     Assert-That 'the dock lists it as a running app' ([bool](Get-NewLog | Where-Object { $_ -match 'dock: .* lumidock\(1\)' }))
-    # The "Glass" tab (fifth of five): "Dock color" (fifth row) set to Blue, "Menu bar color"
+    # The "Glass" tab (fifth page): "Dock color" (fifth row) set to Blue, "Menu bar color"
     # (sixth row) to Purple.
-    Click-Settings 416 59
+    Click-Settings 76 204
     Start-Sleep -Milliseconds 500
-    Click-Settings 305 293
+    Click-Settings 476 259
     Start-Sleep -Milliseconds 1500
-    Click-Settings 347 339
+    Click-Settings 532 305
     Start-Sleep -Milliseconds 1500
     $text = [IO.File]::ReadAllText($configFile)
     Assert-That 'the dock color is written under [dock]' ($text -match '(?s)\[dock\][^\[]*\ncolor = "#1E64E6"')
     Assert-That 'the menu bar color is written under [menubar]' ($text -match '(?s)\[menubar\][^\[]*\ncolor = "#7A3CCB"')
     # "Dock outline" (seventh row) off, "Outline color" (eighth row) Black.
-    Click-Settings 432 385
+    Click-Settings 652 351
     Start-Sleep -Milliseconds 1500
-    Click-Settings 347 431
+    Click-Settings 532 397
     Start-Sleep -Milliseconds 1500
     $text = [IO.File]::ReadAllText($configFile)
     Assert-That 'the outline switch is written' ($text -match '(?m)^border = false')
     Assert-That 'the outline color is written' ($text -match '(?m)^border_color = "#000000"')
     # "Transparent glass" (first row) off.
-    Click-Settings 432 109
+    Click-Settings 652 75
     Start-Sleep -Milliseconds 1500
     Assert-That 'the transparency switch is written' ([IO.File]::ReadAllText($configFile) -match '(?m)^transparency_enabled = false')
     # The "Dock" tab, then the "Show Recycle Bin" switch (sixth row).
-    Click-Settings 149 59
+    Click-Settings 76 102
     Start-Sleep -Milliseconds 500
     $reloads = Measure-Log 'config reloaded'
-    Click-Settings 432 340
+    Click-Settings 652 305
     Start-Sleep -Milliseconds 1500
     $text = [IO.File]::ReadAllText($configFile)
     Assert-That 'a switch is written to config.toml' ($text -match '(?m)^show_trash = false')
     Assert-That 'the comments are still there' ($text -match 'Sembunyikan taskbar Windows selama')
     Assert-That 'and the running program applies it' ((Measure-Log 'config reloaded') -eq $reloads + 1)
-    Click-Settings 432 340
+    Click-Settings 652 305
     Start-Sleep -Milliseconds 1500
     Assert-That 'switching back writes it back' ([IO.File]::ReadAllText($configFile) -match '(?m)^show_trash = true')
     # The tenth row, "Icon theme": "Off", then the themes (three at most), ours the first.
-    # The choices share 210 px, from x = 242.
-    $segments = 1 + [Math]::Min(3, $themeCount + 1)
-    Click-Settings (242 + 210 / $segments * 1.5) 523
+    # The choices are as wide as the longest name needs (6 px a letter and 14), at least 210 px
+    # shared, and end at x = 672.
+    $names = @(Get-ChildItem $themesDir, (Join-Path $PSScriptRoot '..\target\release\themes') -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Unique | Select-Object -First 3 | ForEach-Object { $_.Name })
+    $letters = ($names | ForEach-Object { [Math]::Min($_.Length, 7) + $(if ($_.Length -gt 7) { 1 } else { 0 }) } | Measure-Object -Maximum).Maximum
+    $segments = 1 + $names.Count
+    $each = [Math]::Max([Math]::Floor(210 / $segments), 6 * [Math]::Max(3, $letters) + 14)
+    Click-Settings (672 - $each * $segments + $each * 1.5) 489
     Start-Sleep -Milliseconds 1500
     Assert-That 'the icon theme choice is written' ([IO.File]::ReadAllText($configFile) -match '(?m)^icon_theme = "!E2E"')
     Assert-That 'and the program looks for the theme' ([bool](Get-NewLog | Where-Object { $_ -match 'icon theme' }))

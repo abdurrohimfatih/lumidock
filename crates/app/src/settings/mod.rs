@@ -31,14 +31,22 @@ pub enum SettingsEvent {
 
 /// Logical sizes.
 mod size {
-    pub const WIDTH: f32 = 480.0;
+    pub const WIDTH: f32 = 700.0;
     pub const MARGIN: f32 = 16.0;
     pub const TITLE: f32 = 44.0;
-    pub const TABS: f32 = 30.0;
+    /// The column of pages at the left, and the space between it and the rows.
+    pub const SIDEBAR: f32 = 136.0;
+    pub const GAP: f32 = 14.0;
+    pub const TAB: f32 = 32.0;
     pub const ROW: f32 = 46.0;
     pub const FOOTER: f32 = 54.0;
-    /// Width of the controls at the right of a row.
+    /// Width of the controls at the right of a row, at least.
     pub const CONTROL: f32 = 210.0;
+    /// Room for one letter of a choice, and for what is around the word.
+    pub const LETTER: f32 = 6.0;
+    pub const CHOICE_PAD: f32 = 14.0;
+    /// What a row's label keeps, however wide the control.
+    pub const LABEL_MIN: f32 = 120.0;
     pub const SWITCH_WIDTH: f32 = 40.0;
     pub const SWITCH_HEIGHT: f32 = 22.0;
     pub const SEGMENT_HEIGHT: f32 = 26.0;
@@ -81,12 +89,36 @@ struct Layout {
     height: f32,
     title: Rect,
     close: Rect,
+    /// The pages, one under the other at the left.
     tabs: Vec<(Rect, Page)>,
     /// The card behind the rows, and each row.
     card: Rect,
     rows: Vec<Rect>,
+    /// How wide the control of each row is; the label has what is left.
+    controls: Vec<f32>,
     open_file: Rect,
     zones: Vec<(Rect, Zone)>,
+}
+
+/// The width of a segment: the same for all, and wide enough for the longest word.
+fn segment_width(options: model::Options, scale: f32) -> f32 {
+    let px = |v: f32| (v * scale).round();
+    let longest = options
+        .iter()
+        .map(|o| o.0.chars().count())
+        .max()
+        .unwrap_or(0) as f32;
+    (px(size::CONTROL) / options.len().max(1) as f32)
+        .floor()
+        .max(px(longest * size::LETTER + size::CHOICE_PAD))
+}
+
+fn control_width(control: Control, scale: f32) -> f32 {
+    match control {
+        Control::Segments { options, .. } => segment_width(options, scale) * options.len() as f32,
+        Control::Toggle(_) => (size::SWITCH_WIDTH * scale).round(),
+        Control::Slider { .. } => (size::CONTROL * scale).round(),
+    }
 }
 
 fn layout(rows: &[Row], scale: f32) -> Layout {
@@ -111,24 +143,29 @@ fn layout(rows: &[Row], scale: f32) -> Layout {
     );
     zones.push((close, Zone::Close));
 
-    let tab_width = (inner / PAGES.len() as f32).floor();
+    // The pages in a column at the left, the rows to the right of it.
+    let top = title.height + px(8.0);
+    let content_x = margin + px(size::SIDEBAR) + px(size::GAP);
+    let content_w = width - margin - content_x;
+    let step = px(size::TAB + 2.0);
     let tabs: Vec<(Rect, Page)> = PAGES
         .iter()
         .enumerate()
         .map(|(i, &(page, _))| {
-            let x = margin + i as f32 * tab_width;
-            (rect(x, title.height, tab_width, px(size::TABS)), page)
+            let y = top + i as f32 * step;
+            (rect(margin, y, px(size::SIDEBAR), px(size::TAB)), page)
         })
         .collect();
     zones.extend(tabs.iter().map(|&(area, page)| (area, Zone::Tab(page))));
 
-    let top = title.height + px(size::TABS) + px(12.0);
     let high = px(size::ROW);
-    let card = rect(margin, top, inner, rows.len() as f32 * high);
+    let card = rect(content_x, top, content_w, rows.len() as f32 * high);
     let mut places = Vec::new();
+    let mut controls = Vec::new();
     for (index, row) in rows.iter().enumerate() {
-        let area = rect(margin, top + index as f32 * high, inner, high);
+        let area = rect(content_x, top + index as f32 * high, content_w, high);
         places.push(area);
+        controls.push(control_width(row.control, scale));
         let right = area.x + area.width - px(12.0);
         let middle = area.y + area.height / 2.0;
         match row.control {
@@ -137,7 +174,7 @@ fn layout(rows: &[Row], scale: f32) -> Layout {
                 zones.push((rect(right - w, middle - h / 2.0, w, h), Zone::Toggle(index)));
             }
             Control::Segments { options, .. } => {
-                let each = (px(size::CONTROL) / options.len() as f32).floor();
+                let each = segment_width(options, scale);
                 let h = px(size::SEGMENT_HEIGHT);
                 let left = right - each * options.len() as f32;
                 for option in 0..options.len() {
@@ -160,7 +197,7 @@ fn layout(rows: &[Row], scale: f32) -> Layout {
         }
     }
 
-    let footer = title.height + px(size::TABS) + px(12.0) + size::ROWS as f32 * high;
+    let footer = top + size::ROWS as f32 * high;
     let open_file = rect(
         width - margin - px(150.0),
         footer + px(12.0),
@@ -176,6 +213,7 @@ fn layout(rows: &[Row], scale: f32) -> Layout {
         tabs,
         card,
         rows: places,
+        controls,
         open_file,
         zones,
     }
@@ -467,6 +505,7 @@ impl Settings {
             Setting::IconSize => c.dock.icon_size = new,
             Setting::MagnifiedSize => c.dock.magnified_size = new,
             Setting::MinimizeMs => c.windows.minimize_ms = new as u32,
+            Setting::CornerDelay => c.hotcorners.delay_ms = new as u32,
             _ => {}
         }
         self.render(gfx)
@@ -590,27 +629,18 @@ impl Settings {
         self.put(gfx, &cross, plan.close)?;
 
         let well = with_alpha(text, 22);
-        if let (Some(first), Some(last)) = (plan.tabs.first(), plan.tabs.last()) {
-            let strip = Rect {
-                width: last.0.x + last.0.width - first.0.x,
-                ..first.0
-            };
-            self.fill(gfx, strip, px(8.0), well)?;
-        }
         for (&(area, page), &(_, name)) in plan.tabs.iter().zip(PAGES.iter()) {
             let chosen = page == self.page;
             if chosen {
-                let pad = px(2.0);
-                let inside = Rect {
-                    x: area.x + pad,
-                    y: area.y + pad,
-                    width: area.width - 2.0 * pad,
-                    height: area.height - 2.0 * pad,
-                };
-                self.fill(gfx, inside, px(6.0), self.accent)?;
+                self.fill(gfx, area, px(7.0), self.accent)?;
             }
             let color = if chosen { white } else { text };
-            self.text(gfx, name, area, 12.0, chosen, color, Align::Center)?;
+            let label = Rect {
+                x: area.x + px(12.0),
+                width: area.width - px(12.0),
+                ..area
+            };
+            self.text(gfx, name, label, 12.0, chosen, color, Align::Left)?;
         }
 
         self.fill(gfx, plan.card, px(10.0), with_alpha(text, 14))?;
@@ -618,7 +648,7 @@ impl Settings {
             let pad = px(12.0);
             let label = Rect {
                 x: area.x + pad,
-                width: area.width - px(size::CONTROL) - 3.0 * pad,
+                width: area.width - plan.controls[index] - 3.0 * pad,
                 ..area
             };
             if row.note.is_empty() {
@@ -801,6 +831,62 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_label_keeps_room_next_to_the_widest_control() {
+        let config = Config::default();
+        for scale in [1.0, 1.25, 2.0] {
+            for (page, _) in PAGES {
+                let rows = model::rows(page, &config, false, &["Sample".to_string()]);
+                let plan = layout(&rows, scale);
+                for (index, row) in rows.iter().enumerate() {
+                    let area = plan.rows[index];
+                    let label = area.width - plan.controls[index] - 3.0 * (12.0 * scale).round();
+                    assert!(
+                        label >= (size::LABEL_MIN * scale).round(),
+                        "{:?} at {scale}: the label has only {label}",
+                        row.setting
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_longest_choice_fits_its_segment() {
+        let config = Config::default();
+        let rows = model::rows(Page::Corners, &config, false, &[]);
+        assert_eq!(rows.len(), 5);
+        let Control::Segments { options, .. } = rows[0].control else {
+            panic!("a corner is chosen among segments");
+        };
+        assert_eq!(options.len(), 5);
+        // "Launchpad" and "Task View" are nine letters.
+        assert!(segment_width(options, 1.0) >= 9.0 * size::LETTER);
+        // Every page's segments are at least as wide as before.
+        assert!(segment_width(options, 1.0) * 5.0 >= size::CONTROL);
+    }
+
+    #[test]
+    fn the_pages_are_a_column_at_the_left_of_the_rows() {
+        let config = Config::default();
+        let rows = model::rows(Page::General, &config, false, &[]);
+        let plan = layout(&rows, 1.0);
+        assert_eq!(plan.tabs.len(), PAGES.len());
+        let side = plan.tabs[0].0;
+        for pair in plan.tabs.windows(2) {
+            // One under the other, not touching, in the same column.
+            assert_eq!(pair[0].0.x, pair[1].0.x);
+            assert!(pair[1].0.y >= pair[0].0.y + pair[0].0.height);
+        }
+        assert!(
+            side.x + side.width <= plan.card.x,
+            "the card starts after the column"
+        );
+        assert!(plan.tabs.last().unwrap().0.y + side.height <= plan.height);
+        // And the window is not taller than the fullest page needs.
+        assert!(plan.card.y + size::ROWS as f32 * size::ROW < plan.height);
+    }
 
     #[test]
     fn every_control_can_be_hit_inside_the_window() {
