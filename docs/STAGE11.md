@@ -41,7 +41,7 @@ The window takes the focus, so clicking anywhere else closes it. A folder that c
 
 `cargo test` (the list of a folder on temporary folders, the layout, the placement including
 negative coordinates, the arrow keys on a grid with a short last row, `folder_click`), clippy, and
-`scripts2e-stack.ps1` (21 checks, run on a real screen with real clicks): a click opens the stack
+`scripts\e2e-stack.ps1` (21 checks, run on a real screen with real clicks): a click opens the stack
 and it lists 20 of the 27 things in a folder (the noise left out); Esc and a second click on the
 icon close it; Right, Right, Down and Enter open the seventh item; Enter with nothing chosen runs
 the newest item (a small `.cmd` writes a marker file); the footer button opens the folder in
