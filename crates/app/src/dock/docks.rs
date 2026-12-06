@@ -260,6 +260,14 @@ impl Docks {
         Ok(())
     }
 
+    /// New pictures of folders are ready in the background.
+    pub fn piles_ready(&mut self, gfx: &Gfx) -> Result<()> {
+        for pane in &mut self.panes {
+            pane.piles_ready(gfx)?;
+        }
+        Ok(())
+    }
+
     pub fn trash_changed(&mut self, gfx: &Gfx) -> Result<()> {
         for pane in &mut self.panes {
             pane.trash_changed(gfx)?;

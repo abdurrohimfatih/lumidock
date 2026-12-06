@@ -34,6 +34,8 @@ icon_mask = true
 show_trash = true
 # Klik folder di Dock: "stack" (daftar isi terbaru di atas ikon) atau "explorer"
 folder_click = "stack"
+# Ikon folder menampilkan tumpukan file terbarunya (tidak dipakai kalau ikon folder dari tema)
+stack_icon = true
 # Thumbnail jendela saat kursor diam di ikon
 previews = true
 preview_delay_ms = 450
@@ -258,6 +260,8 @@ pub struct Dock {
     pub show_trash: bool,
     /// What clicking a folder in the Dock does.
     pub folder_click: FolderClick,
+    /// The icon of a folder shows its newest files, piled up.
+    pub stack_icon: bool,
     /// Thumbnails of an app's windows when the pointer rests on its icon.
     pub previews: bool,
     pub preview_delay_ms: u32,
@@ -286,6 +290,7 @@ impl Default for Dock {
             icon_mask: true,
             show_trash: true,
             folder_click: FolderClick::Stack,
+            stack_icon: true,
             previews: true,
             preview_delay_ms: 450,
             peek: true,
@@ -612,6 +617,15 @@ mod tests {
             Displays::All
         );
         assert!(parse("[general]\ndisplays = \"some\"").is_err());
+    }
+
+    #[test]
+    fn a_folder_shows_a_pile_of_its_newest_files_unless_told_otherwise() {
+        assert!(parse("").unwrap().dock.stack_icon);
+        assert!(!parse("[dock]
+stack_icon = false").unwrap().dock.stack_icon);
+        assert!(parse("[dock]
+stack_icon = 1").is_err());
     }
 
     #[test]

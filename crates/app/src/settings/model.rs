@@ -50,6 +50,7 @@ pub enum Setting {
     IconMask,
     ShowTrash,
     FolderClick,
+    StackIcon,
     Previews,
     Peek,
     IconTheme,
@@ -96,6 +97,7 @@ impl Setting {
             Setting::IconMask => ("dock", "icon_mask"),
             Setting::ShowTrash => ("dock", "show_trash"),
             Setting::FolderClick => ("dock", "folder_click"),
+            Setting::StackIcon => ("dock", "stack_icon"),
             Setting::Previews => ("dock", "previews"),
             Setting::Peek => ("dock", "peek"),
             Setting::IconTheme => ("dock", "icon_theme"),
@@ -418,6 +420,12 @@ pub fn rows(page: Page, config: &Config, autostart: bool, themes: &[String]) -> 
                 "Icon theme",
                 "Folders in the themes folder",
                 segments(icon_theme_options(themes), config.dock.icon_theme.trim()),
+            ),
+            row(
+                Setting::StackIcon,
+                "Stack icon",
+                "A folder shows its newest files",
+                Toggle(config.dock.stack_icon),
             ),
         ],
         Page::MenuBar => vec![

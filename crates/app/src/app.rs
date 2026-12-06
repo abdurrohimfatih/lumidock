@@ -107,6 +107,8 @@ pub enum Command {
     OpenStack(stack::Anchor),
     /// The loader of the stack has results.
     StackLoaded,
+    /// New pictures of pinned folders are ready.
+    FolderPiles,
     /// Choose a picture for the app known by these names (see `custom_icons::keys`).
     ChangeIcon(Vec<String>),
     /// Back to the app's own icon.
@@ -201,6 +203,7 @@ extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         WM_HOTKEY if wp.0 == HOTKEY_SPOTLIGHT as usize => push(Command::ToggleSpotlight),
         WM_APP_SPOTLIGHT_APPS => push(Command::SpotlightApps),
         WM_APP_STACK => push(Command::StackLoaded),
+        dock::WM_APP_FOLDER_PILE => push(Command::FolderPiles),
         WM_APP_LAUNCHPAD => push(Command::ToggleLaunchpad),
         WM_APP_APPS => push(Command::AppsLoaded),
         WM_APP_ANIMATING => push(Command::Animating(wp.0 != 0)),
@@ -1303,6 +1306,7 @@ impl App {
                 Ok(())
             }
             Command::StackLoaded => self.stack.loaded(&self.gfx),
+            Command::FolderPiles => self.docks.piles_ready(&self.gfx),
             Command::ChangeIcon(keys) => self.change_icon(keys),
             Command::ResetIcon(keys) => self.reset_icon(keys),
             Command::AppsLoaded => self.launchpad.loaded(&self.gfx),

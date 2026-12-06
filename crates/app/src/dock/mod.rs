@@ -5,6 +5,7 @@ mod docks;
 mod droptarget;
 mod layout;
 mod model;
+mod pile;
 mod preview;
 mod view;
 mod visibility;
@@ -39,6 +40,7 @@ use windows::Win32::UI::Shell::{
     DragAcceptFiles, DragFinish, DragQueryFileW, DragQueryPoint, HDROP,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
+use system::Notify;
 use windows::core::{Result, w};
 use windows_numerics::{Vector2, Vector3};
 
@@ -72,6 +74,9 @@ pub const TIMER_PEEK: usize = 16;
 pub const TIMER_PEEK_CHECK: usize = 17;
 /// The timers of the dock on monitor number `n` (the slot) are these plus `n * TIMER_STRIDE`;
 /// every other timer of the controller is below it.
+/// Posted to the controller when a folder's pile of pictures has been made.
+pub const WM_APP_FOLDER_PILE: u32 = WM_APP + 13;
+
 pub const TIMER_STRIDE: usize = 100;
 const PEEK_CHECK_MS: u32 = 400;
 /// How long a preview outlives the pointer leaving it.
@@ -332,6 +337,8 @@ pub struct Dock {
     items: Vec<Item>,
     views: HashMap<Key, View>,
     icons: HashMap<(String, u32), CompositionSurfaceBrush>,
+    /// The pictures of the newest files of the pinned folders, made in the background.
+    piles: pile::Piles,
     /// Pictures of an icon theme, in place of the programs' own icons.
     icon_theme: Option<Arc<IconTheme>>,
     /// Pictures the user chose for single apps; they come before everything else.
@@ -471,6 +478,7 @@ impl Dock {
             items: Vec::new(),
             views: HashMap::new(),
             icons: HashMap::new(),
+            piles: pile::Piles::new(Notify::new(owner, WM_APP_FOLDER_PILE)),
             icon_theme,
             custom_icons: Arc::default(),
             current: layout::layout(
@@ -654,6 +662,14 @@ impl Dock {
         );
         if self.show_launchpad {
             items.insert(0, model::launchpad());
+        }
+        // The pinned folders show their newest files, once the background has looked.
+        if self.settings.stack_icon {
+            for pin in &self.pins {
+                if let Pin::Folder { path, .. } = pin {
+                    self.piles.want(path);
+                }
+            }
         }
         self.listed = windows;
         let same_row = items.len() == self.items.len()
@@ -943,8 +959,44 @@ impl Dock {
         }
     }
 
+    /// The folder an item is, if its icon is to show the files in it and they are known: not
+    /// when the settings say no, and not over a picture of the icon theme.
+    fn pile_folder(&self, index: usize) -> Option<String> {
+        if !self.settings.stack_icon || self.items[index].kind != Kind::Folder {
+            return None;
+        }
+        let Some(Pin::Folder { path, .. }) = self.items[index].pin.and_then(|i| self.pins.get(i))
+        else {
+            return None;
+        };
+        (self.themed_source(index).is_none() && self.piles.image(path).is_some())
+            .then(|| path.clone())
+    }
+
     fn icon_for(&mut self, gfx: &Gfx, index: usize) -> Result<CompositionSurfaceBrush> {
         let side = self.metrics.magnified.max(1.0);
+        if let Some(path) = self.pile_folder(index) {
+            let key = (
+                format!("pile:{path}:{:x}", self.piles.revision(&path)),
+                side as u32,
+            );
+            if let Some(brush) = self.icons.get(&key) {
+                return Ok(brush.clone());
+            }
+            if let Some(image) = self.piles.image(&path) {
+                let brush = gfx.icon(
+                    Pixels {
+                        width: image.width,
+                        height: image.height,
+                        bgra: &image.pixels,
+                    },
+                    side,
+                    false,
+                )?;
+                self.icons.insert(key, brush.clone());
+                return Ok(brush);
+            }
+        }
         let (source, uniform) = self.icon_source(index);
         // Without a theme picture, the Launchpad icon is drawn by us.
         if self.items[index].kind == Kind::Launchpad && source.is_empty() {
@@ -991,6 +1043,35 @@ impl Dock {
         };
         self.icons.insert(key, brush.clone());
         Ok(brush)
+    }
+
+    /// The background has made new pictures of folders: the icons of those folders change.
+    pub fn piles_ready(&mut self, gfx: &Gfx) -> Result<()> {
+        let changed = self.piles.collect();
+        if changed.is_empty() || !self.settings.stack_icon {
+            return Ok(());
+        }
+        for folder in &changed {
+            let prefix = format!("pile:{folder}:");
+            self.icons.retain(|(source, _), _| !source.starts_with(&prefix));
+        }
+        for index in 0..self.items.len() {
+            let Some(Pin::Folder { path, .. }) = self.items[index]
+                .pin
+                .filter(|_| self.items[index].kind == Kind::Folder)
+                .and_then(|i| self.pins.get(i))
+            else {
+                continue;
+            };
+            if !changed.contains(path) {
+                continue;
+            }
+            let brush = self.icon_for(gfx, index)?;
+            if let Some(view) = self.views.get(&self.items[index].key) {
+                view.set_picture(&brush)?;
+            }
+        }
+        Ok(())
     }
 
     pub fn trash_changed(&mut self, gfx: &Gfx) -> Result<()> {

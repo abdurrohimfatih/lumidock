@@ -25,6 +25,22 @@ Left out of the list: hidden and system items, `desktop.ini`, `Thumbs.db`, Offic
 `.download`). They are not counted in "of N" either. Newest means last modified; items with the
 same time are ordered by name.
 
+## The icon of the folder
+
+With `stack_icon = true` (the default; Settings > Dock > Stack icon) a pinned folder's icon in the
+Dock is a pile of the pictures of its three newest files, the newest on top, each a little turned,
+with a soft shadow, instead of the plain folder icon. A subfolder counts as a file; a file that has
+a picture of its own (a photo) shows it. An empty folder, or one that cannot be read, keeps the
+plain icon, and so does a folder whose icon comes from the icon theme (a theme's `folder.png` is
+not covered by files).
+
+The pile is made on a thread of its own (`app\dock\pile.rs`): it lists the folder, asks the shell
+for the three pictures and lays them on a 256-pixel square. Until that is done the plain icon
+shows, and the icon changes when the pile is ready. A folder is looked at again when the Dock is
+refreshed and it was last looked at more than 20 seconds ago; the pile is made again only if its
+three newest names or times differ, so a download that finishes shows in the icon within about
+half a minute. The folder is not watched.
+
 ## How it works
 
 | Part | Contents |
@@ -32,6 +48,7 @@ same time are ordered by name.
 | `app\stack\listing.rs` | reads a folder: the newest items first, without the noise, and how many there are. Pure apart from the disk, tested on temporary folders |
 | `app\stack\loader.rs` | a thread per opening that lists the folder and then fetches each item's picture (`shell::apps::icon`, which gives a picture's own thumbnail and the file type's icon for the rest) |
 | `app\stack\mod.rs` | the glass window (`Lumidock.Stack`): layout, placement, choosing, opening; the grid is shown when the list arrives and the pictures fill in after it |
+| `app\dock\pile.rs` | the pile for the icon of a folder: the picture laid from three pictures (pure, tested) and the background threads that make them |
 | `app\dock\mod.rs` | `show_stack` hands the app an `Anchor` (the middle of the icon and the line to stand on, found the same way as for window previews); the click, the menu and `folder_click` |
 
 The window takes the focus, so clicking anywhere else closes it. A folder that cannot be read
@@ -59,7 +76,10 @@ folder's icon, so the position is read again from the log before each click.
   grid itself (spacing, text, how it sits on the glass) on the author's screen or at another scale.
   Only one monitor was used, at one scale.
 - No fan, no list view, no sorting by name, kind or date added; one size (20 items, five columns).
-- The Dock icon of a folder is the plain folder icon, not a picture of what is inside.
+- The folder is not watched: its pile follows a change within about half a minute, when the Dock
+  next refreshes. Each Dock (one per monitor) looks for itself.
+- **The look of the pile was seen once**, on one screen and one scale, with a photo, a text file
+  and a table; a folder of documents or of programs has not been looked at.
 - No dragging items out of the stack, no right-click menu on an item, no Quick Look.
 - Pictures are file-type icons and, for pictures, the image itself; other files (documents,
   videos) do not get a preview.
