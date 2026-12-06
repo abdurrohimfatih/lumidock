@@ -15,6 +15,7 @@ click does it. Esc clears the text first, and closes only when there is none.
 | `5 km in mi`, `30 c to f`, `2 gb as mb` | the converted value | copies the number |
 | part of an app's name, a later word, or initials (`vsc`) | the app, with its own icon | starts it |
 | `lock`, `sleep`, `restart`, `shut down`, `sign out`, `empty trash`, `windows settings`, `lumidock settings`, `launchpad`, `quit lumidock` | the command | does it |
+| part of a file or folder name (two characters or more) | up to three files, under the apps, with the folder they are in | opens it; `Ctrl+Enter` shows it in Explorer |
 
 A sum or conversion comes first, then apps and commands ranked together by the same search
 Launchpad uses: names that start with the text, then words that start with it, then the rest,
@@ -26,6 +27,32 @@ then initials. At most eight rows.
 - **Commands appear only from two typed characters on**, so that one letter and Enter can never
   put the computer to sleep or quit lumidock. One letter shows apps only.
 - Apps hidden from Launchpad (`[launchpad] hidden`) are not found here either.
+
+## Files
+
+From two typed characters on, the box also finds files and folders **by name** in Desktop,
+Documents, Downloads, Pictures, Videos and Music (wherever Windows has put them, OneDrive
+included) and in the folders listed under `folders`. It shows at most three, below the apps and
+commands, newest first among equal matches: a name that starts with the text, then one with a
+word that starts with it, then one that contains it. Several words (`report 2024`) must all be in
+the name. The row names the place (`Documents\Work`, from the user profile on) and shows the
+file's own picture. A sum or a conversion shows no files.
+
+It is lumidock's own list, not the Windows Search index (which can be off, or not cover a
+folder): a thread of low priority walks the folders level by level when the box opens, if the
+list is older than a minute, and keeps at most 60,000 entries (the deepest are cut off) down to
+8 levels. It leaves out hidden and system items, the bookkeeping of Windows and Office, and does
+not enter `node_modules`, `.git`, `.venv` and the like (they are listed, their contents are
+not). The list is rebuilt, not watched, so a file made in the last minute may be missing; the
+next opening finds it. Names only: nothing inside the files is read.
+
+```
+[spotlight]
+files = true            # false: no file search, and the list is dropped
+folders = ['D:\Work']    # more folders to search
+```
+
+Also Settings > General > Spotlight files.
 
 ## Calculator
 
@@ -87,8 +114,9 @@ lets the shortcut go at once. If another program (PowerToys Run, Flow Launcher) 
 
 ## Not done
 
-- **No file search.** Apps, sums, units and a few commands only. Files would need the Windows
-  Search index, which can be off or not cover a folder.
+- **Files by name only**, from a list made by walking the folders (see Files), not from the
+  Windows Search index; no contents, no other drives unless listed in `folders`, no tags or dates
+  in the query, no filter by kind.
 - No history, no "web search" fallback, no clipboard paste into the box (Ctrl+V), no moving the
   cursor inside the text; Backspace deletes from the end.
 - The commands are a fixed list; there are no user commands or plug-ins.
@@ -100,7 +128,9 @@ lets the shortcut go at once. If another program (PowerToys Run, Flow Launcher) 
 the layout), `scripts\e2e-spotlight.ps1` (28 checks on a real screen: the shortcut, position,
 focus, a sum and a conversion copied to the clipboard, Esc twice, the shortcut closing it, the
 Restart question and its cancellation, closing on a lost focus, and turning it off and on while
-running), and looking at screenshots of the box with apps, a sum and a conversion.
+running), and looking at screenshots of the box with apps, a sum and a conversion. Files were tried by hand on a real screen (a file made for the purpose was found, shown with
+its picture and opened with Enter); `e2e-spotlight.ps1` has a step 9 for them (it waits a minute
+for the list to age, so the whole run is longer).
 
 The script types into the focused window and uses the real clipboard (put back afterwards), so
 leave the keyboard and mouse alone while it runs. It stops with a message if `Alt+Space` is

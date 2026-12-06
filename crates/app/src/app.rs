@@ -1005,6 +1005,12 @@ impl App {
         // On the monitor the pointer is on, where the shortcut was pressed.
         let monitor = monitors::at_cursor();
         let hidden = self.config.launchpad.hidden.clone();
+        let folders = self
+            .config
+            .spotlight
+            .files
+            .then(|| self.config.spotlight.folders.clone());
+        self.spotlight.find_files_in(folders);
         self.spotlight.open(
             &self.gfx,
             self.theme,

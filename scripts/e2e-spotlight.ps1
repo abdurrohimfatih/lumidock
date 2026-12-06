@@ -146,6 +146,32 @@ try {
     Press '{ESC}'
     Assert-That 'closed again' (Wait-For { -not [Sp]::Up('Lumidock.Spotlight') } 3)
 
+    '9. files: a file in Documents is found by name, and not when files are turned off'
+    $probe = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'lumidock-e2e-quokka.txt'
+    Set-Content -Path $probe -Value 'probe'
+    try {
+        # Older than a minute, the list is made again at the next opening; so wait for it.
+        Start-Sleep -Seconds 61
+        Assert-That 'it opens' (Open-Spotlight)
+        Start-Sleep -Seconds 2
+        Press 'e2equokka'
+        $r = [Sp]::RectOf('Lumidock.Spotlight')
+        Assert-That 'the file is found: a row appears under the line' (($r[3] - $r[1]) -gt $empty)
+        Press '{ESC}{ESC}'
+        Assert-That 'closed' (Wait-For { -not [Sp]::Up('Lumidock.Spotlight') } 3)
+        [IO.File]::WriteAllText($configFile, "[dock]`nauto_hide = `"never`"`n[spotlight]`nenabled = true`nfiles = false`n")
+        Start-Sleep -Seconds 2
+        Assert-That 'it opens with files off' (Open-Spotlight)
+        Press 'e2equokka'
+        $r = [Sp]::RectOf('Lumidock.Spotlight')
+        Assert-That 'and the same name finds nothing' (($r[3] - $r[1]) -eq $empty)
+        Press '{ESC}{ESC}'
+        Assert-That 'closed again' (Wait-For { -not [Sp]::Up('Lumidock.Spotlight') } 3)
+    }
+    finally {
+        Remove-Item $probe -ErrorAction SilentlyContinue
+    }
+
     Assert-That 'still running' (@(Get-Process lumidock).Count -eq 2)
     Assert-That 'no warnings or errors were logged' (-not (Get-NewLog | Where-Object { $_ -match ' (WARN|ERROR) ' -and $_ -notmatch 'TOML parse|keeping the previous|did not accept the close request|was not centered' }))
 }

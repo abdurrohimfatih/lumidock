@@ -5,11 +5,12 @@
 
 pub mod calc;
 pub mod engine;
+pub mod files;
 pub mod units;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use common::custom_icons::CustomIcons;
 
@@ -42,6 +43,8 @@ const MAX_QUERY: usize = 60;
 const FADE: Duration = Duration::from_millis(120);
 /// The longest line of detail shown, in characters.
 const MAX_DETAIL: usize = 34;
+/// How long the list of files is trusted before the next opening makes it again.
+const FILES_FRESH: Duration = Duration::from_secs(60);
 
 /// The blue of the chosen row, as macOS draws it.
 const ACCENT: Color = Color {
@@ -186,6 +189,7 @@ fn glyph(action: &Action) -> &'static str {
     use engine::Command as Do;
     match action {
         Action::Open(_) => "\u{E71D}",
+        Action::OpenFile(_) => "\u{E8A5}",
         Action::Copy(_) => "\u{E8EF}",
         Action::Run(command) => match command {
             Do::Session(session::Action::Lock) => "\u{E72E}",
@@ -239,6 +243,13 @@ pub struct Spotlight {
     /// Where the pointer last was, so that a window that moves under it is not taken for
     /// the pointer moving.
     pointer: (f32, f32),
+    /// `None` when files are not to be found; else the folders searched besides the usual.
+    file_folders: Option<Vec<String>>,
+    /// What is in the folders searched for files, as of `indexed`.
+    files: files::Index,
+    indexed: Option<Instant>,
+    /// A listing of those folders on its way.
+    scan: Option<files::Scan>,
     open: bool,
     /// Gets the focus back when the box closes.
     previous: isize,
@@ -277,6 +288,10 @@ impl Spotlight {
             theme,
             background_for: (0.0, 0.0),
             pointer: (-1.0, -1.0),
+            file_folders: None,
+            files: files::Index::default(),
+            indexed: None,
+            scan: None,
             open: false,
             previous: 0,
             notify,
@@ -286,6 +301,12 @@ impl Spotlight {
 
     pub fn is_open(&self) -> bool {
         self.open
+    }
+
+    /// Says whether files are found, and in which folders besides the usual; takes effect at
+    /// the next opening.
+    pub fn find_files_in(&mut self, folders: Option<Vec<String>>) {
+        self.file_folders = folders;
     }
 
     /// Opens an empty box in the upper middle of `screen`.
@@ -324,6 +345,8 @@ impl Spotlight {
         self.pointer = (-1.0, -1.0);
         self.layout = Layout::new(0, scale);
         self.list_visible();
+
+        self.refresh_files();
 
         // The list of apps is refreshed every time; the old one serves meanwhile.
         if self.loader.is_none() {
@@ -393,11 +416,15 @@ impl Spotlight {
 
     /// A scan finished.
     pub fn loaded(&mut self, gfx: &Gfx) -> Result<()> {
-        let Some(loader) = &self.loader else {
-            return Ok(());
-        };
+        let mut reindexed = false;
+        if let Some(index) = self.scan.as_ref().and_then(files::Scan::take) {
+            self.files = index;
+            self.indexed = Some(Instant::now());
+            self.scan = None;
+            reindexed = true;
+        }
         let (mut listed, mut pictured) = (false, false);
-        for done in loader.collect() {
+        for done in self.loader.iter().flat_map(Loader::collect) {
             match done {
                 Done::Apps(apps) if apps != self.apps => {
                     self.apps = apps;
@@ -433,7 +460,7 @@ impl Spotlight {
             self.list_visible();
         }
         if self.open {
-            if listed {
+            if listed || reindexed {
                 self.search(gfx)?;
             } else if pictured {
                 self.render(gfx)?;
@@ -442,30 +469,60 @@ impl Spotlight {
         Ok(())
     }
 
+    /// Makes sure the list of files is there or on its way: not asked for, it is dropped; asked
+    /// for, it is made again when it is older than a minute.
+    fn refresh_files(&mut self) {
+        let Some(extra) = self.file_folders.clone() else {
+            self.files = files::Index::default();
+            self.indexed = None;
+            self.scan = None;
+            return;
+        };
+        let fresh = self.indexed.is_some_and(|at| at.elapsed() < FILES_FRESH);
+        if fresh || self.scan.is_some() {
+            return;
+        }
+        let mut roots = files::usual_folders();
+        roots.extend(
+            extra
+                .iter()
+                .map(std::path::PathBuf::from)
+                .filter(|p| p.is_dir()),
+        );
+        self.scan = files::Scan::start(files::distinct(roots), self.notify)
+            .inspect_err(|e| log::error!("no file index for spotlight: {e}"))
+            .ok();
+    }
+
     fn search(&mut self, gfx: &Gfx) -> Result<()> {
         let names: Vec<&str> = self
             .visible
             .iter()
             .map(|&i| self.apps[i].name.as_str())
             .collect();
-        self.hits = engine::find(&self.query, &names);
+        self.hits = engine::find(&self.query, &names, &self.files);
         self.selected = 0;
         self.render(gfx)
     }
 
     // ----- drawing -----
 
-    /// Asks the loader for the picture of `app`, once per opening.
-    fn request_picture(&mut self, app: &App) {
-        if !self.requested.insert(app.id.clone()) {
+    /// Asks the loader for the picture of `id`, once per opening. `source` is what it is
+    /// taken from; for a file the same, and then no theme or chosen icon applies.
+    fn request_picture(&mut self, id: &str, source: String, is_app: bool) {
+        if !self.requested.insert(id.to_string()) {
             return;
         }
         if let Some(loader) = &self.loader {
             loader.send(Job::Icon {
-                id: app.id.clone(),
-                source: app.target(),
-                theme: self.icon_theme.clone(),
-                custom: self.custom_icons.clone(),
+                id: id.to_string(),
+                source,
+                theme: self.icon_theme.clone().filter(|_| is_app),
+                custom: if is_app {
+                    self.custom_icons.clone()
+                } else {
+                    Arc::default()
+                },
                 dark: self.theme.dark,
                 epoch: self.epoch,
             });
@@ -574,7 +631,8 @@ impl Spotlight {
             .CreateColorBrushWithColor(with_alpha(theme.text, 36))?;
         place(&hairline.cast()?, layout.line())?;
 
-        let mut wanted: Vec<App> = Vec::new();
+        // Pictures to ask for: id, where from, whether it is an app.
+        let mut wanted: Vec<(String, String, bool)> = Vec::new();
         for (index, hit) in self.hits.iter().enumerate() {
             let row = layout.row(index);
             let chosen = index == self.selected;
@@ -598,7 +656,13 @@ impl Spotlight {
                 Action::Open(index) => self.visible.get(*index).and_then(|&i| self.apps.get(i)),
                 _ => None,
             };
-            let picture = app.and_then(|app| self.icons.get(&app.id));
+            // A file is known by its path, an app by its id.
+            let picture_of: Option<(String, String, bool)> = match (&hit.action, app) {
+                (_, Some(app)) => Some((app.id.clone(), app.target(), true)),
+                (Action::OpenFile(path), _) => Some((path.clone(), path.clone(), false)),
+                _ => None,
+            };
+            let picture = picture_of.as_ref().and_then(|(id, ..)| self.icons.get(id));
             if let Some(picture) = picture {
                 let side = layout.icon();
                 let square = Rect {
@@ -618,10 +682,10 @@ impl Spotlight {
                     Align::Center,
                 )?;
                 place(&brush.cast()?, icon)?;
-                if let Some(app) = app
-                    && !self.requested.contains(&app.id)
+                if let Some((id, source, is_app)) = picture_of
+                    && !self.requested.contains(&id)
                 {
-                    wanted.push(app.clone());
+                    wanted.push((id, source, is_app));
                 }
             }
 
@@ -653,8 +717,8 @@ impl Spotlight {
             )?;
             place(&brush.cast()?, detail)?;
         }
-        for app in wanted {
-            self.request_picture(&app);
+        for (id, source, is_app) in wanted {
+            self.request_picture(&id, source, is_app);
         }
         Ok(())
     }
@@ -670,7 +734,8 @@ impl Spotlight {
     }
 
     /// Does what the chosen hit says.
-    fn run(&mut self, gfx: &Gfx) -> Result<Option<Request>> {
+    /// `reveal` shows a file in its folder instead of opening it.
+    fn run(&mut self, gfx: &Gfx, reveal: bool) -> Result<Option<Request>> {
         let Some(hit) = self.hits.get(self.selected).cloned() else {
             return Ok(None);
         };
@@ -685,6 +750,15 @@ impl Spotlight {
                 self.close(false);
                 if let Some(app) = app {
                     apps::launch(self.owner, &app.target(), "", false);
+                }
+                Ok(None)
+            }
+            Action::OpenFile(path) => {
+                self.close(false);
+                if reveal {
+                    apps::reveal(self.owner, &path);
+                } else {
+                    apps::launch(self.owner, &path, "", false);
                 }
                 Ok(None)
             }
@@ -722,7 +796,10 @@ impl Spotlight {
                 self.selected = (self.selected + self.hits.len() - 1) % self.hits.len();
                 self.render(gfx)?;
             }
-            VK_RETURN => return self.run(gfx),
+            VK_RETURN => {
+                let reveal = unsafe { GetKeyState(i32::from(VK_CONTROL.0)) } < 0;
+                return self.run(gfx, reveal);
+            }
             _ => {}
         }
         Ok(None)
@@ -744,7 +821,7 @@ impl Spotlight {
             SpotlightEvent::Click(x, y) => {
                 if let Some(index) = self.layout.row_at(x, y) {
                     self.choose(gfx, index)?;
-                    return self.run(gfx);
+                    return self.run(gfx, false);
                 }
             }
             SpotlightEvent::Char(code) => {

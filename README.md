@@ -87,7 +87,7 @@ name to start it, a sum (`12*(3+4)`) or a conversion (`5 km in mi`) to get the a
 copies, or a command (`lock`, `sleep`, `restart`, `empty trash`, ...). Esc clears, then closes.
 Turn it off in Settings > General or with `enabled = false` under `[spotlight]`; change the
 shortcut with `hotkey` there (empty for none). If another program has `Alt+Space`, the log says
-so. There is no file search yet; see [docs/STAGE9.md](docs/STAGE9.md).
+so. It also finds files and folders by name (two characters or more; `Ctrl+Enter` shows one in Explorer; turn it off with `files = false`); see [docs/STAGE9.md](docs/STAGE9.md).
 
 Hot corners: rest the pointer in a corner of the screen to open Spotlight or Launchpad, show
 the desktop, or open Task View. Off until a corner is chosen in Settings > Hot Corners, or `top_left`, `top_right`, `bottom_left` or

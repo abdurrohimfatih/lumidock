@@ -32,6 +32,7 @@ pub enum Setting {
     HideTaskbar,
     Displays,
     Spotlight,
+    SpotlightFiles,
     Theme,
     TransparencyEnabled,
     Transparency,
@@ -77,6 +78,7 @@ impl Setting {
             Setting::HideTaskbar => ("general", "hide_taskbar"),
             Setting::Displays => ("general", "displays"),
             Setting::Spotlight => ("spotlight", "enabled"),
+            Setting::SpotlightFiles => ("spotlight", "files"),
             Setting::Theme => ("appearance", "theme"),
             Setting::TransparencyEnabled => ("appearance", "transparency_enabled"),
             Setting::Transparency => ("appearance", "transparency"),
@@ -329,6 +331,12 @@ pub fn rows(page: Page, config: &Config, autostart: bool, themes: &[String]) -> 
                         ThemeMode::Dark => "dark",
                     },
                 ),
+            ),
+            row(
+                Setting::SpotlightFiles,
+                "Spotlight files",
+                "Also find files and folders",
+                Toggle(config.spotlight.files),
             ),
         ],
         Page::Dock => vec![

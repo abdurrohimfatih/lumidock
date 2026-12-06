@@ -4,7 +4,7 @@
 //! The folder is read on another thread; the grid appears when the list is there, and the
 //! pictures arrive one by one after it.
 
-mod listing;
+pub(crate) mod listing;
 mod loader;
 
 use std::collections::HashMap;

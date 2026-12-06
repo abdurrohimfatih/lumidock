@@ -84,6 +84,10 @@ hidden = []
 enabled = true
 # Shortcut global; kosongkan untuk mematikan
 hotkey = "alt+space"
+# Cari juga nama file dan folder (Desktop, Documents, Downloads, Pictures, Videos, Music)
+files = true
+# Folder tambahan yang dicari, mis. ['D:\Kerja']
+folders = []
 
 [hotcorners]
 # Aksi saat kursor menetap di sudut layar: "none", "task_view", "desktop", "launchpad",
@@ -396,9 +400,14 @@ impl Default for HotCorners {
 impl HotCorners {
     /// Whether any corner does something, so that the pointer has to be watched at all.
     pub fn any(&self) -> bool {
-        [self.top_left, self.top_right, self.bottom_left, self.bottom_right]
-            .iter()
-            .any(|&a| a != CornerAction::None)
+        [
+            self.top_left,
+            self.top_right,
+            self.bottom_left,
+            self.bottom_right,
+        ]
+        .iter()
+        .any(|&a| a != CornerAction::None)
     }
 }
 
@@ -408,6 +417,10 @@ pub struct Spotlight {
     pub enabled: bool,
     /// Global shortcut such as `alt+space`; empty for none.
     pub hotkey: String,
+    /// Also find files and folders by name.
+    pub files: bool,
+    /// Folders searched besides Desktop, Documents, Downloads, Pictures, Videos and Music.
+    pub folders: Vec<String>,
 }
 
 impl Default for Spotlight {
@@ -415,6 +428,8 @@ impl Default for Spotlight {
         Self {
             enabled: true,
             hotkey: "alt+space".into(),
+            files: true,
+            folders: Vec::new(),
         }
     }
 }
@@ -602,11 +617,19 @@ mod tests {
     #[test]
     fn a_folder_opens_as_a_stack_unless_told_otherwise() {
         assert_eq!(parse("").unwrap().dock.folder_click, FolderClick::Stack);
-        let explorer = parse("[dock]
-folder_click = \"explorer\"").unwrap();
+        let explorer = parse(
+            "[dock]
+folder_click = \"explorer\"",
+        )
+        .unwrap();
         assert_eq!(explorer.dock.folder_click, FolderClick::Explorer);
-        assert!(parse("[dock]
-folder_click = \"fan\"").is_err());
+        assert!(
+            parse(
+                "[dock]
+folder_click = \"fan\""
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -632,13 +655,28 @@ folder_click = \"fan\"").is_err());
         assert_eq!(corners.delay_ms, 150);
         assert!(corners.any());
         // One is enough to need watching.
-        assert!(parse("[hotcorners]\nbottom_right = \"desktop\"").unwrap().hotcorners.any());
+        assert!(
+            parse("[hotcorners]\nbottom_right = \"desktop\"")
+                .unwrap()
+                .hotcorners
+                .any()
+        );
     }
 
     #[test]
     fn an_unknown_corner_action_is_an_error() {
         assert!(parse("[hotcorners]\ntop_left = \"sleep\"").is_err());
         assert!(parse("[hotcorners]\ncenter = \"desktop\"").is_err());
+    }
+
+    #[test]
+    fn spotlight_finds_files_in_the_usual_folders_unless_told_otherwise() {
+        let spotlight = parse("").unwrap().spotlight;
+        assert!(spotlight.files);
+        assert!(spotlight.folders.is_empty());
+        let custom = parse("[spotlight]\nfiles = false\nfolders = ['D:\\Work']").unwrap();
+        assert!(!custom.spotlight.files);
+        assert_eq!(custom.spotlight.folders, ["D:\\Work"]);
     }
 
     #[test]
