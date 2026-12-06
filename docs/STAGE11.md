@@ -25,6 +25,21 @@ Left out of the list: hidden and system items, `desktop.ini`, `Thumbs.db`, Offic
 `.download`). They are not counted in "of N" either. Newest means last modified; items with the
 same time are ordered by name.
 
+## Pinning by dragging
+
+A folder (or a program) is pinned by dragging it from Explorer onto the Dock. The Dock is an OLE
+drop target (`app\dock\droptarget.rs`), so it knows about a drag on the way in and not only about
+the drop: a Dock that is hidden comes up when files are dragged to the edge of the screen where
+it lies, the icons part to leave a gap where the pin would go, and the gap follows the pointer.
+There is no gap over the Recycle Bin (a drop there discards the files) nor over an app when the
+files are not things that can be pinned (a drop there opens them with that app). If the drag
+leaves, the gap closes and the Dock hides again. `OleInitialize` is called at start-up for this;
+if it fails, or the target cannot be registered, the Dock falls back to plain `DragAcceptFiles`
+(a drop works, but a hidden Dock does not come up). **Not yet seen working.** What was checked
+is that the target registers without a warning in the log, and that the code builds and its
+pieces are tested; a real drag from Explorer, and the gap, were not watched by anyone. There is
+no end-to-end script for it because a drag cannot be made safely from a script.
+
 ## The icon of the folder
 
 With `stack_icon = true` (the default; Settings > Dock > Stack icon) a pinned folder's icon in the

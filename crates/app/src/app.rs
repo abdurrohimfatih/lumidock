@@ -59,6 +59,7 @@ const WM_APP_ANIMATING: u32 = WM_APP + 9;
 const WM_APP_SETTINGS: u32 = WM_APP + 10;
 const WM_APP_SPOTLIGHT_APPS: u32 = WM_APP + 11;
 const WM_APP_STACK: u32 = WM_APP + 12;
+const WM_APP_MEDIA: u32 = WM_APP + 14;
 
 const TIMER_HIDE: usize = 1;
 /// Window events come in bursts: act once, shortly after the first.
@@ -129,6 +130,8 @@ pub enum Command {
     AudioChanged(usize),
     NetworkChanged,
     BluetoothChanged(usize),
+    /// What is playing changed.
+    MediaChanged,
     PowerChanged,
     Timer(usize),
 }
@@ -224,6 +227,7 @@ extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         WM_APP_AUDIO => push(Command::AudioChanged(wp.0)),
         WM_APP_NETWORK => push(Command::NetworkChanged),
         WM_APP_BLUETOOTH => push(Command::BluetoothChanged(wp.0)),
+        WM_APP_MEDIA => push(Command::MediaChanged),
         WM_APP_WORKER => push(Command::SystemReplies),
         // Percentage, cable and power source changes all arrive as this.
         WM_POWERBROADCAST if wp.0 as u32 == PBT_APMPOWERSTATUSCHANGE => {
@@ -377,6 +381,7 @@ fn new_bar(
         audio: WM_APP_AUDIO,
         network: WM_APP_NETWORK,
         bluetooth: WM_APP_BLUETOOTH,
+        media: WM_APP_MEDIA,
     };
     let bar = MenuBar::new(gfx, controller, messages, settings, theme, secondary)?;
     log::info!("menu bar: {}", bar.describe());
@@ -1348,6 +1353,7 @@ impl App {
                 .with_bar(|bar, gfx| bar.audio_changed(gfx, what))
                 .and_then(|()| self.panel_system_changed()),
             Command::NetworkChanged => self.with_bar(MenuBar::network_changed),
+            Command::MediaChanged => self.with_bar(MenuBar::media_changed),
             Command::BluetoothChanged(state) => {
                 self.with_bar(|bar, gfx| bar.bluetooth_changed(gfx, state))
             }

@@ -51,6 +51,7 @@ pub enum Setting {
     ShowTrash,
     FolderClick,
     StackIcon,
+    NowPlaying,
     Previews,
     Peek,
     IconTheme,
@@ -107,6 +108,7 @@ impl Setting {
             Setting::ShowSearch => ("menubar", "show_search"),
             Setting::TrayOverflow => ("menubar", "tray_overflow"),
             Setting::CloseCorner => ("menubar", "close_corner"),
+            Setting::NowPlaying => ("menubar", "now_playing"),
             Setting::MinimizeEffect => ("windows", "minimize_effect"),
             Setting::MinimizeMs => ("windows", "minimize_ms"),
             Setting::ShowDesktopGenie => ("windows", "animate_show_desktop"),
@@ -458,6 +460,12 @@ pub fn rows(page: Page, config: &Config, autostart: bool, themes: &[String]) -> 
                 "Close from corner",
                 "Click the top right corner to close the maximized window",
                 Toggle(config.menubar.close_corner),
+            ),
+            row(
+                Setting::NowPlaying,
+                "Now playing",
+                "Show the song that is playing",
+                Toggle(config.menubar.now_playing),
             ),
         ],
         Page::Glass => vec![

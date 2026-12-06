@@ -21,7 +21,7 @@
 Since stage 4 they open the Control Center (see STAGE4.md). The clock opens the Windows
 notification panel (Win+N), the search icon opens Windows search (Win+S).
 
-Not done: media/lyrics indicator in the bar.
+Not done: media/lyrics indicator in the bar (the media part came in [STAGE12](STAGE12.md); lyrics did not).
 
 ## How the tray works
 

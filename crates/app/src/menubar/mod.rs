@@ -20,6 +20,7 @@ use shell::session;
 use shell::tasks::{self, WindowInfo};
 use shell::tray::{self, Button, IconKey, TrayHost, TrayIcon};
 use system::audio::Speaker;
+use system::media::{self, Media};
 use system::network::{self, Network};
 use system::power::{self, Battery};
 use system::{Notify, bluetooth, time};
@@ -55,6 +56,8 @@ mod glyph {
     pub const WIRED: &str = "\u{E839}";
     pub const OFFLINE: &str = "\u{E774}";
     pub const MUTE: &str = "\u{E74F}";
+    pub const NOTE: &str = "\u{E8D6}";
+    pub const PAUSED: &str = "\u{E769}";
     pub const VOLUME: [&str; 4] = ["\u{E992}", "\u{E993}", "\u{E994}", "\u{E995}"];
 
     /// Segoe Fluent Icons has eleven battery levels, with and without a plug.
@@ -114,6 +117,7 @@ enum Id {
     Volume,
     Battery,
     Bluetooth,
+    Media,
     Language,
     Tray(IconKey),
     /// The arrow that opens the tray icons kept out of the bar.
@@ -295,6 +299,10 @@ pub struct MenuBar {
     network: Network,
     _network_watch: Option<network::Watch>,
     bluetooth_on: bool,
+    /// What is playing, looked at in the background; `None` when the bar is not to show it.
+    media_watch: Option<media::Watch>,
+    media_notify: Notify,
+    media: Option<Media>,
     speaker: Option<Speaker>,
     language: Option<String>,
     tray_icons: Vec<TrayIcon>,
@@ -320,6 +328,7 @@ pub struct Messages {
     pub audio: u32,
     pub network: u32,
     pub bluetooth: u32,
+    pub media: u32,
 }
 
 fn with_alpha(color: Color, alpha: u8) -> Color {
@@ -379,6 +388,10 @@ impl MenuBar {
         if main {
             bluetooth::query(notify(messages.bluetooth));
         }
+        let media_notify = notify(messages.media);
+        let media_watch = (main && settings.now_playing)
+            .then(|| start_watch(media_notify))
+            .flatten();
         let tray = main
             .then(|| {
                 TrayHost::start(controller, messages.tray)
@@ -412,6 +425,9 @@ impl MenuBar {
             network: network::status(),
             _network_watch: network_watch,
             bluetooth_on: false,
+            media_watch,
+            media_notify,
+            media: None,
             speaker,
             language: None,
             tray_icons: Vec::new(),
@@ -533,6 +549,15 @@ impl MenuBar {
         self.settings = settings;
         self.theme = theme;
         self.profiles = load_profiles();
+        // The song is looked for only while it is wanted, and only by the main bar.
+        if self.settings.now_playing && self.secondary.is_none() {
+            if self.media_watch.is_none() {
+                self.media_watch = start_watch(self.media_notify);
+            }
+        } else {
+            self.media_watch = None;
+            self.media = None;
+        }
         self.hide_tooltip()?;
         self.arrange_window(gfx)
     }
@@ -630,6 +655,20 @@ impl MenuBar {
         self.render(gfx)
     }
 
+    /// What is playing changed (or the bar was asked to look, or not to).
+    pub fn media_changed(&mut self, gfx: &Gfx) -> Result<()> {
+        let media = self.media_watch.as_ref().and_then(media::Watch::latest);
+        // Whether, not what: titles may be private.
+        if media.is_some() != self.media.is_some() {
+            log::info!(
+                "now playing: {}",
+                if media.is_some() { "shown" } else { "hidden" }
+            );
+        }
+        self.media = media;
+        self.render(gfx)
+    }
+
     pub fn bluetooth_changed(&mut self, gfx: &Gfx, state: usize) -> Result<()> {
         self.bluetooth_on = state == bluetooth::ON;
         self.render(gfx)
@@ -723,6 +762,17 @@ impl MenuBar {
         }
         if self.bluetooth_on {
             right.push((Id::Bluetooth, glyph(glyph::BLUETOOTH)));
+        }
+        if let Some(media) = &self.media {
+            let glyph = if media.playing {
+                glyph::NOTE
+            } else {
+                glyph::PAUSED
+            };
+            right.push((
+                Id::Media,
+                Content::Glyph(glyph.to_string(), now_playing_label(media)),
+            ));
         }
         if let Some(language) = &self.language {
             right.push((Id::Language, text(language, false)));
@@ -998,15 +1048,17 @@ impl MenuBar {
 
     /// The tray icon's own tooltip text, under the icon.
     fn show_tooltip(&mut self, gfx: &Gfx, id: &Id) -> Result<()> {
-        let Id::Tray(key) = id else {
-            return self.hide_tooltip();
+        let tip = match id {
+            Id::Tray(key) => self
+                .tray_icons
+                .iter()
+                .find(|i| i.key == *key)
+                .map(|i| i.tip.lines().next().unwrap_or_default().trim().to_string())
+                .unwrap_or_default(),
+            // The whole of it, which the bar cuts short.
+            Id::Media => self.media.as_ref().map(full_title).unwrap_or_default(),
+            _ => return self.hide_tooltip(),
         };
-        let tip = self
-            .tray_icons
-            .iter()
-            .find(|i| i.key == *key)
-            .map(|i| i.tip.lines().next().unwrap_or_default().trim().to_string())
-            .unwrap_or_default();
         let Some((x, width)) = self.segment(id).and_then(|s| s.x.map(|x| (x, s.width))) else {
             return Ok(());
         };
@@ -1119,6 +1171,7 @@ impl MenuBar {
             (Id::Volume, Button::Left) => Some(Page::Sound),
             (Id::Battery, Button::Left) => Some(Page::Battery),
             (Id::Bluetooth, Button::Left) => Some(Page::Bluetooth),
+            (Id::Media, Button::Left) => Some(Page::Overview),
             _ => None,
         };
         if let Some(page) = page {
@@ -1465,6 +1518,35 @@ impl MenuBar {
     }
 }
 
+/// The most characters of a song that the bar shows.
+const NOW_PLAYING_MAX: usize = 30;
+
+fn start_watch(notify: Notify) -> Option<media::Watch> {
+    media::Watch::start(notify)
+        .inspect_err(|e| log::warn!("no now-playing indicator: {e}"))
+        .ok()
+}
+
+/// `Title — Artist`, or the title alone.
+fn full_title(media: &Media) -> String {
+    let (title, artist) = (media.title.trim(), media.artist.trim());
+    if artist.is_empty() {
+        title.to_string()
+    } else {
+        format!("{title} — {artist}")
+    }
+}
+
+/// What the bar says of a song: [`full_title`], cut to the room it may take.
+fn now_playing_label(media: &Media) -> String {
+    let text = full_title(media);
+    if text.chars().count() <= NOW_PLAYING_MAX {
+        return text;
+    }
+    let kept: String = text.chars().take(NOW_PLAYING_MAX - 1).collect();
+    format!("{}…", kept.trim_end())
+}
+
 fn program_name(icon: &TrayIcon) -> String {
     let mut pid = 0;
     unsafe { GetWindowThreadProcessId(HWND(icon.owner as i32 as isize as *mut _), Some(&mut pid)) };
@@ -1501,6 +1583,36 @@ mod tests {
         assert_eq!(shortcut_label("ctrl+plus"), "Ctrl++");
         assert_eq!(shortcut_label("f11"), "F11");
         assert_eq!(shortcut_label(""), "");
+    }
+
+    fn song(title: &str, artist: &str) -> Media {
+        Media {
+            title: title.into(),
+            artist: artist.into(),
+            playing: true,
+        }
+    }
+
+    #[test]
+    fn a_song_reads_title_then_artist() {
+        assert_eq!(full_title(&song("Blue", "Joni")), "Blue \u{2014} Joni");
+        assert_eq!(full_title(&song(" Blue ", "")), "Blue");
+        assert_eq!(
+            now_playing_label(&song("Blue", "Joni")),
+            "Blue \u{2014} Joni"
+        );
+    }
+
+    #[test]
+    fn a_long_song_is_cut_with_an_ellipsis_in_the_bar_but_not_in_the_tooltip() {
+        let long = song(&"A very long title ".repeat(5), "Someone");
+        let label = now_playing_label(&long);
+        assert_eq!(label.chars().count(), NOW_PLAYING_MAX);
+        assert!(label.ends_with('\u{2026}'));
+        assert!(full_title(&long).chars().count() > NOW_PLAYING_MAX);
+        // Exactly as long as allowed is left alone.
+        let exact = song(&"x".repeat(NOW_PLAYING_MAX), "");
+        assert_eq!(now_playing_label(&exact), "x".repeat(NOW_PLAYING_MAX));
     }
 
     #[test]

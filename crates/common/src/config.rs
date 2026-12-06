@@ -69,6 +69,8 @@ show_search = true
 tray_overflow = true
 # Klik ujung kanan atas layar untuk menutup jendela aktif yang sedang maximize
 close_corner = true
+# Lagu yang sedang diputar tampil di menu bar (klik untuk kontrolnya di Control Center)
+now_playing = true
 # Nama .exe yang ikon tray-nya tetap tampil di menu bar, mis. ["nusa.exe"]
 pinned_tray = []
 # Nama .exe yang ikon tray-nya tidak ditampilkan sama sekali, mis. ["nusa.exe"]
@@ -321,6 +323,8 @@ pub struct MenuBar {
     pub tray_overflow: bool,
     /// Clicking the top right corner of the screen closes the maximized active window.
     pub close_corner: bool,
+    /// The song that is playing, in the bar.
+    pub now_playing: bool,
     /// Executable names whose tray icons stay on the bar even then.
     pub pinned_tray: Vec<String>,
     /// Executable names whose tray icons are not shown at all.
@@ -339,6 +343,7 @@ impl Default for MenuBar {
             color: String::new(),
             tray_overflow: true,
             close_corner: true,
+            now_playing: true,
             pinned_tray: Vec::new(),
             hidden_tray: Vec::new(),
         }
@@ -560,6 +565,20 @@ mod tests {
     }
 
     #[test]
+    fn the_bar_shows_what_is_playing_unless_told_otherwise() {
+        assert!(parse("").unwrap().menubar.now_playing);
+        assert!(
+            !parse(
+                "[menubar]
+now_playing = false"
+            )
+            .unwrap()
+            .menubar
+            .now_playing
+        );
+    }
+
+    #[test]
     fn transparency_is_clamped() {
         assert_eq!(
             parse("[appearance]\ntransparency = 7.5")
@@ -622,10 +641,22 @@ mod tests {
     #[test]
     fn a_folder_shows_a_pile_of_its_newest_files_unless_told_otherwise() {
         assert!(parse("").unwrap().dock.stack_icon);
-        assert!(!parse("[dock]
-stack_icon = false").unwrap().dock.stack_icon);
-        assert!(parse("[dock]
-stack_icon = 1").is_err());
+        assert!(
+            !parse(
+                "[dock]
+stack_icon = false"
+            )
+            .unwrap()
+            .dock
+            .stack_icon
+        );
+        assert!(
+            parse(
+                "[dock]
+stack_icon = 1"
+            )
+            .is_err()
+        );
     }
 
     #[test]

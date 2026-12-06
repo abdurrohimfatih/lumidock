@@ -6,7 +6,7 @@ This program used to be called im-dock. On first run, Lumidock copies the conten
 `%APPDATA%\im-dock` (settings, pins, icons, themes) to `%APPDATA%\lumidock` and replaces the
 `im-dock` autostart task with `lumidock` if it was enabled. The old folder is not deleted.
 
-**Status:** Stage 11 (stacks), Stage 10 (hot corners), Stage 9 (Spotlight). Stage 8 (multiple monitors) was written and tested on one monitor only. What is done, what is not, and notes: [docs/STAGE11.md](docs/STAGE11.md), [STAGE10](docs/STAGE10.md), [STAGE9](docs/STAGE9.md), [STAGE8](docs/STAGE8.md), [STAGE7](docs/STAGE7.md), [STAGE6](docs/STAGE6.md), [STAGE5](docs/STAGE5.md), [STAGE4](docs/STAGE4.md), [STAGE3](docs/STAGE3.md), [STAGE2](docs/STAGE2.md).
+**Status:** Stage 12 (now playing in the menu bar), Stage 11 (stacks), Stage 10 (hot corners), Stage 9 (Spotlight). Stage 8 (multiple monitors) was written and tested on one monitor only. What is done, what is not, and notes: [docs/STAGE12.md](docs/STAGE12.md), [STAGE11](docs/STAGE11.md), [STAGE10](docs/STAGE10.md), [STAGE9](docs/STAGE9.md), [STAGE8](docs/STAGE8.md), [STAGE7](docs/STAGE7.md), [STAGE6](docs/STAGE6.md), [STAGE5](docs/STAGE5.md), [STAGE4](docs/STAGE4.md), [STAGE3](docs/STAGE3.md), [STAGE2](docs/STAGE2.md).
 
 ## Running
 
@@ -100,6 +100,10 @@ items above its icon; Enter or a click opens one, "Open in Explorer" opens the f
 Settings > Dock > Folder click, or `folder_click = "explorer"` under `[dock]`, brings back opening
 it in Explorer; the right-click menu of the folder has both. The icon of the folder is a pile of its three newest files (`stack_icon = false` or Settings > Dock > Stack icon for the plain one). See
 [docs/STAGE11.md](docs/STAGE11.md).
+
+Now playing: the song that Windows says is playing shows in the menu bar (`Title — Artist`, with a
+note); a click opens the Control Center, which has its buttons. Turn it off in Settings > Menu Bar
+> Now playing or with `now_playing = false` under `[menubar]`. See [docs/STAGE12.md](docs/STAGE12.md).
 
 Quit: logo menu > Quit lumidock, or `Ctrl+Alt+Shift+Q`, or `lumidock.exe --quit`.
 
