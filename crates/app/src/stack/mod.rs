@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use common::dock_file::{StackSort, StackView};
 use shell::apps;
 use system::Notify;
 use ui::anim;
@@ -31,8 +32,9 @@ use crate::app::{Command, push};
 use listing::Listing;
 use loader::{Done, Loader};
 
-/// The most items shown.
+/// The most items shown as a grid, and as a list (which is taller for as many).
 const MAX_ITEMS: usize = 20;
+const MAX_LIST_ITEMS: usize = 14;
 const FADE: Duration = Duration::from_millis(120);
 /// A click on the icon that closed the stack must not open it again at once.
 const REOPEN_GUARD: Duration = Duration::from_millis(300);
@@ -59,6 +61,9 @@ pub struct Anchor {
     /// Screen pixels: the middle of the icon, and the line the stack stands on.
     pub center: i32,
     pub bottom: i32,
+    /// How this folder's items are ordered and laid out.
+    pub sort: StackSort,
+    pub view: StackView,
 }
 
 extern "system" fn stack_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -98,6 +103,7 @@ struct Layout {
     scale: f32,
     count: usize,
     columns: usize,
+    view: StackView,
 }
 
 impl Layout {
@@ -111,22 +117,45 @@ impl Layout {
     const EMPTY: f32 = 90.0;
     const FOOT: f32 = 46.0;
     const ICON: f32 = 56.0;
+    /// A list: one wide row for each item.
+    const LIST_W: f32 = 300.0;
+    const LIST_ROW: f32 = 34.0;
+    const LIST_ICON: f32 = 24.0;
 
+    /// A grid.
+    #[cfg(test)]
     fn new(count: usize, scale: f32) -> Self {
+        Self::with_view(count, scale, StackView::Grid)
+    }
+
+    fn with_view(count: usize, scale: f32, view: StackView) -> Self {
         let px = |logical: f32| (logical * scale).round();
-        let columns = count.clamp(Self::MIN_COLUMNS, Self::MAX_COLUMNS);
+        let columns = match view {
+            StackView::Grid => count.clamp(Self::MIN_COLUMNS, Self::MAX_COLUMNS),
+            StackView::List => 1,
+        };
+        let (cell_w, cell_h) = Self::cell_size(view);
         let rows = count.div_ceil(columns);
-        let grid = if count == 0 {
+        let body = if count == 0 {
             px(Self::EMPTY)
         } else {
-            rows as f32 * px(Self::CELL_H)
+            rows as f32 * px(cell_h)
         };
         Self {
-            width: 2.0 * px(Self::PAD) + columns as f32 * px(Self::CELL_W),
-            height: px(Self::PAD) + grid + px(Self::FOOT),
+            width: 2.0 * px(Self::PAD) + columns as f32 * px(cell_w),
+            height: px(Self::PAD) + body + px(Self::FOOT),
             scale,
             count,
             columns,
+            view,
+        }
+    }
+
+    /// One item's width and height, in logical pixels.
+    fn cell_size(view: StackView) -> (f32, f32) {
+        match view {
+            StackView::Grid => (Self::CELL_W, Self::CELL_H),
+            StackView::List => (Self::LIST_W, Self::LIST_ROW),
         }
     }
 
@@ -135,16 +164,20 @@ impl Layout {
     }
 
     fn icon(&self) -> f32 {
-        self.px(Self::ICON)
+        match self.view {
+            StackView::Grid => self.px(Self::ICON),
+            StackView::List => self.px(Self::LIST_ICON),
+        }
     }
 
     fn cell(&self, index: usize) -> Rect {
         let (row, column) = (index / self.columns, index % self.columns);
+        let (cell_w, cell_h) = Self::cell_size(self.view);
         Rect {
-            x: self.px(Self::PAD) + column as f32 * self.px(Self::CELL_W),
-            y: self.px(Self::PAD) + row as f32 * self.px(Self::CELL_H),
-            width: self.px(Self::CELL_W),
-            height: self.px(Self::CELL_H),
+            x: self.px(Self::PAD) + column as f32 * self.px(cell_w),
+            y: self.px(Self::PAD) + row as f32 * self.px(cell_h),
+            width: self.px(cell_w),
+            height: self.px(cell_h),
         }
     }
 
@@ -275,7 +308,7 @@ impl Stack {
             anchor: None,
             listing: Listing::default(),
             pictures: HashMap::new(),
-            layout: Layout::new(0, 1.0),
+            layout: Layout::with_view(0, 1.0, StackView::Grid),
             origin: (0, 0),
             theme,
             chosen: None,
@@ -322,7 +355,11 @@ impl Stack {
         self.chosen = None;
         self.on_button = false;
         self.pointer = (-1.0, -1.0);
-        self.loader = Loader::start(PathBuf::from(&anchor.path), MAX_ITEMS, self.notify)
+        let limit = match anchor.view {
+            StackView::Grid => MAX_ITEMS,
+            StackView::List => MAX_LIST_ITEMS,
+        };
+        self.loader = Loader::start(PathBuf::from(&anchor.path), limit, anchor.sort, self.notify)
             .inspect_err(|e| log::error!("no stack loader: {e}"))
             .ok();
         if self.loader.is_none() {
@@ -383,7 +420,9 @@ impl Stack {
                     let Some(image) = image else {
                         continue;
                     };
-                    let side = Layout::new(self.listing.entries.len(), self.scale()).icon();
+                    let side =
+                        Layout::with_view(self.listing.entries.len(), self.scale(), self.view())
+                            .icon();
                     // Pictures are shown as they are: no tile, the shape is the file's own.
                     let brush = gfx.icon(
                         Pixels {
@@ -411,18 +450,24 @@ impl Stack {
         self.anchor.as_ref().map_or(1.0, |a| a.scale)
     }
 
+    fn view(&self) -> StackView {
+        self.anchor.as_ref().map(|a| a.view).unwrap_or_default()
+    }
+
     /// The list is here: put the window up.
     fn show(&mut self, gfx: &Gfx) -> Result<()> {
         let Some(anchor) = self.anchor.clone() else {
             return Ok(());
         };
         log::info!(
-            "stack: {} items of {} in {}",
+            "stack: {} items of {} in {} ({:?}, {:?})",
             self.listing.entries.len(),
             self.listing.total,
-            anchor.path
+            anchor.path,
+            anchor.sort,
+            anchor.view
         );
-        self.layout = Layout::new(self.listing.entries.len(), anchor.scale);
+        self.layout = Layout::with_view(self.listing.entries.len(), anchor.scale, anchor.view);
         self.origin = place(
             self.layout.width,
             self.layout.height,
@@ -528,6 +573,35 @@ impl Stack {
                     with_alpha(theme.text, 34),
                 )?;
                 place(&fill.cast()?, cell)?;
+            }
+            if layout.view == StackView::List {
+                let side = layout.icon();
+                let square = Rect {
+                    x: cell.x + layout.px(8.0),
+                    y: cell.y + (cell.height - side) / 2.0,
+                    width: side,
+                    height: side,
+                };
+                if let Some(picture) = self.pictures.get(&index) {
+                    place(&picture.cast()?, square)?;
+                }
+                let left = square.x + side + layout.px(10.0);
+                let label = Rect {
+                    x: left,
+                    y: cell.y,
+                    width: cell.x + cell.width - left - layout.px(8.0),
+                    height: cell.height,
+                };
+                let brush = gfx.text(
+                    &shorten(&entry.name, 38),
+                    font(Face::Text, 12.5),
+                    theme.text,
+                    label.width,
+                    label.height,
+                    Align::Left,
+                )?;
+                place(&brush.cast()?, label)?;
+                continue;
             }
             let side = layout.icon();
             let square = Rect {
@@ -817,6 +891,49 @@ mod tests {
         assert_eq!(step(None, 8, 5, Step::Last), Some(7));
         assert_eq!(step(None, 0, 5, Step::Down), None);
         assert_eq!(step(Some(0), 0, 5, Step::Right), None);
+    }
+
+    #[test]
+    fn a_list_is_one_row_for_each_item_and_taller_than_wide() {
+        let list = Layout::with_view(10, 1.0, StackView::List);
+        assert_eq!(list.columns, 1);
+        assert_eq!(list.width, 2.0 * Layout::PAD + Layout::LIST_W);
+        assert_eq!(
+            list.height,
+            Layout::PAD + 10.0 * Layout::LIST_ROW + Layout::FOOT
+        );
+        // The rows lie one under another, as wide as the window less its padding.
+        for i in 0..10 {
+            let row = list.cell(i);
+            assert_eq!(row.x, Layout::PAD);
+            assert_eq!(row.width, Layout::LIST_W);
+            assert_eq!(row.y, Layout::PAD + i as f32 * Layout::LIST_ROW);
+        }
+        let second = list.cell(1);
+        assert_eq!(list.cell_at(second.x + 5.0, second.y + 5.0), Some(1));
+        assert_eq!(list.cell_at(second.x + second.width + 5.0, second.y), None);
+        // Smaller pictures than in a grid, and an empty list is as wide as a full one.
+        assert!(list.icon() < Layout::new(10, 1.0).icon());
+        assert_eq!(Layout::with_view(0, 1.0, StackView::List).width, list.width);
+    }
+
+    #[test]
+    fn the_arrow_keys_walk_down_a_list() {
+        // One column: Down and Up move by one, and Left and Right do the same.
+        assert_eq!(step(Some(2), 14, 1, Step::Down), Some(3));
+        assert_eq!(step(Some(2), 14, 1, Step::Up), Some(1));
+        assert_eq!(step(Some(13), 14, 1, Step::Down), Some(13));
+        assert_eq!(step(Some(0), 14, 1, Step::Up), Some(0));
+        assert_eq!(step(Some(2), 14, 1, Step::Right), Some(3));
+    }
+
+    #[test]
+    fn a_list_shows_fewer_items_than_a_grid() {
+        const { assert!(MAX_LIST_ITEMS < MAX_ITEMS) };
+        let tallest_list = Layout::with_view(MAX_LIST_ITEMS, 1.0, StackView::List).height;
+        let tallest_grid = Layout::new(MAX_ITEMS, 1.0).height;
+        // A list of fourteen is not much taller than a grid of twenty.
+        assert!(tallest_list < 2.0 * tallest_grid);
     }
 
     #[test]

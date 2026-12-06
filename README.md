@@ -98,7 +98,7 @@ screen. See [docs/STAGE10.md](docs/STAGE10.md).
 Stacks: a folder pinned in the Dock (drop it there) opens, on a click, as a grid of its 20 newest
 items above its icon; Enter or a click opens one, "Open in Explorer" opens the folder, Esc closes.
 Settings > Dock > Folder click, or `folder_click = "explorer"` under `[dock]`, brings back opening
-it in Explorer; the right-click menu of the folder has both. The icon of the folder is a pile of its three newest files (`stack_icon = false` or Settings > Dock > Stack icon for the plain one). See
+it in Explorer; the right-click menu of the folder has both. Right-click a folder to sort its stack by date, name or kind and to show it as a grid or a list. The icon of the folder is a pile of its three newest files (`stack_icon = false` or Settings > Dock > Stack icon for the plain one). See
 [docs/STAGE11.md](docs/STAGE11.md).
 
 Now playing: the song that Windows says is playing shows in the menu bar (`Title — Artist`, with a

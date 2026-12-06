@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use common::config::{self, AutoHide, FolderClick};
 use common::custom_icons::{self, CustomIcons};
-use common::dock_file::{self, AppPin, DockFile, Pin};
+use common::dock_file::{self, AppPin, DockFile, Pin, StackSort, StackView};
 use shell::appbar::{Edge, Strip};
 use shell::apps::{self, APPS_FOLDER, RECYCLE_BIN};
 use shell::icon_theme::IconTheme;
@@ -28,6 +28,7 @@ use shell::zorder::Raiser;
 
 /// Stands for the picture drawn for lumidock's own Settings window.
 const SETTINGS_ICON: &str = "lumidock:settings";
+use system::Notify;
 use ui::gfx::{Face, Font, Gfx, Pixels};
 use ui::glass::{Area, GlassWindow};
 use ui::mask;
@@ -40,7 +41,6 @@ use windows::Win32::UI::Shell::{
     DragAcceptFiles, DragFinish, DragQueryFileW, DragQueryPoint, HDROP,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
-use system::Notify;
 use windows::core::{Result, w};
 use windows_numerics::{Vector2, Vector3};
 
@@ -199,6 +199,8 @@ fn pin_for_path(path: &str) -> Option<Pin> {
         return Some(Pin::Folder {
             name,
             path: path.to_string(),
+            sort: StackSort::default(),
+            view: StackView::default(),
         });
     }
     if !is_program(path) {
@@ -265,6 +267,10 @@ enum Action {
     ShowStack,
     /// A folder in Explorer, whatever a click on it does.
     OpenFolder,
+    /// How the stack of a folder is ordered, and then shown.
+    StackSort(StackSort),
+    /// How the stack of a folder is laid out, and then shown.
+    StackView(StackView),
     EmptyTrash,
     AddSeparator,
     EditConfig,
@@ -1053,7 +1059,8 @@ impl Dock {
         }
         for folder in &changed {
             let prefix = format!("pile:{folder}:");
-            self.icons.retain(|(source, _), _| !source.starts_with(&prefix));
+            self.icons
+                .retain(|(source, _), _| !source.starts_with(&prefix));
         }
         for index in 0..self.items.len() {
             let Some(Pin::Folder { path, .. }) = self.items[index]
@@ -1384,7 +1391,12 @@ impl Dock {
 
     /// Opens the stack of the folder at `index` above its icon.
     fn show_stack(&mut self, index: usize) {
-        let Some(Pin::Folder { name, path }) = self.items[index].pin.and_then(|i| self.pins.get(i))
+        let Some(Pin::Folder {
+            name,
+            path,
+            sort,
+            view,
+        }) = self.items[index].pin.and_then(|i| self.pins.get(i))
         else {
             return;
         };
@@ -1403,7 +1415,27 @@ impl Dock {
             scale: self.scale,
             center,
             bottom,
+            sort: *sort,
+            view: *view,
         }));
+    }
+
+    /// The folder at `index` is to be ordered or laid out differently: that is kept with the pin,
+    /// and the stack opens so that the change is seen.
+    fn set_stack_look(&mut self, gfx: &Gfx, index: usize, action: Action) -> Result<()> {
+        let Some(pin) = self.items[index].pin else {
+            return Ok(());
+        };
+        if let Some(Pin::Folder { sort, view, .. }) = self.pins.get_mut(pin) {
+            match action {
+                Action::StackSort(new) => *sort = new,
+                Action::StackView(new) => *view = new,
+                _ => return Ok(()),
+            }
+            self.pins_changed(gfx)?;
+        }
+        self.show_stack(index);
+        Ok(())
     }
 
     /// Opens the folder at `index` in Explorer.
@@ -2309,6 +2341,36 @@ impl Dock {
                 menu.item("Show as Stack", Action::ShowStack);
                 menu.item("Open in Explorer", Action::OpenFolder);
                 menu.separator();
+                // What the folder has now is marked.
+                let (sort, view) = match entry.pin.and_then(|i| self.pins.get(i)) {
+                    Some(Pin::Folder { sort, view, .. }) => (*sort, *view),
+                    _ => Default::default(),
+                };
+                let mark = |on: bool| if on { "\u{2713}" } else { "" };
+                menu.header("Sort by");
+                for (label, value) in [
+                    ("Date Modified", StackSort::Date),
+                    ("Name", StackSort::Name),
+                    ("Kind", StackSort::Kind),
+                ] {
+                    menu.item_with(
+                        label,
+                        mark(sort == value),
+                        true,
+                        Some(Action::StackSort(value)),
+                    );
+                }
+                menu.separator();
+                menu.header("View as");
+                for (label, value) in [("Grid", StackView::Grid), ("List", StackView::List)] {
+                    menu.item_with(
+                        label,
+                        mark(view == value),
+                        true,
+                        Some(Action::StackView(value)),
+                    );
+                }
+                menu.separator();
                 menu.item("Remove from Dock", Action::Remove);
             }
             Kind::App => {
@@ -2433,6 +2495,11 @@ impl Dock {
             Action::OpenFolder => {
                 if let Some(index) = index {
                     self.open_folder(index);
+                }
+            }
+            Action::StackSort(_) | Action::StackView(_) => {
+                if let Some(index) = index {
+                    self.set_stack_look(gfx, index, action)?;
                 }
             }
             Action::Keep => {

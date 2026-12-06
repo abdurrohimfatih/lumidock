@@ -20,6 +20,36 @@ files and folders in it, five to a row, with the folder's name and "20 of 134" i
 in Explorer, as before). Settings > Dock > Folder click does the same. The right-click menu of a
 folder always offers both **Show as Stack** and **Open in Explorer**.
 
+## Order and view
+
+Right-click a folder in the Dock: **Sort by** (Date Modified, Name, Kind) and **View as** (Grid,
+List), the current ones marked with a tick. Each is kept for that folder in `dock.toml` and the
+stack opens at once to show the change:
+
+```
+[[item]]
+kind = "folder"
+name = "Projects"
+path = 'D:\Projects'
+sort = "name"     # "date" (the default: last changed first), "name" or "kind"
+view = "list"     # "grid" (the default) or "list"
+```
+
+A default is not written to the file, so a folder you never changed looks as it did.
+
+| Sort | Order |
+|---|---|
+| Date Modified | the newest first |
+| Name | alphabetical, case does not matter, and numbers count as numbers (`file2` before `file10`) |
+| Kind | folders first, then by file type (extension), each kind by name |
+
+The order is chosen among **all** the items of the folder and then the first ones are shown, so
+"Name" shows the first alphabetically, not the first of the newest. Items that are equal (a copied
+batch has one time) are ordered by name, so the order does not move. A list shows 14 items, in
+one narrow column with a small picture and the name; the arrow keys, Enter, the pointer and Esc
+work as in the grid. The folder's pile icon in the Dock always shows the three newest, whatever
+the order.
+
 Left out of the list: hidden and system items, `desktop.ini`, `Thumbs.db`, Office lock files
 (`~$...`), and downloads that are not finished (`.crdownload`, `.part`, `.partial`, `.tmp`,
 `.download`). They are not counted in "of N" either. Newest means last modified; items with the
@@ -90,9 +120,15 @@ folder's icon, so the position is read again from the log before each click.
 - **Looks not judged.** The behaviour is checked on a real screen, but nobody has yet looked at the
   grid itself (spacing, text, how it sits on the glass) on the author's screen or at another scale.
   Only one monitor was used, at one scale.
-- No fan, no list view, no sorting by name, kind or date added; one size (20 items, five columns).
+- No fan view. A stack is a grid of up to 20 items (five columns) or a list of up to 14, and its
+  order is one of three; nothing else (no sizes, no sorting by size, no folders-first switch, no
+  settings for all folders at once: it is chosen folder by folder).
 - The folder is not watched: its pile follows a change within about half a minute, when the Dock
   next refreshes. Each Dock (one per monitor) looks for itself.
+- **Order and view were seen on one screen at one scale**, with sixteen files and two folders:
+  a list by name, a grid by kind, the menu with its ticks, and a choice from the menu (by keys)
+  written to `dock.toml` and shown at once. `e2e-stack.ps1` was not run again after that change
+  (its log patterns still match the new line, which now ends with the order and view).
 - **The look of the pile was seen once**, on one screen and one scale, with a photo, a text file
   and a table; a folder of documents or of programs has not been looked at.
 - No dragging items out of the stack, no right-click menu on an item, no Quick Look.

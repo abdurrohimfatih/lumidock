@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 
+use common::dock_file::StackSort;
 use shell::apps::{self, Image};
 use system::Notify;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
@@ -34,7 +35,12 @@ pub struct Loader {
 }
 
 impl Loader {
-    pub fn start(folder: PathBuf, limit: usize, notify: Notify) -> std::io::Result<Self> {
+    pub fn start(
+        folder: PathBuf,
+        limit: usize,
+        sort: StackSort,
+        notify: Notify,
+    ) -> std::io::Result<Self> {
         let (outbox, done) = channel();
         let notified = Arc::new(AtomicBool::new(false));
         let pending = notified.clone();
@@ -55,7 +61,7 @@ impl Loader {
                     }
                     true
                 };
-                match listing::list(&folder, limit) {
+                match listing::list(&folder, limit, sort) {
                     Ok(listing) => {
                         let paths: Vec<String> =
                             listing.entries.iter().map(|e| e.path.clone()).collect();

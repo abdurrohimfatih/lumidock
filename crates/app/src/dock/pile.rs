@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant, SystemTime};
 
+use common::dock_file::StackSort;
 use shell::apps::{self, Image};
 use system::Notify;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
@@ -234,7 +235,7 @@ fn seconds(time: SystemTime) -> u64 {
 
 /// Looks at `folder`; makes a new pile unless it holds what `known` says it held.
 fn look(folder: &str, known: Option<&Signature>) -> Option<Pile> {
-    let listing = listing::list(std::path::Path::new(folder), MAX_CARDS).ok();
+    let listing = listing::list(std::path::Path::new(folder), MAX_CARDS, StackSort::Date).ok();
     let entries = listing.as_ref().map_or(&[][..], |l| &l.entries[..]);
     let signature: Signature = entries
         .iter()

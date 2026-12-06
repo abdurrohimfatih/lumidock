@@ -22,11 +22,44 @@ pub struct AppPin {
     pub icon: String,
 }
 
+/// How the items of a folder's stack are ordered.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StackSort {
+    /// Last changed first.
+    #[default]
+    Date,
+    Name,
+    /// By file type, then by name; folders first.
+    Kind,
+}
+
+/// How a folder's stack lays its items out.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StackView {
+    #[default]
+    Grid,
+    List,
+}
+
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Pin {
     App(AppPin),
-    Folder { name: String, path: String },
+    Folder {
+        name: String,
+        path: String,
+        /// Left out of the file while it is the default.
+        #[serde(default, skip_serializing_if = "is_default")]
+        sort: StackSort,
+        #[serde(default, skip_serializing_if = "is_default")]
+        view: StackView,
+    },
     Separator,
 }
 
@@ -76,6 +109,14 @@ mod tests {
                 Pin::Folder {
                     name: "Unduhan".into(),
                     path: r"C:\Users\a\Downloads".into(),
+                    sort: StackSort::Name,
+                    view: StackView::List,
+                },
+                Pin::Folder {
+                    name: "Plain".into(),
+                    path: r"C:\Users\a\Plain".into(),
+                    sort: StackSort::Date,
+                    view: StackView::Grid,
                 },
             ],
         }
@@ -88,6 +129,28 @@ mod tests {
         let loaded = load(&path);
         std::fs::remove_file(&path).unwrap();
         assert_eq!(loaded, Ok(sample()));
+    }
+
+    fn folder_of(text: &str) -> (StackSort, StackView) {
+        match &parse(text).unwrap().items[0] {
+            Pin::Folder { sort, view, .. } => (*sort, *view),
+            other => panic!("not a folder: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_folder_is_ordered_by_date_and_laid_out_as_a_grid_unless_told_otherwise() {
+        let plain = "[[item]]\nkind = \"folder\"\nname = \"A\"\npath = 'C:\\A'";
+        assert_eq!(folder_of(plain), (StackSort::Date, StackView::Grid));
+        // The defaults are not written, so an old file stays as it was.
+        let written = toml::to_string(&parse(plain).unwrap()).unwrap();
+        assert!(
+            !written.contains("sort") && !written.contains("view"),
+            "{written}"
+        );
+        let set = format!("{plain}\nsort = \"kind\"\nview = \"list\"");
+        assert_eq!(folder_of(&set), (StackSort::Kind, StackView::List));
+        assert!(parse(&set.replace("\"kind\"", "\"size\"")).is_err());
     }
 
     #[test]
