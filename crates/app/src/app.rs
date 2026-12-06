@@ -20,6 +20,9 @@ use ui::theme::{self, Theme};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Storage::FileSystem::*;
+use windows::Win32::System::DataExchange::{
+    AddClipboardFormatListener, RemoveClipboardFormatListener,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Accessibility::HWINEVENTHOOK;
@@ -28,6 +31,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
+use crate::clip_history::{self, History};
 use crate::corners::{self, Dwell};
 use crate::dialog::{self, Dialog, DialogEvent};
 use crate::dock::{self, DockEvent, Docks, PreviewEvent};
@@ -46,6 +50,7 @@ const INSTANCE_MUTEX: PCWSTR = w!(r"Local\Lumidock.Instance");
 const HOTKEY_QUIT: i32 = 1;
 const HOTKEY_LAUNCHPAD: i32 = 2;
 const HOTKEY_SPOTLIGHT: i32 = 3;
+const HOTKEY_CLIPBOARD: i32 = 4;
 const WM_APP_SHELL_CHANGE: u32 = WM_APP + 1;
 const WM_APP_TRAY: u32 = WM_APP + 2;
 const WM_APP_AUDIO: u32 = WM_APP + 3;
@@ -77,6 +82,8 @@ const TIMER_DISPLAY: usize = 7;
 const DISPLAY_QUIET_MS: u32 = 500;
 /// Looks at where the pointer is, while some corner of the screen has an action.
 const TIMER_CORNERS: usize = 8;
+/// Presses Ctrl+V a moment after the history has given the focus back.
+const TIMER_PASTE: usize = 9;
 const CORNER_POLL_MS: u32 = 100;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -132,6 +139,9 @@ pub enum Command {
     BluetoothChanged(usize),
     /// What is playing changed.
     MediaChanged,
+    /// Something new is on the clipboard.
+    ClipboardChanged,
+    ToggleClipboard,
     PowerChanged,
     Timer(usize),
 }
@@ -204,6 +214,8 @@ extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         WM_HOTKEY if wp.0 == HOTKEY_QUIT as usize => push(Command::Quit),
         WM_HOTKEY if wp.0 == HOTKEY_LAUNCHPAD as usize => push(Command::ToggleLaunchpad),
         WM_HOTKEY if wp.0 == HOTKEY_SPOTLIGHT as usize => push(Command::ToggleSpotlight),
+        WM_HOTKEY if wp.0 == HOTKEY_CLIPBOARD as usize => push(Command::ToggleClipboard),
+        WM_CLIPBOARDUPDATE => push(Command::ClipboardChanged),
         WM_APP_SPOTLIGHT_APPS => push(Command::SpotlightApps),
         WM_APP_STACK => push(Command::StackLoaded),
         dock::WM_APP_FOLDER_PILE => push(Command::FolderPiles),
@@ -353,6 +365,10 @@ struct App {
     settings: Settings,
     launchpad: Launchpad,
     spotlight: Spotlight,
+    /// What was copied lately; memory only.
+    history: History,
+    /// Whether the clipboard is being listened to.
+    clipboard_listening: bool,
     stack: Stack,
     /// How long the pointer has rested in a corner of the screen.
     dwell: Dwell,
@@ -678,6 +694,7 @@ impl App {
         let hotkey_changed = new.launchpad.hotkey != self.config.launchpad.hotkey;
         let corners_changed = new.hotcorners != self.config.hotcorners;
         let spotlight_changed = new.spotlight != self.config.spotlight;
+        let clipboard_changed = new.clipboard != self.config.clipboard;
         let bar_changed = new.menubar != self.config.menubar;
         let windows_changed = new.windows != self.config.windows;
         self.config = new;
@@ -701,6 +718,9 @@ impl App {
         }
         if corners_changed {
             self.watch_corners();
+        }
+        if clipboard_changed {
+            self.apply_clipboard();
         }
         if spotlight_changed {
             register_spotlight_hotkey(self.controller, &self.config.spotlight);
@@ -1008,17 +1028,23 @@ impl App {
         if !self.config.spotlight.enabled {
             return Ok(());
         }
-        self.close_menu()?;
-        self.launchpad.close(false);
-        // On the monitor the pointer is on, where the shortcut was pressed.
-        let monitor = monitors::at_cursor();
-        let hidden = self.config.launchpad.hidden.clone();
         let folders = self
             .config
             .spotlight
             .files
             .then(|| self.config.spotlight.folders.clone());
         self.spotlight.find_files_in(folders);
+        self.spotlight.show_clipboard(None);
+        self.open_spotlight()
+    }
+
+    /// Opens the box over everything else, on the monitor the pointer is on, where the shortcut
+    /// was pressed.
+    fn open_spotlight(&mut self) -> Result<()> {
+        self.close_menu()?;
+        self.launchpad.close(false);
+        let monitor = monitors::at_cursor();
+        let hidden = self.config.launchpad.hidden.clone();
         self.spotlight.open(
             &self.gfx,
             self.theme,
@@ -1029,9 +1055,73 @@ impl App {
         )
     }
 
+    // ----- clipboard history -----
+
+    /// Starts or stops what the clipboard history needs, as the settings say.
+    fn apply_clipboard(&mut self) {
+        let settings = self.config.clipboard.clone();
+        let shortcut = if settings.enabled {
+            settings.hotkey.as_str()
+        } else {
+            ""
+        };
+        register_hotkey(self.controller, HOTKEY_CLIPBOARD, "clipboard", shortcut);
+        self.history.set_max(settings.max_items);
+        if settings.enabled && !self.clipboard_listening {
+            match unsafe { AddClipboardFormatListener(self.controller) } {
+                Ok(()) => self.clipboard_listening = true,
+                Err(e) => log::warn!("the clipboard history cannot listen: {e}"),
+            }
+        } else if !settings.enabled {
+            if std::mem::take(&mut self.clipboard_listening) {
+                let _ = unsafe { RemoveClipboardFormatListener(self.controller) };
+            }
+            // Turned off: what was kept is not kept any longer.
+            self.history.clear();
+        }
+    }
+
+    /// Something was copied: remember it, unless it is not text or was marked as private.
+    fn clipboard_changed(&mut self) {
+        if !self.config.clipboard.enabled {
+            return;
+        }
+        if let Some(text) = shell::clipboard::read_for_history(self.controller) {
+            self.history.push(&text, std::time::SystemTime::now());
+        }
+    }
+
+    /// The shortcut: opens the history, or closes it.
+    fn toggle_clipboard(&mut self) -> Result<()> {
+        if self.spotlight.is_open() {
+            self.spotlight.close(true);
+            return Ok(());
+        }
+        if !self.config.clipboard.enabled {
+            return Ok(());
+        }
+        let now = std::time::SystemTime::now();
+        let rows = self
+            .history
+            .items()
+            .iter()
+            .map(|clip| spotlight::engine::ClipRow {
+                title: clip_history::title(&clip.text, 44),
+                detail: clip_history::detail(clip, now),
+                text: clip.text.clone(),
+            })
+            .collect();
+        self.spotlight.show_clipboard(Some(rows));
+        self.open_spotlight()
+    }
+
     fn spotlight_event(&mut self, event: SpotlightEvent) -> Result<()> {
         match self.spotlight.handle(&self.gfx, event)? {
             Some(spotlight::Request::Run(command)) => self.run_spotlight_command(command),
+            Some(spotlight::Request::Paste) => {
+                self.soon(TIMER_PASTE, 150);
+                Ok(())
+            }
             None => Ok(()),
         }
     }
@@ -1051,6 +1141,11 @@ impl App {
             }
             Do::Settings => self.open_settings(),
             Do::Launchpad => self.toggle_launchpad(),
+            Do::ClipboardHistory => self.toggle_clipboard(),
+            Do::ClearClipboard => {
+                self.history.clear();
+                Ok(())
+            }
             Do::Quit => {
                 push(Command::Quit);
                 Ok(())
@@ -1243,6 +1338,11 @@ impl App {
             TIMER_PRESENCE => self.update_presence(),
             TIMER_DISPLAY => self.display_settled(),
             TIMER_CORNERS => self.corner_tick(),
+            TIMER_PASTE => {
+                log::info!("clipboard history: pressing Ctrl+V");
+                shell::keys::send("ctrl+v");
+                Ok(())
+            }
             TIMER_BAR_COLOR => {
                 let result = self.follow_window_color();
                 if std::mem::take(&mut self.recolor_again) {
@@ -1354,6 +1454,11 @@ impl App {
                 .and_then(|()| self.panel_system_changed()),
             Command::NetworkChanged => self.with_bar(MenuBar::network_changed),
             Command::MediaChanged => self.with_bar(MenuBar::media_changed),
+            Command::ClipboardChanged => {
+                self.clipboard_changed();
+                Ok(())
+            }
+            Command::ToggleClipboard => self.toggle_clipboard(),
             Command::BluetoothChanged(state) => {
                 self.with_bar(|bar, gfx| bar.bluetooth_changed(gfx, state))
             }
@@ -1705,6 +1810,7 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
     let overflow = Overflow::new(&gfx, theme)?;
     let settings = Settings::new(&gfx, controller, theme)?;
     let genie = Genie::start(&config.windows, animating_notice(controller));
+    let clipboard_max = config.clipboard.max_items;
     let mut app = App {
         controller,
         config,
@@ -1723,6 +1829,8 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
         dialog,
         launchpad,
         spotlight,
+        history: History::new(clipboard_max),
+        clipboard_listening: false,
         stack,
         dwell: Dwell::default(),
         corner_rects: Vec::new(),
@@ -1737,6 +1845,7 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
         gfx,
     };
     app.reload_custom_icons()?;
+    app.apply_clipboard();
     app.sync_bars()?;
     app.watch_corners();
     app.follow_foreground();

@@ -52,6 +52,7 @@ pub enum Setting {
     FolderClick,
     StackIcon,
     NowPlaying,
+    Clipboard,
     Previews,
     Peek,
     IconTheme,
@@ -81,6 +82,7 @@ impl Setting {
             Setting::Displays => ("general", "displays"),
             Setting::Spotlight => ("spotlight", "enabled"),
             Setting::SpotlightFiles => ("spotlight", "files"),
+            Setting::Clipboard => ("clipboard", "enabled"),
             Setting::Theme => ("appearance", "theme"),
             Setting::TransparencyEnabled => ("appearance", "transparency_enabled"),
             Setting::Transparency => ("appearance", "transparency"),
@@ -341,6 +343,12 @@ pub fn rows(page: Page, config: &Config, autostart: bool, themes: &[String]) -> 
                 "Spotlight files",
                 "Also find files and folders",
                 Toggle(config.spotlight.files),
+            ),
+            row(
+                Setting::Clipboard,
+                "Clipboard history",
+                "Remember what is copied, in memory only",
+                Toggle(config.clipboard.enabled),
             ),
         ],
         Page::Dock => vec![

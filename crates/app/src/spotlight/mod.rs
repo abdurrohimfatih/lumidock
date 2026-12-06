@@ -73,6 +73,8 @@ pub enum SpotlightEvent {
 /// What Spotlight needs the application to do.
 pub enum Request {
     Run(engine::Command),
+    /// What was chosen is on the clipboard and the focus is back where it was: press Ctrl+V.
+    Paste,
 }
 
 extern "system" fn spotlight_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -190,6 +192,7 @@ fn glyph(action: &Action) -> &'static str {
     match action {
         Action::Open(_) => "\u{E71D}",
         Action::OpenFile(_) => "\u{E8A5}",
+        Action::Paste(_) => "\u{E77F}",
         Action::Copy(_) => "\u{E8EF}",
         Action::Run(command) => match command {
             Do::Session(session::Action::Lock) => "\u{E72E}",
@@ -200,6 +203,8 @@ fn glyph(action: &Action) -> &'static str {
             Do::EmptyTrash => "\u{E74D}",
             Do::WindowsSettings | Do::Settings => "\u{E713}",
             Do::Launchpad => "\u{E71D}",
+            Do::ClipboardHistory => "\u{E77F}",
+            Do::ClearClipboard => "\u{E74D}",
             Do::Quit => "\u{E711}",
         },
     }
@@ -245,6 +250,8 @@ pub struct Spotlight {
     pointer: (f32, f32),
     /// `None` when files are not to be found; else the folders searched besides the usual.
     file_folders: Option<Vec<String>>,
+    /// The clipboard history, when the box is open as that and not as a search.
+    clips: Option<Vec<engine::ClipRow>>,
     /// What is in the folders searched for files, as of `indexed`.
     files: files::Index,
     indexed: Option<Instant>,
@@ -289,6 +296,7 @@ impl Spotlight {
             background_for: (0.0, 0.0),
             pointer: (-1.0, -1.0),
             file_folders: None,
+            clips: None,
             files: files::Index::default(),
             indexed: None,
             scan: None,
@@ -307,6 +315,11 @@ impl Spotlight {
     /// the next opening.
     pub fn find_files_in(&mut self, folders: Option<Vec<String>>) {
         self.file_folders = folders;
+    }
+
+    /// Makes the next opening the clipboard history, with these rows (`None`: an ordinary search).
+    pub fn show_clipboard(&mut self, rows: Option<Vec<engine::ClipRow>>) {
+        self.clips = rows;
     }
 
     /// Opens an empty box in the upper middle of `screen`.
@@ -346,15 +359,19 @@ impl Spotlight {
         self.layout = Layout::new(0, scale);
         self.list_visible();
 
-        self.refresh_files();
+        // A history needs neither the apps nor the files.
+        let searching = self.clips.is_none();
+        if searching {
+            self.refresh_files();
+        }
 
         // The list of apps is refreshed every time; the old one serves meanwhile.
-        if self.loader.is_none() {
+        if searching && self.loader.is_none() {
             self.loader = Loader::start(self.notify)
                 .inspect_err(|e| log::error!("no app loader for spotlight: {e}"))
                 .ok();
         }
-        if let Some(loader) = &self.loader {
+        if let Some(loader) = self.loader.as_ref().filter(|_| searching) {
             loader.send(Job::Scan);
         }
 
@@ -365,7 +382,12 @@ impl Spotlight {
             screen.top + (screen_height * 0.2) as i32,
         );
         self.window.set_theme(&theme)?;
-        self.render(gfx)?;
+        // The history has something to show before anything is typed.
+        if searching {
+            self.render(gfx)?;
+        } else {
+            self.search(gfx)?;
+        }
 
         if !self.open {
             self.previous = unsafe { GetForegroundWindow().0 as isize };
@@ -383,6 +405,7 @@ impl Spotlight {
 
     /// `restore` gives the focus back to whatever had it; not wanted when something was started.
     pub fn close(&mut self, restore: bool) {
+        self.clips = None;
         if !std::mem::take(&mut self.open) {
             return;
         }
@@ -495,6 +518,11 @@ impl Spotlight {
     }
 
     fn search(&mut self, gfx: &Gfx) -> Result<()> {
+        if let Some(rows) = &self.clips {
+            self.hits = engine::clipboard_hits(&self.query, rows);
+            self.selected = 0;
+            return self.render(gfx);
+        }
         let names: Vec<&str> = self
             .visible
             .iter()
@@ -609,7 +637,12 @@ impl Spotlight {
             ..query
         };
         let (text, color) = if self.query.is_empty() {
-            ("Spotlight Search".to_string(), with_alpha(theme.text, 120))
+            let hint = match &self.clips {
+                Some(rows) if rows.is_empty() => "Nothing copied yet",
+                Some(_) => "Clipboard History",
+                None => "Spotlight Search",
+            };
+            (hint.to_string(), with_alpha(theme.text, 120))
         } else {
             (format!("{}|", self.query), theme.text)
         };
@@ -770,8 +803,19 @@ impl Spotlight {
                 Ok(None)
             }
             Action::Run(command) => {
-                self.close(false);
+                // The history opens over the window it will paste into: give the focus back
+                // first, so that the next opening finds it.
+                self.close(command == engine::Command::ClipboardHistory);
                 Ok(Some(Request::Run(command)))
+            }
+            Action::Paste(text) => {
+                if let Err(e) = clipboard::set_text(self.window.hwnd(), &text) {
+                    log::warn!("could not put the clip on the clipboard: {e}");
+                    self.close(true);
+                    return Ok(None);
+                }
+                self.close(true);
+                Ok(Some(Request::Paste))
             }
         }
     }
