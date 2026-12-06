@@ -14,7 +14,7 @@ sits on the right of the bar, between the tray icons and the battery.
 | it is paused | the same with a pause sign, for one minute; after that it goes from the bar |
 | nothing plays, or the session has no title | no segment |
 | the pointer rests on it | the whole title and artist in a tooltip |
-| a click | opens the Control Center, which has the buttons for previous, play/pause and next |
+| a click | opens a small "Now Playing" panel (a page of the Control Center, `Page::Media`) with the title, the artist and the buttons for previous, play/pause and next; Esc or a click elsewhere closes it |
 
 Only the main bar has it, as with the other status icons. Turn it off in Settings > Menu Bar >
 Now playing, or with `now_playing = false` under `[menubar]`; the thread that looks for the
@@ -39,8 +39,8 @@ seconds and the log said `shown`; closing the player took it away within six sec
 
 ## Not done
 
-- Not tried with Spotify or a browser, only with Media Player (all use the same session).
-- Clicking opens the Control Center and not a small menu of its own; no scrolling text for a
+- Not tried with Spotify or a browser, only with Media Player (all use the same session). The click and the panel were tried once with a real click, with the song playing.
+- No scrolling text for a
   long title; no album picture; no `e2e` script (it would need a player to start).
 - Every two seconds it asks Windows, instead of listening for its events. It costs next to
   nothing, but a change shows up to two seconds late.

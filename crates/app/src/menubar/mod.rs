@@ -1171,7 +1171,7 @@ impl MenuBar {
             (Id::Volume, Button::Left) => Some(Page::Sound),
             (Id::Battery, Button::Left) => Some(Page::Battery),
             (Id::Bluetooth, Button::Left) => Some(Page::Bluetooth),
-            (Id::Media, Button::Left) => Some(Page::Overview),
+            (Id::Media, Button::Left) => Some(Page::Media),
             _ => None,
         };
         if let Some(page) = page {

@@ -310,6 +310,7 @@ impl Panel {
             Page::Wifi => &[Request::Wifi],
             Page::Bluetooth => &[Request::Bluetooth],
             Page::Display => &[Request::Brightness],
+            Page::Media => &[Request::Media],
             Page::Sound | Page::Battery => &[],
         };
         for request in wanted {

@@ -36,6 +36,8 @@ pub enum Page {
     Sound,
     Battery,
     Display,
+    /// The song that is playing, with its buttons; what the bar opens on a click.
+    Media,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -117,6 +119,24 @@ fn title(text: &str, switch: Option<(bool, Action)>) -> Widget<Action> {
         text: text.into(),
         switch,
     }
+}
+
+/// The song and its buttons, if something is playing.
+fn media_widget(state: &Snapshot) -> Option<Widget<Action>> {
+    let media = state.media.as_ref()?;
+    let title = if media.title.is_empty() {
+        "Media".to_string()
+    } else {
+        state.name("Song", 0, &media.title)
+    };
+    Some(Widget::Media {
+        title,
+        artist: state.name("Artist", 0, &media.artist),
+        playing: media.playing,
+        previous: Action::Media(MediaCommand::Previous),
+        toggle: Action::Media(MediaCommand::PlayPause),
+        next: Action::Media(MediaCommand::Next),
+    })
 }
 
 fn volume_slider(volume: Volume, open: Option<Action>) -> Widget<Action> {
@@ -229,21 +249,7 @@ fn overview(state: &Snapshot) -> Vec<Widget<Action>> {
     if let Some(volume) = state.volume {
         widgets.push(volume_slider(volume, Some(Action::Page(Page::Sound))));
     }
-    if let Some(media) = &state.media {
-        let title = if media.title.is_empty() {
-            "Media".to_string()
-        } else {
-            state.name("Song", 0, &media.title)
-        };
-        widgets.push(Widget::Media {
-            title,
-            artist: state.name("Artist", 0, &media.artist),
-            playing: media.playing,
-            previous: Action::Media(MediaCommand::Previous),
-            toggle: Action::Media(MediaCommand::PlayPause),
-            next: Action::Media(MediaCommand::Next),
-        });
-    }
+    widgets.extend(media_widget(state));
     widgets.push(Widget::Rounds(vec![
         Round {
             glyph: glyph::DISPLAY,
@@ -446,6 +452,15 @@ fn display(state: &Snapshot) -> Vec<Widget<Action>> {
     widgets
 }
 
+fn media_page(state: &Snapshot) -> Vec<Widget<Action>> {
+    let mut widgets = vec![title("Now Playing", None)];
+    match media_widget(state) {
+        Some(media) => widgets.push(media),
+        None => widgets.push(info("Nothing is playing", "")),
+    }
+    widgets
+}
+
 pub fn build(page: Page, state: &Snapshot) -> Vec<Widget<Action>> {
     match page {
         Page::Overview => overview(state),
@@ -454,6 +469,7 @@ pub fn build(page: Page, state: &Snapshot) -> Vec<Widget<Action>> {
         Page::Sound => sound(state),
         Page::Battery => battery(state),
         Page::Display => display(state),
+        Page::Media => media_page(state),
     }
 }
 
@@ -567,6 +583,33 @@ mod tests {
         for page in [Page::Overview, Page::Wifi] {
             assert!(!format!("{:?}", build(page, &state)).contains("\"secret-home\""));
         }
+    }
+
+    #[test]
+    fn the_media_page_is_the_song_and_its_buttons_or_says_nothing_plays() {
+        let mut state = Snapshot::default();
+        let page = build(Page::Media, &state);
+        assert!(matches!(page[0], Widget::Title { .. }));
+        assert!(
+            page.iter()
+                .any(|w| matches!(w, Widget::Row { label, .. } if label == "Nothing is playing"))
+        );
+        assert!(!page.iter().any(|w| matches!(w, Widget::Media { .. })));
+
+        state.media = Some(Media {
+            title: "Blue".into(),
+            artist: "Joni".into(),
+            playing: true,
+        });
+        let page = build(Page::Media, &state);
+        assert_eq!(page.len(), 2);
+        assert!(matches!(page[1], Widget::Media { playing: true, .. }));
+        // The overview still carries the same widget.
+        assert!(
+            build(Page::Overview, &state)
+                .iter()
+                .any(|w| matches!(w, Widget::Media { .. }))
+        );
     }
 
     #[test]

@@ -102,7 +102,7 @@ it in Explorer; the right-click menu of the folder has both. The icon of the fol
 [docs/STAGE11.md](docs/STAGE11.md).
 
 Now playing: the song that Windows says is playing shows in the menu bar (`Title — Artist`, with a
-note); a click opens the Control Center, which has its buttons. Turn it off in Settings > Menu Bar
+note); a click opens a small panel with the song and its buttons (previous, play/pause, next). Turn it off in Settings > Menu Bar
 > Now playing or with `now_playing = false` under `[menubar]`. See [docs/STAGE12.md](docs/STAGE12.md).
 
 Quit: logo menu > Quit lumidock, or `Ctrl+Alt+Shift+Q`, or `lumidock.exe --quit`.
