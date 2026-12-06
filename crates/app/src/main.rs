@@ -14,7 +14,6 @@
 #![windows_subsystem = "windows"]
 
 mod app;
-mod clip_history;
 mod crash;
 mod corners;
 mod dialog;

@@ -30,10 +30,6 @@ pub enum Command {
     /// Lumidock's own settings window.
     Settings,
     Launchpad,
-    /// Opens the list of what was copied lately.
-    ClipboardHistory,
-    /// Forgets all of it.
-    ClearClipboard,
     Quit,
 }
 
@@ -60,11 +56,6 @@ const COMMANDS: &[(Command, &[&str])] = &[
     (Command::WindowsSettings, &["Windows Settings"]),
     (Command::Settings, &["Lumidock Settings", "Preferences"]),
     (Command::Launchpad, &["Launchpad"]),
-    (
-        Command::ClipboardHistory,
-        &["Clipboard History", "Clipboard", "Paste History"],
-    ),
-    (Command::ClearClipboard, &["Clear Clipboard History"]),
     (Command::Quit, &["Quit Lumidock"]),
 ];
 
@@ -76,8 +67,6 @@ pub enum Action {
     /// Puts this text on the clipboard.
     Copy(String),
     Run(Command),
-    /// Puts this text on the clipboard and presses Ctrl+V in the window that had the focus.
-    Paste(String),
     /// Opens this file or folder.
     OpenFile(String),
 }
@@ -88,32 +77,6 @@ pub struct Hit {
     /// The line under the title.
     pub detail: String,
     pub action: Action,
-}
-
-/// One thing copied lately, as the list of the clipboard history shows it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ClipRow {
-    pub title: String,
-    pub detail: String,
-    pub text: String,
-}
-
-/// The rows of the clipboard history that fit `query` (all of them if it is empty: every word
-/// of the query must be somewhere in the text), newest first as given, at most [`MAX_HITS`].
-pub fn clipboard_hits(query: &str, rows: &[ClipRow]) -> Vec<Hit> {
-    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
-    rows.iter()
-        .filter(|row| {
-            let text = row.text.to_lowercase();
-            words.iter().all(|word| text.contains(word.as_str()))
-        })
-        .take(MAX_HITS)
-        .map(|row| Hit {
-            title: row.title.clone(),
-            detail: row.detail.clone(),
-            action: Action::Paste(row.text.clone()),
-        })
-        .collect()
 }
 
 /// Where a name in the list that is searched leads.
@@ -361,57 +324,6 @@ mod tests {
         // Two letters are enough.
         assert!(matches!(find("sl", &[])[0].action, Action::Run(_)));
         assert!(matches!(find("qu", &[])[0].action, Action::Run(_)));
-    }
-
-    fn rows(texts: &[&str]) -> Vec<ClipRow> {
-        texts
-            .iter()
-            .map(|t| ClipRow {
-                title: t.to_string(),
-                detail: "now".into(),
-                text: t.to_string(),
-            })
-            .collect()
-    }
-
-    #[test]
-    fn the_clipboard_list_shows_everything_for_nothing_typed_newest_first() {
-        let hits = clipboard_hits("", &rows(&["newest", "older", "oldest"]));
-        let titles: Vec<&str> = hits.iter().map(|h| h.title.as_str()).collect();
-        assert_eq!(titles, ["newest", "older", "oldest"]);
-        assert_eq!(hits[0].action, Action::Paste("newest".into()));
-    }
-
-    #[test]
-    fn the_clipboard_list_keeps_what_has_every_word_in_any_case() {
-        let all = rows(&["Invoice 2024 for Sam", "invoice 2023", "meeting notes"]);
-        let titles = |query: &str| -> Vec<String> {
-            clipboard_hits(query, &all)
-                .into_iter()
-                .map(|h| h.title)
-                .collect()
-        };
-        assert_eq!(titles("INVOICE"), ["Invoice 2024 for Sam", "invoice 2023"]);
-        assert_eq!(titles("invoice sam"), ["Invoice 2024 for Sam"]);
-        assert!(titles("zzz").is_empty());
-    }
-
-    #[test]
-    fn the_clipboard_list_has_at_most_eight_rows() {
-        let many: Vec<String> = (0..30).map(|i| format!("clip {i}")).collect();
-        let many: Vec<&str> = many.iter().map(String::as_str).collect();
-        assert_eq!(clipboard_hits("", &rows(&many)).len(), MAX_HITS);
-    }
-
-    #[test]
-    fn the_clipboard_commands_answer_to_their_names() {
-        let command = |query: &str| match find(query, &[])[0].action {
-            Action::Run(command) => command,
-            _ => panic!("{query} is not a command"),
-        };
-        assert_eq!(command("clipboard"), Command::ClipboardHistory);
-        assert_eq!(command("paste hist"), Command::ClipboardHistory);
-        assert_eq!(command("clear clip"), Command::ClearClipboard);
     }
 
     #[test]

@@ -93,16 +93,6 @@ files = true
 # Folder tambahan yang dicari, mis. ['D:\Kerja']
 folders = []
 
-[clipboard]
-# Riwayat teks yang disalin, dibuka dengan shortcut atau perintah "Clipboard History" di
-# Spotlight; Enter menempelkannya. Hanya disimpan di memori (tidak ke disk), hilang saat
-# lumidock ditutup, dan salinan dari pengelola kata sandi dilewati
-enabled = true
-# Shortcut global; kosongkan untuk mematikan
-hotkey = "ctrl+alt+v"
-# Jumlah salinan yang diingat (5 sampai 200)
-max_items = 30
-
 [hotcorners]
 # Aksi saat kursor menetap di sudut layar: "none", "task_view", "desktop", "launchpad",
 # atau "spotlight". Tidak aktif selama tidak ada yang diatur
@@ -137,7 +127,6 @@ pub struct Config {
     pub menubar: MenuBar,
     pub launchpad: Launchpad,
     pub spotlight: Spotlight,
-    pub clipboard: Clipboard,
     pub hotcorners: HotCorners,
     pub windows: Windows,
 }
@@ -455,27 +444,6 @@ impl Default for Spotlight {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Clipboard {
-    /// Remember what is copied, to paste it again.
-    pub enabled: bool,
-    /// Global shortcut that opens the history; empty for none.
-    pub hotkey: String,
-    /// How many copies are remembered.
-    pub max_items: usize,
-}
-
-impl Default for Clipboard {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            hotkey: "ctrl+alt+v".into(),
-            max_items: 30,
-        }
-    }
-}
-
 /// The menu bar takes the colour of the window under it when its `color` is `window`.
 pub fn follows_window(color: &str) -> bool {
     color.trim().eq_ignore_ascii_case("window")
@@ -754,30 +722,6 @@ folder_click = \"fan\""
         let custom = parse("[spotlight]\nfiles = false\nfolders = ['D:\\Work']").unwrap();
         assert!(!custom.spotlight.files);
         assert_eq!(custom.spotlight.folders, ["D:\\Work"]);
-    }
-
-    #[test]
-    fn the_clipboard_history_is_on_with_thirty_items_unless_told_otherwise() {
-        let clipboard = parse("").unwrap().clipboard;
-        assert!(clipboard.enabled);
-        assert_eq!(clipboard.hotkey, "ctrl+alt+v");
-        assert_eq!(clipboard.max_items, 30);
-        let off = parse(
-            "[clipboard]
-enabled = false
-hotkey = \"\"
-max_items = 10",
-        )
-        .unwrap();
-        assert!(!off.clipboard.enabled);
-        assert_eq!(off.clipboard.max_items, 10);
-        assert!(
-            parse(
-                "[clipboard]
-nope = 1"
-            )
-            .is_err()
-        );
     }
 
     #[test]
