@@ -119,6 +119,11 @@ fn badged(mut widget: Widget<Action>, symbol: Symbol) -> Widget<Action> {
     widget
 }
 
+/// A row that opens a page of the Windows settings.
+fn settings_row(label: &str, page: &'static str) -> Widget<Action> {
+    badged(row(label, "", Action::Settings(page)), Symbol::Gear)
+}
+
 fn info(label: impl Into<String>, detail: impl Into<String>) -> Widget<Action> {
     Widget::Row {
         label: label.into(),
@@ -299,11 +304,7 @@ fn wifi(state: &Snapshot) -> Vec<Widget<Action>> {
         _ if wifi.on == Some(false) => widgets.push(info("Wi-Fi is off", "")),
         Err(WifiError::NeedsLocation) => widgets.extend([
             info("Networks need Location access", ""),
-            row(
-                "Open Location Settings…",
-                "",
-                Action::Settings(LOCATION_SETTINGS),
-            ),
+            settings_row("Open Location Settings…", LOCATION_SETTINGS),
         ]),
         Err(WifiError::NoAdapter) => widgets.push(info("No Wi-Fi adapter", "")),
         Err(WifiError::Failed(code)) => {
@@ -339,7 +340,7 @@ fn wifi(state: &Snapshot) -> Vec<Widget<Action>> {
         }
     }
     widgets.push(Widget::Section(String::new()));
-    widgets.push(row("Wi-Fi Settings…", "", Action::Settings(WIFI_SETTINGS)));
+    widgets.push(settings_row("Wi-Fi Settings…", WIFI_SETTINGS));
     widgets
 }
 
@@ -368,11 +369,7 @@ fn bluetooth(state: &Snapshot) -> Vec<Widget<Action>> {
         }
     }
     widgets.push(Widget::Section(String::new()));
-    widgets.push(row(
-        "Bluetooth Settings…",
-        "",
-        Action::Settings(BLUETOOTH_SETTINGS),
-    ));
+    widgets.push(settings_row("Bluetooth Settings…", BLUETOOTH_SETTINGS));
     widgets
 }
 
@@ -414,11 +411,7 @@ fn sound(state: &Snapshot) -> Vec<Widget<Action>> {
         );
     }
     widgets.push(Widget::Section(String::new()));
-    widgets.push(row(
-        "Sound Settings…",
-        "",
-        Action::Settings("ms-settings:sound"),
-    ));
+    widgets.push(settings_row("Sound Settings…", "ms-settings:sound"));
     widgets
 }
 
@@ -455,11 +448,7 @@ fn battery(state: &Snapshot) -> Vec<Widget<Action>> {
         None => widgets.push(info("This PC has no battery", "")),
     }
     widgets.push(Widget::Section(String::new()));
-    widgets.push(row(
-        "Power & Battery Settings…",
-        "",
-        Action::Settings("ms-settings:powersleep"),
-    ));
+    widgets.push(settings_row("Power & Battery Settings…", "ms-settings:powersleep"));
     widgets
 }
 
@@ -491,11 +480,7 @@ fn display(state: &Snapshot) -> Vec<Widget<Action>> {
         ),
     ]);
     widgets.push(Widget::Section(String::new()));
-    widgets.push(row(
-        "Display Settings…",
-        "",
-        Action::Settings("ms-settings:display"),
-    ));
+    widgets.push(settings_row("Display Settings…", "ms-settings:display"));
     widgets
 }
 
