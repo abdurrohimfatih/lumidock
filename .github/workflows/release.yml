@@ -48,5 +48,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Written notes if the repository has them for this tag, else the generated ones.
+          $notes = "docs/releases/${{ github.ref_name }}.md"
+          $how = if (Test-Path $notes) { @('--notes-file', $notes) } else { '--generate-notes' }
           gh release create '${{ github.ref_name }}' '${{ steps.pack.outputs.zip }}' `
-            --title '${{ github.ref_name }}' --generate-notes
+            --title '${{ github.ref_name }}' @how
