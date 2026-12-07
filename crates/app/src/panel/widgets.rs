@@ -54,6 +54,8 @@ pub enum Widget<A> {
         label: String,
         detail: String,
         checked: bool,
+        /// Small pictures at the right end, after the detail.
+        marks: Vec<Symbol>,
         action: Option<A>,
     },
     Media {
@@ -313,6 +315,7 @@ mod tests {
             label: action.into(),
             detail: String::new(),
             checked: false,
+            marks: Vec::new(),
             action: Some(action.into()),
         }
     }

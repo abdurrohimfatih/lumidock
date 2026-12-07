@@ -791,6 +791,7 @@ impl Panel {
                 label,
                 detail,
                 checked,
+                marks,
                 action,
             } => {
                 let gutter = self.px(18.0);
@@ -804,11 +805,27 @@ impl Panel {
                         Align::Left,
                     )?;
                 }
+                // The marks take the right end; the detail sits before them.
+                let mark_side = 13.0;
+                let mut mark_width = 0.0;
+                for symbol in marks.iter().rev() {
+                    let side = self.px(mark_side).round();
+                    let wide = symbol.width(side);
+                    let at = Rect {
+                        x: area.x + area.width - pad - mark_width - wide,
+                        y: area.y,
+                        width: wide,
+                        height: area.height,
+                    };
+                    self.write_symbol(gfx, *symbol, mark_side, faint, at, Align::Left)?;
+                    mark_width += wide + self.px(6.0);
+                }
                 let detail_width = if detail.is_empty() {
                     0.0
                 } else {
                     self.px(96.0)
                 };
+                let right_edge = area.x + area.width - mark_width;
                 let x = area.x + pad + gutter;
                 let color = if action.is_some() { ink } else { faint };
                 self.write(
@@ -819,7 +836,7 @@ impl Panel {
                     rect(
                         x,
                         area.y,
-                        area.x + area.width - pad - x - detail_width,
+                        right_edge - pad - x - detail_width,
                         area.height,
                     ),
                     Align::Left,
@@ -830,7 +847,7 @@ impl Panel {
                     text(11.0, false),
                     faint,
                     rect(
-                        area.x + area.width - pad - detail_width,
+                        right_edge - pad - detail_width,
                         area.y,
                         detail_width,
                         area.height,

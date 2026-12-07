@@ -7,6 +7,8 @@ use system::power::Battery;
 use system::wifi::WifiError;
 use system::worker::{Bluetooth, Wifi};
 
+use ui::symbol::Symbol;
+
 use super::widgets::{Round, SliderId, Tile, Widget};
 
 pub mod glyph {
@@ -103,6 +105,7 @@ fn row(label: impl Into<String>, detail: impl Into<String>, action: Action) -> W
         label: label.into(),
         detail: detail.into(),
         checked: false,
+        marks: Vec::new(),
         action: Some(action),
     }
 }
@@ -112,6 +115,7 @@ fn info(label: impl Into<String>, detail: impl Into<String>) -> Widget<Action> {
         label: label.into(),
         detail: detail.into(),
         checked: false,
+        marks: Vec::new(),
         action: None,
     }
 }
@@ -303,11 +307,21 @@ fn wifi(state: &Snapshot) -> Vec<Widget<Action>> {
                     (Some(profile), false) => Action::Connect(profile.clone()),
                     (None, false) => Action::Settings(WIFI_FLYOUT),
                 };
-                let lock = if network.secured { "🔒 " } else { "" };
+                let mut marks = Vec::new();
+                if network.secured {
+                    marks.push(Symbol::Lock);
+                }
+                marks.push(Symbol::Wifi(match network.signal {
+                    75.. => 3,
+                    50..=74 => 2,
+                    25..=49 => 1,
+                    _ => 0,
+                }));
                 widgets.push(Widget::Row {
                     label: state.name("Network", index, &network.name),
-                    detail: format!("{lock}{}%", network.signal),
+                    detail: String::new(),
                     checked: network.connected,
+                    marks,
                     action: Some(action),
                 });
             }
@@ -335,6 +349,7 @@ fn bluetooth(state: &Snapshot) -> Vec<Widget<Action>> {
                     label: state.name("Device", index, &device.name),
                     detail: if device.connected { "Connected" } else { "" }.into(),
                     checked: device.connected,
+                    marks: Vec::new(),
                     action: Some(Action::Settings(BLUETOOTH_SETTINGS)),
                 });
             }
@@ -373,6 +388,7 @@ fn sound(state: &Snapshot) -> Vec<Widget<Action>> {
                     label: state.name("Output", index, &output.name),
                     detail: String::new(),
                     checked: output.current,
+                    marks: Vec::new(),
                     action: Some(Action::Output(output.id.clone())),
                 }),
         );
