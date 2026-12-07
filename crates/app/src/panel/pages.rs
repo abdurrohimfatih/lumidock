@@ -111,6 +111,14 @@ fn row(label: impl Into<String>, detail: impl Into<String>, action: Action) -> W
     }
 }
 
+/// `widget`, a row, with a round picture before its label.
+fn badged(mut widget: Widget<Action>, symbol: Symbol) -> Widget<Action> {
+    if let Widget::Row { badge, .. } = &mut widget {
+        *badge = Some(symbol);
+    }
+    widget
+}
+
 fn info(label: impl Into<String>, detail: impl Into<String>) -> Widget<Action> {
     Widget::Row {
         label: label.into(),
@@ -432,10 +440,16 @@ fn battery(state: &Snapshot) -> Vec<Widget<Action>> {
                 (true, false) => "Power adapter",
                 (false, _) => "Battery",
             };
-            widgets.push(info("Charge", format!("{}%", battery.percent)));
-            widgets.push(info("Power source", source));
+            widgets.push(badged(
+                info("Charge", format!("{}%", battery.percent)),
+                Symbol::Battery(battery.percent, battery.charging),
+            ));
+            widgets.push(badged(info("Power source", source), Symbol::Bolt));
             if let Some(seconds) = state.remaining.filter(|_| !battery.plugged_in) {
-                widgets.push(info("Time remaining", duration_text(seconds)));
+                widgets.push(badged(
+                    info("Time remaining", duration_text(seconds)),
+                    Symbol::Clock,
+                ));
             }
         }
         None => widgets.push(info("This PC has no battery", "")),

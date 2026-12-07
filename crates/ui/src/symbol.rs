@@ -63,6 +63,8 @@ pub enum Symbol {
     Document,
     Copy,
     Trash,
+    Bolt,
+    Clock,
 }
 
 impl Symbol {
@@ -102,7 +104,9 @@ impl Symbol {
             | Self::Grid
             | Self::Document
             | Self::Copy
-            | Self::Trash => 1.0,
+            | Self::Trash
+            | Self::Bolt
+            | Self::Clock => 1.0,
         }
     }
 
@@ -704,6 +708,30 @@ impl Gfx {
                     false,
                 )
             }
+            Symbol::Bolt => {
+                let bolt = [polyline(
+                    &[
+                        (0.58, 0.06),
+                        (0.22, 0.56),
+                        (0.46, 0.56),
+                        (0.4, 0.94),
+                        (0.78, 0.4),
+                        (0.54, 0.4),
+                    ],
+                    true,
+                )];
+                self.fill(pen, &bolt, &pen.ink)?;
+                self.stroke(pen, &bolt, 0.04, false)
+            }
+            Symbol::Clock => self.stroke(
+                pen,
+                &[
+                    circle(0.5, 0.5, 0.4),
+                    polyline(&[(0.5, 0.26), (0.5, 0.5), (0.68, 0.6)], false),
+                ],
+                0.08,
+                false,
+            ),
             Symbol::Gear => {
                 self.stroke(pen, &[circle(0.5, 0.5, 0.28)], 0.1, false)?;
                 let teeth: Vec<Figure> = (0..8)
