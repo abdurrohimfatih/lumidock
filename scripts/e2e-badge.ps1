@@ -1,5 +1,5 @@
 # Badges: a window that flashes to ask for attention gets a red dot on its Dock icon, and the dot
-# goes when the window comes to the front. With `badges = false` there is no dot.
+# goes when the window comes to the front; the icon hops for a few seconds when it asks. With `badges = false` there is no dot.
 # It runs lumidock on a configuration of its own (APPDATA and LOCALAPPDATA point to a temporary
 # folder), so config.toml and dock.toml are not touched. It opens two windows of its own and
 # looks at the pixels of the Dock; it does not move the pointer or type.
@@ -32,6 +32,24 @@ public static class Bd {
     public static void ToFront(IntPtr h) {
         keybd_event(0x12, 0, 0, UIntPtr.Zero); keybd_event(0x12, 0, 2, UIntPtr.Zero);
         SetForegroundWindow(h);
+    }
+    // The highest row of the area that has the red of the badge, or -1.
+    public static int RedTop(int x, int y, int w, int h) {
+        using (var bmp = new Bitmap(w, h))
+        {
+            using (var g = Graphics.FromImage(bmp)) g.CopyFromScreen(x, y, 0, 0, bmp.Size);
+            var d = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            var bytes = new byte[d.Stride * h];
+            Marshal.Copy(d.Scan0, bytes, 0, bytes.Length);
+            bmp.UnlockBits(d);
+            for (int row = 0; row < h; row++)
+                for (int col = 0; col < w; col++) {
+                    int i = row * d.Stride + col * 4;
+                    int b = bytes[i], gr = bytes[i + 1], r = bytes[i + 2];
+                    if (r > 235 && gr > 35 && gr < 85 && b > 25 && b < 75) return row;
+                }
+            return -1;
+        }
     }
     // How many pixels of the area are the red of the badge.
     public static int Reds(int x, int y, int w, int h) {
@@ -85,6 +103,12 @@ function Get-Reds {
     [Bd]::Reds($dock[0], $dock[1], $dock[2] - $dock[0], $dock[3] - $dock[1])
 }
 
+# How high the red dot sits now in the Dock window: it hops while an app asks for attention.
+function Get-RedTop {
+    $dock = [Bd]::RectOf('Lumidock.Dock')
+    [Bd]::RedTop($dock[0], $dock[1], $dock[2] - $dock[0], $dock[3] - $dock[1])
+}
+
 if (Get-Process lumidock -ErrorAction SilentlyContinue) { throw 'lumidock is already running; quit it first' }
 if (Get-Process dock_64 -ErrorAction SilentlyContinue) { throw 'Another dock is running; quit it first' }
 
@@ -112,6 +136,12 @@ try {
     '1. a window that flashes gets a red dot'
     [Bd]::FlashUntilSeen($a.Handle)
     Assert-That 'the dot shows' (Wait-For { (Get-Reds) - $base -gt 20 } 4)
+    $tops = @(); for ($i = 0; $i -lt 24; $i++) { $tops += Get-RedTop; Wait-Pumping 0.1 }
+    $seen = $tops | Where-Object { $_ -ge 0 }
+    Assert-That 'the icon hops while it asks' (($seen | Measure-Object -Maximum -Minimum | ForEach-Object { $_.Maximum - $_.Minimum }) -ge 8)
+    Wait-Pumping 2
+    $still = @(); for ($i = 0; $i -lt 6; $i++) { $still += Get-RedTop; Wait-Pumping 0.15 }
+    Assert-That 'it stops hopping and the dot stays' (($still | Select-Object -Unique).Count -eq 1 -and $still[0] -ge 0)
 
     '2. the dot goes when the window comes to the front'
     [Bd]::ToFront($a.Handle)

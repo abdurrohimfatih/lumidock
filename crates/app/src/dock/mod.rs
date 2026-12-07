@@ -94,6 +94,8 @@ const SETTLE_MS: u32 = 240;
 const LAUNCH_POLL_MS: u32 = 400;
 /// An app that shows no window within this time stops bouncing.
 const LAUNCH_PATIENCE: Duration = Duration::from_secs(8);
+/// How long an app that asks for attention hops: a few hops, then the dot stays.
+const ATTENTION_HOPS: Duration = Duration::from_millis(3300);
 const WM_MOUSELEAVE: u32 = 0x02A3;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -402,6 +404,8 @@ pub struct Dock {
     press: Option<Press>,
     presence: Presence,
     launching: HashMap<Key, Instant>,
+    /// Apps that hop to ask for attention, and until when.
+    calling: HashMap<Key, Instant>,
     trash_empty: bool,
     show_launchpad: bool,
     preview: Preview,
@@ -552,6 +556,7 @@ impl Dock {
             press: None,
             presence: Presence::Shown,
             launching: HashMap::new(),
+            calling: HashMap::new(),
             trash_empty: recycle::is_empty(),
         };
         dock.rebuild(gfx)?;
@@ -861,7 +866,8 @@ impl Dock {
             view.set_badge(brush)?;
             view.set_bouncing(
                 gfx,
-                self.launching.contains_key(&entry.key).then_some(height),
+                (self.launching.contains_key(&entry.key) || self.calling.contains_key(&entry.key))
+                    .then_some(height),
             )?;
         }
         Ok(())
@@ -1846,7 +1852,7 @@ impl Dock {
                     - self.label_height()
                     - 2.0,
             )
-        } else if !self.launching.is_empty() {
+        } else if !self.launching.is_empty() || !self.calling.is_empty() {
             // Room for the bounce.
             rows(
                 resting.left,
@@ -2436,12 +2442,27 @@ impl Dock {
         if window == tasks::foreground() || !self.attention.insert(window) {
             return Ok(());
         }
+        if self.settings.badges
+            && let Some(entry) = self
+                .items
+                .iter()
+                .find(|i| i.windows.iter().any(|w| w.hwnd == window))
+        {
+            self.calling
+                .insert(entry.key.clone(), Instant::now() + ATTENTION_HOPS);
+            self.start_timer(TIMER_LAUNCH, LAUNCH_POLL_MS);
+        }
         self.update_indicators(gfx)
     }
 
     /// The window came to the front: whatever it asked for, it has it.
     pub fn attended(&mut self, gfx: &Gfx, window: isize) -> Result<()> {
         if self.attention.remove(&window) {
+            self.calling.retain(|key, _| {
+                self.items.iter().any(|i| {
+                    i.key == *key && i.windows.iter().any(|w| self.attention.contains(&w.hwnd))
+                })
+            });
             self.update_indicators(gfx)?;
         }
         Ok(())
@@ -2451,8 +2472,9 @@ impl Dock {
     pub fn check_launches(&mut self, gfx: &Gfx) -> Result<()> {
         let now = Instant::now();
         self.launching.retain(|_, deadline| *deadline > now);
+        self.calling.retain(|_, deadline| *deadline > now);
         self.update_indicators(gfx)?;
-        if self.launching.is_empty() {
+        if self.launching.is_empty() && self.calling.is_empty() {
             self.stop_timer(TIMER_LAUNCH);
             self.settle_later();
         }

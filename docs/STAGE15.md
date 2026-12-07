@@ -151,3 +151,15 @@ The app has to be found in the apps folder first: by its pin, if it came from La
 the pin or the windows carry. An app with no Start menu entry (a program that was only run once)
 shows none of these. Checked on screen with the real Dock (Brave: Uninstall, Unpin from Start); not
 carried out, as that changes the system.
+
+## The icon hops when an app asks for attention
+
+An app that flashes (the red dot above) also hops for a few seconds (about five hops, 3.3 s), the
+way an app being opened does, and then the dot stays until the window is looked at. It uses the
+launch bounce (`View::set_bouncing`), kept apart from it (`calling`, not `launching`) since an app that
+asks has windows and a launching one has none. Coming to the front ends it at once. It follows the
+"Badges in the Dock" setting; with that off there is neither dot nor hop. A window in front, and an app
+in a Dock that is tucked away, do not hop.
+
+`scripts\e2e-badge.ps1` checks it: the dot's height varies while the app asks, then is still. (The
+run needs the screen on and unlocked: it reads pixels.)

@@ -105,7 +105,9 @@ mod tests {
         assert_eq!(private_window("msedge").unwrap().args, "--inprivate");
         assert_eq!(private_window("firefox").unwrap().args, "-private-window");
         assert!(private_window("notepad").is_none());
-        assert!(is_web_app_launch("--profile-directory=\"Profile 2\" --app-id=abc"));
+        assert!(is_web_app_launch(
+            "--profile-directory=\"Profile 2\" --app-id=abc"
+        ));
         assert!(is_web_app_launch("--APP=https://example.com"));
         assert!(!is_web_app_launch("--profile-directory=\"Profile 2\""));
         assert!(!is_web_app_launch(""));
