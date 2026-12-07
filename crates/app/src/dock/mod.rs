@@ -19,6 +19,7 @@ use common::config::{self, AutoHide, FolderClick};
 use common::custom_icons::{self, CustomIcons};
 use common::dock_file::{self, AppPin, DockFile, Pin, StackSort, StackView};
 use shell::appbar::{Edge, Strip};
+use shell::appmenu;
 use shell::apps::{self, APPS_FOLDER, RECYCLE_BIN};
 use shell::downloads;
 use shell::icon_theme::IconTheme;
@@ -263,6 +264,8 @@ enum Action {
     /// Start the app again with these arguments: a browser's private window.
     Task(&'static str),
     Elevated,
+    /// An entry of the menu Windows gives the app in the Start menu (by its place in the list).
+    Verb(usize),
     Keep,
     Remove,
     Reveal,
@@ -289,6 +292,12 @@ enum Action {
     Quit,
 }
 
+/// The app whose Start menu entries the menu shows, and the verbs of those entries in order.
+struct Native {
+    id: String,
+    verbs: Vec<String>,
+}
+
 /// A menu the dock wants shown.
 pub struct Request {
     pub menu: Menu<()>,
@@ -298,6 +307,8 @@ pub struct Request {
 /// What the open menu's choices mean.
 struct Pending {
     actions: Menu<Action>,
+    /// What Windows offered for the app, to carry out the entry chosen.
+    native: Option<Native>,
     /// The item it was opened on.
     key: Option<Key>,
     x: f32,
@@ -2477,8 +2488,9 @@ impl Dock {
         Ok(())
     }
 
-    fn menu_entries(&self, index: Option<usize>) -> Menu<Action> {
+    fn menu_entries(&self, index: Option<usize>) -> (Menu<Action>, Option<Native>) {
         let mut menu = Menu::new();
+        let mut native = None;
         let Some(entry) = index.map(|i| &self.items[i]) else {
             menu.item("Add Separator", Action::AddSeparator);
             menu.separator();
@@ -2491,7 +2503,7 @@ impl Dock {
                 true,
                 Some(Action::Quit),
             );
-            return menu;
+            return (menu, None);
         };
         match entry.kind {
             Kind::Launchpad => {
@@ -2568,6 +2580,19 @@ impl Dock {
                     menu.item("Run as Administrator", Action::Elevated);
                 }
                 menu.item("Show File Location", Action::Reveal);
+                if let Some(index) = index
+                    && let Some((id, entries)) = self.start_menu_entries(index)
+                {
+                    menu.separator();
+                    for (position, entry) in entries.iter().enumerate() {
+                        menu.item(entry.label.clone(), Action::Verb(position));
+                    }
+                    native = Some(Native {
+                        id,
+                        verbs: entries.into_iter().map(|e| e.verb).collect(),
+                    });
+                    menu.separator();
+                }
                 menu.item("Change Icon…", Action::ChangeIcon);
                 if let Some(index) = index
                     && self.custom_icons.has(&self.icon_keys(index))
@@ -2599,7 +2624,38 @@ impl Dock {
                 }
             }
         }
-        menu
+        (menu, native)
+    }
+
+    /// What Windows offers for the app in the Start menu (Uninstall, Pin to Start, whatever the
+    /// app adds), beyond what this menu has itself, with the app's id in the apps folder.
+    fn start_menu_entries(&self, index: usize) -> Option<(String, Vec<appmenu::Entry>)> {
+        let pin = self.app_pin(index);
+        // The dock has its own for these: the folder of the program, and a new window.
+        let wanted = |id: String| {
+            let entries: Vec<_> = appmenu::entries(&id)
+                .into_iter()
+                .filter(|e| {
+                    !["OpenFileLocation", "OpenNewWindow"]
+                        .iter()
+                        .any(|v| v.eq_ignore_ascii_case(&e.verb))
+                })
+                .collect();
+            (!entries.is_empty()).then_some((id, entries))
+        };
+        pin.and_then(|p| p.target.strip_prefix(APPS_FOLDER).map(str::to_string))
+            .and_then(&wanted)
+            // Most apps are known by the program they start.
+            .or_else(|| {
+                self.exe_path(index)
+                    .and_then(|exe| appmenu::id_for_exe(&exe))
+                    .and_then(&wanted)
+            })
+            .or_else(|| {
+                let ids = pin.into_iter().flat_map(|p| p.ids.iter().cloned());
+                let aumids = self.items[index].windows.iter().filter_map(|w| w.aumid.clone());
+                ids.chain(aumids).find_map(&wanted)
+            })
     }
 
     fn menu(&mut self, x: f32, y: f32) -> Option<Request> {
@@ -2608,7 +2664,7 @@ impl Dock {
         }
         self.close_preview();
         let hit = self.hit(x, y);
-        let actions = self.menu_entries(hit);
+        let (actions, native) = self.menu_entries(hit);
         let mut shown = Menu::new();
         shown.entries = actions.entries.clone();
         // Above the icon under the pointer, or above the glass.
@@ -2624,6 +2680,7 @@ impl Dock {
         self.hide_label();
         self.menu = Some(Pending {
             actions,
+            native,
             key: hit.map(|i| self.items[i].key.clone()),
             x,
         });
@@ -2648,13 +2705,27 @@ impl Dock {
             let index = pending
                 .key
                 .and_then(|key| self.items.iter().position(|i| i.key == key));
-            self.perform(gfx, action, index, pending.x)?;
+            self.perform(gfx, action, index, pending.x, pending.native.as_ref())?;
         }
         self.check_pointer()
     }
 
-    fn perform(&mut self, gfx: &Gfx, action: Action, index: Option<usize>, x: f32) -> Result<()> {
+    fn perform(
+        &mut self,
+        gfx: &Gfx,
+        action: Action,
+        index: Option<usize>,
+        x: f32,
+        native: Option<&Native>,
+    ) -> Result<()> {
         match action {
+            Action::Verb(position) => {
+                if let Some(native) = native
+                    && let Some(verb) = native.verbs.get(position)
+                {
+                    appmenu::invoke(self.owner, &native.id, verb);
+                }
+            }
             Action::Activate(window) => tasks::activate(window),
             Action::Quit => push(Command::Quit),
             Action::EditConfig => push(Command::OpenSettings),

@@ -59,7 +59,7 @@ Recycle Bin. `icon_theme` is empty by default, so a theme has to be chosen.
 
 Launchpad: right-click an app for what the Start menu offers for it: Open file location, Open new window,
 Uninstall, Pin to Start (as Windows lists them for that app), besides Open, Run as Administrator, Keep in
-Dock and Change Icon. See [docs/STAGE15.md](docs/STAGE15.md).
+Dock and Change Icon. The Dock menu of an app has Uninstall and Pin to Start the same way. See [docs/STAGE15.md](docs/STAGE15.md).
 
 Per-app icons: right-click an app in the Dock or in Launchpad > Change Icon…, pick an image
 (PNG, JPG, BMP, or ICO); Reset Icon brings back the original icon. This choice overrides the

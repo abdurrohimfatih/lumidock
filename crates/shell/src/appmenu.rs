@@ -118,6 +118,31 @@ unsafe fn entry_at(menu: &IContextMenu, popup: HMENU, position: u32) -> Option<E
     is_wanted(&verb, &label).then_some(Entry { label, verb })
 }
 
+/// The id in the apps folder of the app whose Start menu shortcut starts this program, for a
+/// running or pinned program that is known by its exe and not by that id. The apps are listed
+/// once and again when one is missed after a minute, as apps get installed.
+pub fn id_for_exe(exe: &str) -> Option<String> {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    static KNOWN: Mutex<Option<(Instant, HashMap<String, String>)>> = Mutex::new(None);
+    let key = exe.to_ascii_lowercase();
+    let mut known = KNOWN.lock().ok()?;
+    let stale = known
+        .as_ref()
+        .is_none_or(|(at, map)| !map.contains_key(&key) && at.elapsed() > Duration::from_secs(60));
+    if stale {
+        let mut map = HashMap::new();
+        for app in crate::catalog::list().unwrap_or_default() {
+            if let Some(program) = crate::apps::program_behind(&app.target()) {
+                map.entry(program.to_ascii_lowercase()).or_insert(app.id);
+            }
+        }
+        *known = Some((Instant::now(), map));
+    }
+    known.as_ref()?.1.get(&key).cloned()
+}
+
 /// Carries out the entry with this verb for the app. Windows asks what it has to ask (the
 /// Uninstall of a Store app asks to confirm). Returns whether Windows took the command.
 pub fn invoke(owner: HWND, app_id: &str, verb: &str) -> bool {

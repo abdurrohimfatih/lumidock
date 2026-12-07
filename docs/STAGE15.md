@@ -136,3 +136,18 @@ Administrator. ("Open new window" next to it is Windows' own entry and stays.) I
 Dock's task, from the program the Start menu shortcut points at. A browser's web apps (WhatsApp Web
 and the like, whose shortcut has `--app-id=`) do not get it. Checked on screen in the real
 Launchpad (Brave); the window itself was not opened.
+
+## The Dock menu takes the Start menu's entries too
+
+The right-click menu of an app in the Dock now has, after Show File Location, what Windows offers
+for that app in the Start menu: **Uninstall**, **Pin to Start** / **Unpin from Start**, and what the
+app adds itself. Same source as Launchpad's (`shell\appmenu.rs`). Left out because the Dock has its own:
+Open file location (Show File Location goes to the program itself, also for an app that is only
+running) and Open new window (New Window / the browsers' tasks).
+
+The app has to be found in the apps folder first: by its pin, if it came from Launchpad (target
+`shell:AppsFolder\...`); else by the program it starts, matched against the Start menu entries
+(`appmenu::id_for_exe`, listed once and again after a minute when one is missed); else by the ids
+the pin or the windows carry. An app with no Start menu entry (a program that was only run once)
+shows none of these. Checked on screen with the real Dock (Brave: Uninstall, Unpin from Start); not
+carried out, as that changes the system.
