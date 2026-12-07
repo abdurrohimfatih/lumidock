@@ -106,6 +106,7 @@ fn row(label: impl Into<String>, detail: impl Into<String>, action: Action) -> W
         detail: detail.into(),
         checked: false,
         marks: Vec::new(),
+        badge: None,
         action: Some(action),
     }
 }
@@ -116,6 +117,7 @@ fn info(label: impl Into<String>, detail: impl Into<String>) -> Widget<Action> {
         detail: detail.into(),
         checked: false,
         marks: Vec::new(),
+        badge: None,
         action: None,
     }
 }
@@ -322,6 +324,7 @@ fn wifi(state: &Snapshot) -> Vec<Widget<Action>> {
                     detail: String::new(),
                     checked: network.connected,
                     marks,
+                    badge: None,
                     action: Some(action),
                 });
             }
@@ -350,6 +353,7 @@ fn bluetooth(state: &Snapshot) -> Vec<Widget<Action>> {
                     detail: if device.connected { "Connected" } else { "" }.into(),
                     checked: device.connected,
                     marks: Vec::new(),
+                    badge: Some(Symbol::Bluetooth),
                     action: Some(Action::Settings(BLUETOOTH_SETTINGS)),
                 });
             }
@@ -389,6 +393,7 @@ fn sound(state: &Snapshot) -> Vec<Widget<Action>> {
                     detail: String::new(),
                     checked: output.current,
                     marks: Vec::new(),
+                    badge: None,
                     action: Some(Action::Output(output.id.clone())),
                 }),
         );

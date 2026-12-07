@@ -792,10 +792,30 @@ impl Panel {
                 detail,
                 checked,
                 marks,
+                badge,
                 action,
             } => {
-                let gutter = self.px(18.0);
-                if *checked {
+                let gutter = if badge.is_some() {
+                    self.px(30.0)
+                } else {
+                    self.px(18.0)
+                };
+                if let Some(symbol) = badge {
+                    let side = self.px(22.0).round();
+                    let disc = rect(
+                        area.x + pad,
+                        area.y + (area.height - side) / 2.0,
+                        side,
+                        side,
+                    );
+                    let (fill, ink) = if *checked {
+                        (self.accent, Color { A: 255, R: 255, G: 255, B: 255 })
+                    } else {
+                        (with_alpha(self.theme.text, 36), self.theme.text)
+                    };
+                    self.fill(gfx, disc, side / 2.0, fill)?;
+                    self.write_symbol(gfx, *symbol, 12.0, ink, disc, Align::Center)?;
+                } else if *checked {
                     self.write_symbol(
                         gfx,
                         Symbol::Check,

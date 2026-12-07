@@ -56,6 +56,8 @@ pub enum Widget<A> {
         checked: bool,
         /// Small pictures at the right end, after the detail.
         marks: Vec<Symbol>,
+        /// A round picture before the label: lit when `checked`, instead of the tick.
+        badge: Option<Symbol>,
         action: Option<A>,
     },
     Media {
@@ -316,6 +318,7 @@ mod tests {
             detail: String::new(),
             checked: false,
             marks: Vec::new(),
+            badge: None,
             action: Some(action.into()),
         }
     }
