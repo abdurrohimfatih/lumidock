@@ -30,6 +30,7 @@ use windows::core::{Interface, Result, w};
 use windows_numerics::{Vector2, Vector3};
 
 use crate::app::{Command, push};
+use crate::dock::jump;
 use crate::popup::{Anchor, Menu};
 use crate::scroll::{Axis, Swipe};
 use grid::{Direction, Grid, Rect};
@@ -62,6 +63,8 @@ pub enum MenuAction {
     ResetIcon,
     /// The entry of the shell's own menu for the app at this place in `menu_verbs`.
     Verb(usize),
+    /// A browser's private window.
+    Private,
 }
 
 /// What Launchpad needs the application to do.
@@ -146,6 +149,8 @@ pub struct Launchpad {
     menu_target: Option<App>,
     /// The verbs of the shell's entries in the open menu: "Open file location", "Uninstall", ...
     menu_verbs: Vec<String>,
+    /// The program and arguments of the private window of the browser in the open menu.
+    menu_private: Option<(String, jump::Task)>,
     swipe: Swipe,
     /// Origin of the swipe's clock.
     started: Instant,
@@ -202,6 +207,7 @@ impl Launchpad {
             previous: 0,
             menu_target: None,
             menu_verbs: Vec::new(),
+            menu_private: None,
             swipe: Swipe::default(),
             started: Instant::now(),
             notify,
@@ -704,6 +710,18 @@ impl Launchpad {
         Some((index, &self.apps[self.shown[start + index]]))
     }
 
+    /// The private window of the browser this app is, with the program that starts it; none
+    /// for other programs and for a browser's web apps.
+    fn private_window(app: &App) -> Option<(String, jump::Task)> {
+        let exe = apps::program_behind(&app.target())?;
+        let args = apps::program_arguments(&app.target()).unwrap_or_default();
+        if jump::is_web_app_launch(&args) {
+            return None;
+        }
+        let program = apps::file_stem(&exe).to_lowercase();
+        jump::private_window(&program).map(|task| (exe, task))
+    }
+
     fn launch(&mut self, app: &App, elevated: bool) {
         self.close(false);
         apps::launch(self.owner, &app.target(), "", elevated);
@@ -794,8 +812,12 @@ impl Launchpad {
                 menu.item("Run as Administrator", MenuAction::Elevated);
                 // What the Start menu offers for the app: where it is, a new window, uninstall.
                 let native = appmenu::entries(&app.id);
-                if !native.is_empty() {
+                self.menu_private = Self::private_window(&app);
+                if !native.is_empty() || self.menu_private.is_some() {
                     menu.separator();
+                }
+                if let Some((_, task)) = &self.menu_private {
+                    menu.item(task.label, MenuAction::Private);
                 }
                 for (index, entry) in native.iter().enumerate() {
                     menu.item(entry.label.clone(), MenuAction::Verb(index));
@@ -866,6 +888,13 @@ impl Launchpad {
                 self.close(false);
                 if let Some(verb) = self.menu_verbs.get(index) {
                     appmenu::invoke(self.owner, &app.id, verb);
+                }
+                None
+            }
+            Some(MenuAction::Private) => {
+                self.close(false);
+                if let Some((exe, task)) = self.menu_private.take() {
+                    apps::launch(self.owner, &exe, task.args, false);
                 }
                 None
             }

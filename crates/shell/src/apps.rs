@@ -4,7 +4,7 @@ use std::path::Path;
 
 use windows::Win32::Foundation::{HWND, SIZE};
 use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::Storage::EnhancedStorage::PKEY_Link_TargetParsingPath;
+use windows::Win32::Storage::EnhancedStorage::{PKEY_Link_Arguments, PKEY_Link_TargetParsingPath};
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IPersistFile, STGM_READ,
@@ -268,6 +268,17 @@ pub fn program_behind(source: &str) -> Option<String> {
         let text = path.to_string().ok();
         CoTaskMemFree(Some(path.0.cast()));
         text.filter(|t| t.to_ascii_lowercase().ends_with(".exe"))
+    }
+}
+
+/// The arguments the shortcut of an entry of the apps folder starts its program with.
+pub fn program_arguments(source: &str) -> Option<String> {
+    let item: IShellItem2 = shell_item(source).ok()?;
+    unsafe {
+        let text = item.GetString(&PKEY_Link_Arguments).ok()?;
+        let args = text.to_string().ok();
+        CoTaskMemFree(Some(text.0.cast()));
+        args
     }
 }
 

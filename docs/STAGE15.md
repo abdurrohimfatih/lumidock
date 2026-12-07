@@ -129,3 +129,10 @@ entries of real apps (Brave, Zed, Claude, Calculator, Notepad, Explorer, AMD Sof
 drawn in Launchpad (screenshot, with the click posted to the window), and one entry carried out for
 real (Open file location of Zed opened Explorer at its Start menu folder; the test is `#[ignore]`d
 because it opens a window). Not carried out: Uninstall and Pin to Start, on purpose.
+
+Browsers get one more entry there, as in the Dock: **New Incognito Window** (Chrome, Brave, Chromium,
+Vivaldi), **New InPrivate Window** (Edge) or **New Private Window** (Firefox), right under Run as
+Administrator. ("Open new window" next to it is Windows' own entry and stays.) It is started like the
+Dock's task, from the program the Start menu shortcut points at. A browser's web apps (WhatsApp Web
+and the like, whose shortcut has `--app-id=`) do not get it. Checked on screen in the real
+Launchpad (Brave); the window itself was not opened.

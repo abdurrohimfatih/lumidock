@@ -55,6 +55,18 @@ pub fn tasks_of(program: &str) -> &'static [Task] {
     }
 }
 
+/// The task that opens a private window, for programs that have one.
+pub fn private_window(program: &str) -> Option<Task> {
+    tasks_of(program).get(1).copied()
+}
+
+/// Whether a shortcut's arguments make its browser a web app (WhatsApp Web) and not a browser
+/// window.
+pub fn is_web_app_launch(args: &str) -> bool {
+    let args = args.to_ascii_lowercase();
+    args.contains("--app-id") || args.contains("--app=")
+}
+
 /// The arguments to start with: those the pin already has (a profile, say), then the task's.
 pub fn arguments(pinned: &str, task: &str) -> String {
     let pinned = pinned.trim();
@@ -85,6 +97,18 @@ mod tests {
         assert!(tasks_of("").is_empty());
         // The proxy that starts a web app is not a browser window.
         assert!(tasks_of("chrome_proxy").is_empty());
+    }
+
+    #[test]
+    fn the_private_window_is_the_second_task_and_web_apps_are_told_by_their_arguments() {
+        assert_eq!(private_window("brave").unwrap().args, "--incognito");
+        assert_eq!(private_window("msedge").unwrap().args, "--inprivate");
+        assert_eq!(private_window("firefox").unwrap().args, "-private-window");
+        assert!(private_window("notepad").is_none());
+        assert!(is_web_app_launch("--profile-directory=\"Profile 2\" --app-id=abc"));
+        assert!(is_web_app_launch("--APP=https://example.com"));
+        assert!(!is_web_app_launch("--profile-directory=\"Profile 2\""));
+        assert!(!is_web_app_launch(""));
     }
 
     #[test]

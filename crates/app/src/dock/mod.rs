@@ -3,7 +3,7 @@
 
 mod docks;
 mod droptarget;
-mod jump;
+pub(crate) mod jump;
 mod layout;
 mod model;
 mod pile;
