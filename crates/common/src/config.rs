@@ -73,8 +73,6 @@ tray_overflow = true
 close_corner = true
 # Lagu yang sedang diputar tampil di menu bar (klik untuk kontrolnya di Control Center)
 now_playing = true
-# Desktop virtual yang sedang aktif tampil di menu bar (klik untuk pindah, buat, atau tutup)
-spaces = true
 # Nama .exe yang ikon tray-nya tetap tampil di menu bar, mis. ["nusa.exe"]
 pinned_tray = []
 # Nama .exe yang ikon tray-nya tidak ditampilkan sama sekali, mis. ["nusa.exe"]
@@ -332,8 +330,6 @@ pub struct MenuBar {
     pub close_corner: bool,
     /// The song that is playing, in the bar.
     pub now_playing: bool,
-    /// The virtual desktop that is showing, in the bar, with a menu to change it.
-    pub spaces: bool,
     /// Executable names whose tray icons stay on the bar even then.
     pub pinned_tray: Vec<String>,
     /// Executable names whose tray icons are not shown at all.
@@ -353,7 +349,6 @@ impl Default for MenuBar {
             tray_overflow: true,
             close_corner: true,
             now_playing: true,
-            spaces: true,
             pinned_tray: Vec::new(),
             hidden_tray: Vec::new(),
         }
@@ -667,13 +662,6 @@ stack_icon = 1"
             )
             .is_err()
         );
-    }
-
-    #[test]
-    fn the_desktop_indicator_is_on_unless_told_otherwise() {
-        assert!(parse("").unwrap().menubar.spaces);
-        assert!(!parse("[menubar]\nspaces = false").unwrap().menubar.spaces);
-        assert!(parse("[menubar]\nspaces = 2").is_err());
     }
 
     #[test]

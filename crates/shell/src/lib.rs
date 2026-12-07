@@ -16,7 +16,6 @@ pub mod peek;
 pub mod picker;
 pub mod recycle;
 pub mod session;
-pub mod spaces;
 pub mod taskbar;
 pub mod tasks;
 pub mod transitions;

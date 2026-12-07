@@ -53,7 +53,6 @@ pub enum Setting {
     StackIcon,
     Badges,
     NowPlaying,
-    Spaces,
     Previews,
     Peek,
     IconTheme,
@@ -112,7 +111,6 @@ impl Setting {
             Setting::TrayOverflow => ("menubar", "tray_overflow"),
             Setting::CloseCorner => ("menubar", "close_corner"),
             Setting::NowPlaying => ("menubar", "now_playing"),
-            Setting::Spaces => ("menubar", "spaces"),
             Setting::MinimizeEffect => ("windows", "minimize_effect"),
             Setting::MinimizeMs => ("windows", "minimize_ms"),
             Setting::ShowDesktopGenie => ("windows", "animate_show_desktop"),
@@ -470,12 +468,6 @@ pub fn rows(page: Page, config: &Config, autostart: bool, themes: &[String]) -> 
                 "Now playing",
                 "Show the song that is playing",
                 Toggle(config.menubar.now_playing),
-            ),
-            row(
-                Setting::Spaces,
-                "Desktops",
-                "Show the virtual desktop that is showing",
-                Toggle(config.menubar.spaces),
             ),
         ],
         Page::Glass => vec![
