@@ -1,0 +1,54 @@
+# Stage 15: badges in the Dock (status 7 December 2026)
+
+A red dot on the corner of an icon in the Dock when a program asks for attention, as on macOS:
+a chat program with a new message, a terminal whose command is done, an installer that wants an
+answer. The dot goes when the window comes to the front.
+
+## Using it
+
+Nothing to do: a window that flashes in the taskbar (`FlashWindowEx`, which programs use for
+exactly this) gets the dot on its app's icon, whether the app is pinned or only running. Any of an
+app's windows may ask; the dot stays until one of them has been brought to the front, or the window
+that asked is closed. The window in front asks for nothing (it is already being looked at).
+
+Off in Settings > Windows > Badges in the Dock, or `badges = false` under `[dock]`.
+
+## What it does not do
+
+It is a dot, not a number. The numbers of a messenger (`3` unread) come to Windows another way: a
+program hands a small overlay picture to the taskbar of Explorer (`ITaskbarList3::SetOverlayIcon`),
+and Explorer keeps it for itself, so a program that replaces the taskbar cannot read it. A dot for
+"asks for attention" is what Windows tells every program that wants to know.
+
+Windows' own toast notifications are not read either (they need a packaged program).
+
+## How it works
+
+| Part | Contents |
+|---|---|
+| `app\app.rs` | registers the controller window as a shell hook window (`RegisterShellHookWindow`); the `SHELLHOOK` message with `HSHELL_FLASH` (0x8006) becomes `Command::WindowFlashed(hwnd)`, and a window coming to the front (`ForegroundChanged`) clears its dot |
+| `app\dock\mod.rs: flashed, attended` | the set of windows asking for attention; dead windows are dropped at each refresh; the dot shows when any window of the icon's app is in the set and `badges` is on |
+| `app\dock\view.rs: badge` | a visual on the top right corner of the icon, in the same container as the picture, so it bounces and magnifies with it |
+| `ui\gfx.rs: badge` | the red dot with a thin white rim |
+| `common\config.rs`, `settings\model.rs` | `[dock] badges`, and the toggle (on the Windows page: the Dock page has no row left) |
+
+`HSHELL_REDRAW` (a flash that ended, or a new title) is ignored on purpose: a messenger changes its
+title while it flashes, and the dot would go and come back.
+
+## Tested
+
+- Unit: the setting is on by default, `false` turns it off, a wrong type is an error; every
+  Settings page still fits (202 tests).
+- `scripts\e2e-badge.ps1` (passes; it opens two windows of its own and reads the Dock's pixels, no
+  pointer or keys): a flashing window gets a dot, bringing it to front removes it, the window in
+  front gets none, closing the window removes it, `badges = false` gives none.
+- By eye: the dot sits on the top right corner of the icon, over the icon, with a white rim.
+
+Not tested: a real messenger or terminal asking for attention (only `FlashWindowEx` from a test
+window); two monitors (each Dock gets the message and shows its own dots).
+
+## Ideas left
+
+A bounce until looked at (macOS does), a dot in Launchpad, the count of windows asking, and
+reading Explorer's overlay icons by UI Automation (fragile: it works on the taskbar only while the
+taskbar is shown).

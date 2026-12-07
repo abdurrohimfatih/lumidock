@@ -260,6 +260,22 @@ impl Docks {
         Ok(())
     }
 
+    /// A window flashed to ask for attention.
+    pub fn flashed(&mut self, gfx: &Gfx, window: isize) -> Result<()> {
+        for pane in &mut self.panes {
+            pane.flashed(gfx, window)?;
+        }
+        Ok(())
+    }
+
+    /// The window came to the front.
+    pub fn attended(&mut self, gfx: &Gfx, window: isize) -> Result<()> {
+        for pane in &mut self.panes {
+            pane.attended(gfx, window)?;
+        }
+        Ok(())
+    }
+
     /// New pictures of folders are ready in the background.
     pub fn piles_ready(&mut self, gfx: &Gfx) -> Result<()> {
         for pane in &mut self.panes {

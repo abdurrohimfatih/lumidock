@@ -51,6 +51,7 @@ pub enum Setting {
     ShowTrash,
     FolderClick,
     StackIcon,
+    Badges,
     NowPlaying,
     Previews,
     Peek,
@@ -99,6 +100,7 @@ impl Setting {
             Setting::ShowTrash => ("dock", "show_trash"),
             Setting::FolderClick => ("dock", "folder_click"),
             Setting::StackIcon => ("dock", "stack_icon"),
+            Setting::Badges => ("dock", "badges"),
             Setting::Previews => ("dock", "previews"),
             Setting::Peek => ("dock", "peek"),
             Setting::IconTheme => ("dock", "icon_theme"),
@@ -584,6 +586,12 @@ pub fn rows(page: Page, config: &Config, autostart: bool, themes: &[String]) -> 
                 "Center new windows",
                 "Opened apps appear in the middle of the screen",
                 Toggle(config.windows.center_new),
+            ),
+            row(
+                Setting::Badges,
+                "Badges in the Dock",
+                "A red dot on an app whose window asks for attention",
+                Toggle(config.dock.badges),
             ),
         ],
     }

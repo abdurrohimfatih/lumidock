@@ -36,6 +36,8 @@ show_trash = true
 folder_click = "stack"
 # Ikon folder menampilkan tumpukan file terbarunya (tidak dipakai kalau ikon folder dari tema)
 stack_icon = true
+# Titik merah di ikon aplikasi yang minta perhatian (jendelanya berkedip)
+badges = true
 # Thumbnail jendela saat kursor diam di ikon
 previews = true
 preview_delay_ms = 450
@@ -264,6 +266,8 @@ pub struct Dock {
     pub folder_click: FolderClick,
     /// The icon of a folder shows its newest files, piled up.
     pub stack_icon: bool,
+    /// A red dot on the icon of an app whose window flashes to ask for attention.
+    pub badges: bool,
     /// Thumbnails of an app's windows when the pointer rests on its icon.
     pub previews: bool,
     pub preview_delay_ms: u32,
@@ -293,6 +297,7 @@ impl Default for Dock {
             show_trash: true,
             folder_click: FolderClick::Stack,
             stack_icon: true,
+            badges: true,
             previews: true,
             preview_delay_ms: 450,
             peek: true,
@@ -657,6 +662,13 @@ stack_icon = 1"
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn badges_are_on_unless_told_otherwise() {
+        assert!(parse("").unwrap().dock.badges);
+        assert!(!parse("[dock]\nbadges = false").unwrap().dock.badges);
+        assert!(parse("[dock]\nbadges = \"yes\"").is_err());
     }
 
     #[test]

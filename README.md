@@ -6,7 +6,7 @@ This program used to be called im-dock. On first run, Lumidock copies the conten
 `%APPDATA%\im-dock` (settings, pins, icons, themes) to `%APPDATA%\lumidock` and replaces the
 `im-dock` autostart task with `lumidock` if it was enabled. The old folder is not deleted.
 
-**Status:** Stage 14 (Quick Look), Stage 12 (now playing in the menu bar), Stage 11 (stacks), Stage 10 (hot corners), Stage 9 (Spotlight). Stage 8 (multiple monitors) was written and tested on one monitor only. What is done, what is not, and notes: [docs/STAGE14.md](docs/STAGE14.md), [STAGE12](docs/STAGE12.md), [STAGE11](docs/STAGE11.md), [STAGE10](docs/STAGE10.md), [STAGE9](docs/STAGE9.md), [STAGE8](docs/STAGE8.md), [STAGE7](docs/STAGE7.md), [STAGE6](docs/STAGE6.md), [STAGE5](docs/STAGE5.md), [STAGE4](docs/STAGE4.md), [STAGE3](docs/STAGE3.md), [STAGE2](docs/STAGE2.md).
+**Status:** Stage 15 (badges in the Dock), Stage 14 (Quick Look), Stage 12 (now playing in the menu bar), Stage 11 (stacks), Stage 10 (hot corners), Stage 9 (Spotlight). Stage 8 (multiple monitors) was written and tested on one monitor only. What is done, what is not, and notes: [docs/STAGE15.md](docs/STAGE15.md), [STAGE14](docs/STAGE14.md), [STAGE12](docs/STAGE12.md), [STAGE11](docs/STAGE11.md), [STAGE10](docs/STAGE10.md), [STAGE9](docs/STAGE9.md), [STAGE8](docs/STAGE8.md), [STAGE7](docs/STAGE7.md), [STAGE6](docs/STAGE6.md), [STAGE5](docs/STAGE5.md), [STAGE4](docs/STAGE4.md), [STAGE3](docs/STAGE3.md), [STAGE2](docs/STAGE2.md).
 
 ## Running
 
@@ -105,6 +105,11 @@ Quick Look: `Space` on a chosen item of a stack, or `Ctrl+Y` on a file found in 
 the file in the middle of the screen without opening it (its thumbnail, or the start of its text,
 with its name, kind and size); the arrow keys change the file, `Esc` ends it. See
 [docs/STAGE14.md](docs/STAGE14.md).
+
+Badges: a program whose window flashes to ask for attention gets a red dot on the corner of its
+icon in the Dock, until the window comes to the front. A dot only, not a count of unread messages
+(Windows keeps those to the taskbar of Explorer). Turn it off in Settings > Windows or with
+`badges = false` under `[dock]`. See [docs/STAGE15.md](docs/STAGE15.md).
 
 Now playing: the song that Windows says is playing shows in the menu bar (`Title — Artist`, with a
 note); a click opens a small panel with the song and its buttons (previous, play/pause, next). Turn it off in Settings > Menu Bar

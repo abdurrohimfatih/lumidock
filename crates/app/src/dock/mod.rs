@@ -10,7 +10,7 @@ mod preview;
 mod view;
 mod visibility;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -328,6 +328,9 @@ pub struct Dock {
     /// False while the icons follow the pointer directly.
     gliding: bool,
     dot: Option<CompositionSurfaceBrush>,
+    badge: Option<CompositionSurfaceBrush>,
+    /// Windows that flashed to ask for attention and have not been looked at since.
+    attention: HashSet<isize>,
     settings: config::Dock,
     theme: Theme,
     pins: Vec<Pin>,
@@ -467,6 +470,8 @@ impl Dock {
             glides: Glides::new(gfx)?,
             gliding: true,
             dot: None,
+            badge: None,
+            attention: HashSet::new(),
             settings,
             theme,
             pins,
@@ -654,6 +659,7 @@ impl Dock {
         self.label.SetIsVisible(false)?;
         let side = (4.0 * self.scale).round().max(3.0);
         self.dot = Some(gfx.dot(side, self.theme.text)?);
+        self.badge = Some(gfx.badge(48.0)?);
         self.refresh(gfx)
     }
 
@@ -677,6 +683,9 @@ impl Dock {
                 }
             }
         }
+        // A window that is gone asks for nothing.
+        self.attention
+            .retain(|&window| unsafe { IsWindow(Some(tasks::handle(window))).as_bool() });
         self.listed = windows;
         let same_row = items.len() == self.items.len()
             && items.iter().zip(&self.items).all(|(a, b)| a.key == b.key);
@@ -796,6 +805,12 @@ impl Dock {
                 continue;
             };
             view.set_running(self.dot.as_ref().filter(|_| !entry.windows.is_empty()))?;
+            let asks = self.settings.badges
+                && entry
+                    .windows
+                    .iter()
+                    .any(|w| self.attention.contains(&w.hwnd));
+            view.set_badge(self.badge.as_ref().filter(|_| asks))?;
             view.set_bouncing(
                 gfx,
                 self.launching.contains_key(&entry.key).then_some(height),
@@ -2261,6 +2276,22 @@ impl Dock {
             self.start_timer(TIMER_LAUNCH, LAUNCH_POLL_MS);
         }
         apps::launch(self.owner, &target, &args, elevated);
+        Ok(())
+    }
+
+    /// A window flashed to ask for attention. The one in front is already being looked at.
+    pub fn flashed(&mut self, gfx: &Gfx, window: isize) -> Result<()> {
+        if window == tasks::foreground() || !self.attention.insert(window) {
+            return Ok(());
+        }
+        self.update_indicators(gfx)
+    }
+
+    /// The window came to the front: whatever it asked for, it has it.
+    pub fn attended(&mut self, gfx: &Gfx, window: isize) -> Result<()> {
+        if self.attention.remove(&window) {
+            self.update_indicators(gfx)?;
+        }
         Ok(())
     }
 

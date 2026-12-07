@@ -124,6 +124,8 @@ pub enum Command {
     /// The system worker has answers.
     SystemReplies,
     WindowsChanged,
+    /// This window flashes to ask for attention.
+    WindowFlashed(isize),
     /// The window the system says came to the front; asking right then may still name the old one.
     ForegroundChanged(isize),
     ForegroundMoved,
@@ -153,7 +155,12 @@ enum MenuOwner {
 thread_local! {
     static COMMANDS: RefCell<Vec<Command>> = const { RefCell::new(Vec::new()) };
     static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
+    /// The message Windows sends to a registered shell hook window.
+    static SHELL_HOOK: Cell<u32> = const { Cell::new(0) };
 }
+
+/// `HSHELL_FLASH`: a window flashes in the taskbar (`HSHELL_REDRAW` with the high bit).
+const HSHELL_FLASH: usize = 0x8006;
 
 pub fn push(command: Command) {
     COMMANDS.with_borrow_mut(|queue| {
@@ -249,6 +256,11 @@ extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             }
         }
         _ if msg != 0 && msg == TASKBAR_CREATED.get() => push(Command::ExplorerRestarted),
+        _ if msg != 0 && msg == SHELL_HOOK.get() => {
+            if wp.0 == HSHELL_FLASH {
+                push(Command::WindowFlashed(lp.0));
+            }
+        }
         _ => return unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
     }
     LRESULT(0)
@@ -1340,12 +1352,15 @@ impl App {
                 self.soon(TIMER_REFRESH, 120);
                 Ok(())
             }
+            Command::WindowFlashed(window) => self.docks.flashed(&self.gfx, window),
             Command::ForegroundChanged(window) => {
                 self.follow_foreground();
                 self.soon(TIMER_REFRESH, 120);
                 self.recolor_again = true;
                 self.soon(TIMER_BAR_COLOR, 150);
-                self.with_bars(|bar, gfx| bar.foreground_changed(gfx, window))
+                self.docks
+                    .attended(&self.gfx, window)
+                    .and_then(|()| self.with_bars(|bar, gfx| bar.foreground_changed(gfx, window)))
                     .and_then(|()| self.update_presence())
             }
             Command::ForegroundMoved => {
@@ -1660,6 +1675,11 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
     let gfx = Gfx::new()?;
     TASKBAR_CREATED.set(unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) });
     let controller = create_controller()?;
+    // Windows that flash for attention are told to the shell hook windows only.
+    SHELL_HOOK.set(unsafe { RegisterWindowMessageW(w!("SHELLHOOK")) });
+    if !unsafe { RegisterShellHookWindow(controller) }.as_bool() {
+        log::warn!("no badges on the dock: the shell hook did not register");
+    }
     let theme = Theme::resolve(&config.appearance, theme::system_prefers_dark());
     let pins = dock::load_pins();
     // Watch only after our own first writes.

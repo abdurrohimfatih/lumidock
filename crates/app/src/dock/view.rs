@@ -30,13 +30,15 @@ impl Glides {
 /// ```text
 /// slot            moved by layout
 /// ├─ hopper       moved by the launch bounce
-/// │  └─ picture   icon or separator line, resized by magnification
+/// │  ├─ picture   icon or separator line, resized by magnification
+/// │  └─ badge     red dot on the icon's corner: the app asks for attention
 /// └─ dot          running indicator
 /// ```
 pub struct View {
     pub slot: ContainerVisual,
     hopper: ContainerVisual,
     picture: SpriteVisual,
+    badge: SpriteVisual,
     dot: SpriteVisual,
     bouncing: bool,
 }
@@ -51,14 +53,18 @@ impl View {
         let slot = c.CreateContainerVisual()?;
         let hopper = c.CreateContainerVisual()?;
         let picture = c.CreateSpriteVisual()?;
+        let badge = c.CreateSpriteVisual()?;
         let dot = c.CreateSpriteVisual()?;
+        badge.SetIsVisible(false)?;
         hopper.Children()?.InsertAtTop(&picture)?;
+        hopper.Children()?.InsertAtTop(&badge)?;
         slot.Children()?.InsertAtTop(&hopper)?;
         slot.Children()?.InsertAtTop(&dot)?;
         Ok(Self {
             slot,
             hopper,
             picture,
+            badge,
             dot,
             bouncing: false,
         })
@@ -69,6 +75,7 @@ impl View {
     pub fn set_gliding(&self, glides: Option<&Glides>) -> Result<()> {
         anim::apply(&self.slot, glides.map(|g| &g.offset))?;
         anim::apply(&self.picture, glides.map(|g| &g.both))?;
+        anim::apply(&self.badge, glides.map(|g| &g.both))?;
         anim::apply(&self.dot, glides.map(|g| &g.offset))
     }
 
@@ -82,6 +89,11 @@ impl View {
         self.slot.SetOffset(offset(x, y))?;
         self.picture.SetOffset(offset(0.0, 0.0))?;
         self.picture.SetSize(Vector2 { X: size, Y: size })?;
+        // Sticks out of the icon's top right corner, growing with it.
+        let badge = (size * 0.34).round().max(8.0);
+        self.badge.SetSize(Vector2 { X: badge, Y: badge })?;
+        self.badge
+            .SetOffset(offset(size - badge * 0.7, -badge * 0.3))?;
         self.dot.SetSize(Vector2 {
             X: dot_size,
             Y: dot_size,
@@ -116,6 +128,17 @@ impl View {
                 self.dot.SetIsVisible(true)
             }
             None => self.dot.SetIsVisible(false),
+        }
+    }
+
+    /// The red dot of an app that asks for attention, or none.
+    pub fn set_badge(&self, brush: Option<&CompositionSurfaceBrush>) -> Result<()> {
+        match brush {
+            Some(brush) => {
+                self.badge.SetBrush(brush)?;
+                self.badge.SetIsVisible(true)
+            }
+            None => self.badge.SetIsVisible(false),
         }
     }
 
