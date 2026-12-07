@@ -1155,7 +1155,8 @@ impl MenuBar {
             }
             // Windows keeps its notifications to itself, so show its own panel.
             (Id::Clock, Button::Left) => keys::send("win+n"),
-            (Id::Search, Button::Left) => keys::send("win+s"),
+            // Our own search, not the one of Windows.
+            (Id::Search, Button::Left) => push(Command::ToggleSpotlight),
             (Id::Language, Button::Left) => keys::send("win+space"),
             _ => {}
         }
