@@ -8,6 +8,7 @@
 use shell::session;
 use ui::gfx::{Align, Face, Font, Gfx};
 use ui::glass::{Area, GlassWindow};
+use ui::symbol::Symbol;
 use ui::theme::Theme;
 use windows::UI::Color;
 use windows::UI::Composition::{CompositionBrush, ContainerVisual, SpriteVisual};
@@ -41,7 +42,7 @@ struct Words {
     message: &'static str,
     confirm: &'static str,
     /// A glyph of the icon font.
-    glyph: &'static str,
+    glyph: Symbol,
 }
 
 fn words(action: session::Action) -> Option<Words> {
@@ -51,19 +52,19 @@ fn words(action: session::Action) -> Option<Words> {
             title: "Are you sure you want to restart your computer now?",
             message: "Any unsaved changes will be lost.",
             confirm: "Restart",
-            glyph: "\u{E72C}",
+            glyph: Symbol::Restart,
         },
         Session::ShutDown => Words {
             title: "Are you sure you want to shut down your computer now?",
             message: "Any unsaved changes will be lost.",
             confirm: "Shut Down",
-            glyph: "\u{E7E8}",
+            glyph: Symbol::Power,
         },
         Session::SignOut => Words {
             title: "Are you sure you want to sign out?",
             message: "Open apps will be closed and unsaved changes will be lost.",
             confirm: "Sign Out",
-            glyph: "\u{E77B}",
+            glyph: Symbol::SignOut,
         },
         Session::Lock | Session::Sleep => return None,
     })
@@ -223,14 +224,9 @@ impl Dialog {
             },
         )?;
         place(&tile.cast()?, (width - icon) / 2.0, top, icon, icon)?;
-        let glyph_font = Font {
-            face: Face::Icons,
-            px: icon * 0.5,
-            bold: false,
-        };
-        let glyph = gfx.text(
+        let glyph = gfx.symbol(
             words.glyph,
-            glyph_font,
+            (icon * 0.5).round(),
             Color {
                 A: 255,
                 R: 255,
@@ -239,7 +235,6 @@ impl Dialog {
             },
             icon,
             icon,
-            Align::Center,
         )?;
         place(&glyph.cast()?, (width - icon) / 2.0, top, icon, icon)?;
         top += icon + px(12.0);

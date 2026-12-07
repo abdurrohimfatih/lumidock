@@ -31,6 +31,7 @@ use windows_numerics::{Vector2, Vector3};
 use crate::app::{Command, push};
 use crate::scroll::Fine;
 use pages::{Action, Page, Snapshot, glyph};
+use ui::symbol::Symbol;
 use widgets::{Layout, Rect, SliderId, Widget, Zone, size, slider_value};
 
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -110,7 +111,6 @@ fn with_alpha(color: Color, alpha: u8) -> Color {
 enum Picture {
     Text {
         text: String,
-        face: bool,
         /// Tenths of a logical pixel.
         size: u32,
         bold: bool,
@@ -118,6 +118,12 @@ enum Picture {
         width: u32,
         height: u32,
         align: u8,
+    },
+    Symbol {
+        symbol: Symbol,
+        /// Tenths of a logical pixel.
+        side: u32,
+        color: [u8; 4],
     },
     Shape {
         width: u32,
@@ -437,7 +443,6 @@ impl Panel {
         }
         let key = Picture::Text {
             text: text.to_string(),
-            face: matches!(face, Face::Icons),
             size: (logical * 10.0) as u32,
             bold,
             color: [color.A, color.R, color.G, color.B],
@@ -466,8 +471,48 @@ impl Panel {
         Ok(())
     }
 
-    /// A glyph on a round button: filled with the accent colour when on.
-    fn button(&mut self, gfx: &Gfx, rect: Rect, symbol: &str, on: bool) -> Result<()> {
+    /// A symbol of `logical` pixels centred in `rect` (or at its right end).
+    fn write_symbol(
+        &mut self,
+        gfx: &Gfx,
+        symbol: Symbol,
+        logical: f32,
+        color: Color,
+        rect: Rect,
+        align: Align,
+    ) -> Result<()> {
+        let key = Picture::Symbol {
+            symbol,
+            side: (logical * 10.0) as u32,
+            color: [color.A, color.R, color.G, color.B],
+        };
+        let side = (logical * self.scale).round();
+        let width = symbol.width(side);
+        let brush = match self.pictures.get(&key) {
+            Some(found) => found.clone(),
+            None => {
+                let brush = gfx.symbol(symbol, side, color, width, side)?;
+                self.pictures.insert(key, brush.clone());
+                brush
+            }
+        };
+        let x = match align {
+            Align::Left => rect.x,
+            Align::Center => rect.x + (rect.width - width) / 2.0,
+            Align::Right => rect.x + rect.width - width,
+        };
+        let at = Rect {
+            x,
+            y: rect.y + (rect.height - side) / 2.0,
+            width,
+            height: side,
+        };
+        self.sprite(gfx, &self.foreground, &brush.cast()?, at)?;
+        Ok(())
+    }
+
+    /// A symbol on a round button: filled with the accent colour when on.
+    fn button(&mut self, gfx: &Gfx, rect: Rect, symbol: Symbol, on: bool) -> Result<()> {
         let (circle, ink) = if on {
             (
                 self.accent,
@@ -482,14 +527,7 @@ impl Panel {
             (with_alpha(self.theme.text, 36), self.theme.text)
         };
         self.fill(gfx, rect, rect.width / 2.0, circle)?;
-        self.write(
-            gfx,
-            symbol,
-            (Face::Icons, 14.0, false),
-            ink,
-            rect,
-            Align::Center,
-        )
+        self.write_symbol(gfx, symbol, 15.0, ink, rect, Align::Center)
     }
 
     fn render(&mut self, gfx: &Gfx) -> Result<()> {
@@ -686,14 +724,7 @@ impl Panel {
                         self.px(14.0),
                         heading.height,
                     );
-                    self.write(
-                        gfx,
-                        "\u{E76C}",
-                        (Face::Icons, 10.0, false),
-                        faint,
-                        arrow,
-                        Align::Right,
-                    )?;
+                    self.write_symbol(gfx, Symbol::ChevronRight, 10.0, faint, arrow, Align::Right)?;
                 }
                 let high = self.px(size::TRACK);
                 let track = rect(
@@ -747,10 +778,10 @@ impl Panel {
                     G: 40,
                     B: 46,
                 };
-                self.write(
+                self.write_symbol(
                     gfx,
-                    symbol,
-                    (Face::Icons, 12.0, false),
+                    *symbol,
+                    12.0,
                     dark,
                     rect(track.x, track.y, high, high),
                     Align::Center,
@@ -764,10 +795,10 @@ impl Panel {
             } => {
                 let gutter = self.px(18.0);
                 if *checked {
-                    self.write(
+                    self.write_symbol(
                         gfx,
-                        "\u{E73E}",
-                        (Face::Icons, 11.0, false),
+                        Symbol::Check,
+                        11.0,
                         self.accent,
                         rect(area.x + pad, area.y, gutter, area.height),
                         Align::Left,
@@ -839,10 +870,10 @@ impl Panel {
                     [(0.0, glyph::NEXT), (1.0, middle), (2.0, glyph::PREVIOUS)]
                 {
                     let x = area.x + area.width - pad - button * (from_right + 1.0);
-                    self.write(
+                    self.write_symbol(
                         gfx,
                         symbol,
-                        (Face::Icons, 14.0, false),
+                        15.0,
                         ink,
                         rect(x, y, button, button),
                         Align::Center,

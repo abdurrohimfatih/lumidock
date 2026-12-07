@@ -4,6 +4,7 @@
 use shell::tasks::{self, WindowInfo};
 use ui::gfx::{Align, Face, Font, Gfx};
 use ui::glass::{Area, GlassWindow};
+use ui::symbol::Symbol;
 use ui::theme::Theme;
 use windows::UI::Color;
 use windows::UI::Composition::{CompositionBrush, ContainerVisual, SpriteVisual};
@@ -130,6 +131,19 @@ pub fn arrange(count: usize, scale: f32, room: i32) -> (Vec<Card>, i32, i32) {
     )
 }
 
+/// Where the round close button sits inside the card's `area` for it, and how wide it is.
+fn close_room(area: RECT, scale: f32) -> (RECT, f32) {
+    let side = (16.0 * scale).round();
+    let top = area.top + (area.bottom - area.top - side as i32) / 2;
+    let room = RECT {
+        left: area.right - side as i32,
+        top,
+        right: area.right,
+        bottom: top + side as i32,
+    };
+    (room, side)
+}
+
 /// The largest rectangle with the source's proportions, centred in `into`.
 pub fn fit(width: i32, height: i32, into: RECT) -> RECT {
     let (room_w, room_h) = (into.right - into.left, into.bottom - into.top);
@@ -186,6 +200,9 @@ pub struct Preview {
     background: SpriteVisual,
     highlight: SpriteVisual,
     labels: ContainerVisual,
+    /// The close button lit under the pointer, above everything else.
+    hot: ContainerVisual,
+    scale: f32,
     /// Registered thumbnails; each must be unregistered.
     thumbnails: Vec<isize>,
     cards: Vec<(Card, isize)>,
@@ -199,16 +216,20 @@ impl Preview {
         let background = c.CreateSpriteVisual()?;
         let highlight = c.CreateSpriteVisual()?;
         let labels = c.CreateContainerVisual()?;
+        let hot = c.CreateContainerVisual()?;
         highlight.SetIsVisible(false)?;
         let layers = window.content().Children()?;
         layers.InsertAtTop(&background)?;
         layers.InsertAtTop(&highlight)?;
         layers.InsertAtTop(&labels)?;
+        layers.InsertAtTop(&hot)?;
         Ok(Self {
             window,
             background,
             highlight,
             labels,
+            hot,
+            scale: 1.0,
             thumbnails: Vec::new(),
             cards: Vec::new(),
             open: false,
@@ -226,6 +247,33 @@ impl Preview {
     /// The windows currently shown.
     pub fn windows(&self) -> Vec<isize> {
         self.cards.iter().map(|&(_, hwnd)| hwnd).collect()
+    }
+
+    /// A small round grey button with a cross, as on a window in Mission Control.
+    fn close_button(&self, gfx: &Gfx, area: RECT, scale: f32, ink: Color) -> Result<()> {
+        let (room, side) = close_room(area, scale);
+        let disc: CompositionBrush = gfx.dot(side, Color { A: 55, ..ink })?.cast()?;
+        let sprite = gfx.compositor.CreateSpriteVisual()?;
+        sprite.SetBrush(&disc)?;
+        sprite.SetOffset(Vector3 {
+            X: room.left as f32,
+            Y: room.top as f32,
+            Z: 0.0,
+        })?;
+        sprite.SetSize(Vector2 { X: side, Y: side })?;
+        self.labels.Children()?.InsertAtTop(&sprite)?;
+        let cross: CompositionBrush = gfx
+            .symbol(Symbol::Close, (7.0 * scale).round(), ink, side, side)?
+            .cast()?;
+        let mark = gfx.compositor.CreateSpriteVisual()?;
+        mark.SetBrush(&cross)?;
+        mark.SetOffset(Vector3 {
+            X: room.left as f32,
+            Y: room.top as f32,
+            Z: 0.0,
+        })?;
+        mark.SetSize(Vector2 { X: side, Y: side })?;
+        self.labels.Children()?.InsertAtTop(&mark)
     }
 
     fn label(
@@ -273,6 +321,8 @@ impl Preview {
     ) -> Result<()> {
         self.release();
         self.labels.Children()?.RemoveAll()?;
+        self.hot.Children()?.RemoveAll()?;
+        self.scale = scale;
         self.highlight.SetIsVisible(false)?;
         let shown = &windows[..windows.len().min(MAX_WINDOWS)];
         if shown.is_empty() {
@@ -326,14 +376,7 @@ impl Preview {
                 card.title,
                 Align::Left,
             )?;
-            self.label(
-                gfx,
-                "\u{E8BB}",
-                font(Face::Icons, 9.0),
-                theme.text,
-                card.close,
-                Align::Center,
-            )?;
+            self.close_button(gfx, card.close, scale, theme.text)?;
             // DWM keeps the last picture of a minimized window, so those show too.
             if !self.register(window.hwnd, card.picture) {
                 self.label(
@@ -391,8 +434,10 @@ impl Preview {
 
     pub fn hover(&mut self, gfx: &Gfx, theme: &Theme, x: f32, y: f32) -> Result<()> {
         let Some(&(card, _)) = self.cards.iter().find(|(c, _)| contains(c.area, x, y)) else {
+            self.hot.Children()?.RemoveAll()?;
             return self.highlight.SetIsVisible(false);
         };
+        self.light_close(gfx, card.close, contains(card.close, x, y))?;
         let (width, height) = (
             (card.area.right - card.area.left) as f32,
             (card.area.bottom - card.area.top) as f32,
@@ -416,6 +461,44 @@ impl Preview {
             Z: 0.0,
         })?;
         self.highlight.SetIsVisible(true)
+    }
+
+    /// Shows the close button red, with a dark cross, while the pointer is on it.
+    fn light_close(&self, gfx: &Gfx, area: RECT, on: bool) -> Result<()> {
+        let children = self.hot.Children()?;
+        children.RemoveAll()?;
+        if !on {
+            return Ok(());
+        }
+        let (room, side) = close_room(area, self.scale);
+        let red = Color {
+            A: 255,
+            R: 255,
+            G: 95,
+            B: 87,
+        };
+        let cross = Color {
+            A: 255,
+            R: 80,
+            G: 10,
+            B: 5,
+        };
+        let disc: CompositionBrush = gfx.dot(side, red)?.cast()?;
+        let mark: CompositionBrush = gfx
+            .symbol(Symbol::Close, (7.0 * self.scale).round(), cross, side, side)?
+            .cast()?;
+        for brush in [disc, mark] {
+            let sprite = gfx.compositor.CreateSpriteVisual()?;
+            sprite.SetBrush(&brush)?;
+            sprite.SetOffset(Vector3 {
+                X: room.left as f32,
+                Y: room.top as f32,
+                Z: 0.0,
+            })?;
+            sprite.SetSize(Vector2 { X: side, Y: side })?;
+            children.InsertAtTop(&sprite)?;
+        }
+        Ok(())
     }
 
     /// The window whose card is under (`x`, `y`).

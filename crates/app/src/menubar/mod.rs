@@ -26,6 +26,7 @@ use system::power::{self, Battery};
 use system::{Notify, bluetooth, time};
 use ui::gfx::{Align, Face, Font, Gfx, Pixels};
 use ui::glass::{Area, GlassWindow};
+use ui::symbol::Symbol;
 use ui::theme::Theme;
 use windows::UI::Color;
 use windows::UI::Composition::{CompositionSurfaceBrush, ContainerVisual, SpriteVisual};
@@ -47,53 +48,25 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 /// One notch of the wheel changes the volume by this fraction.
 const WHEEL_STEP: f32 = 0.02;
 
-mod glyph {
-    pub const SEARCH: &str = "\u{E721}";
-    pub const CHEVRON_DOWN: &str = "\u{E70D}";
-    pub const CONTROLS: &str = "\u{E9E9}";
-    pub const BLUETOOTH: &str = "\u{E702}";
-    pub const WIFI: [&str; 4] = ["\u{E871}", "\u{E872}", "\u{E873}", "\u{E701}"];
-    pub const WIRED: &str = "\u{E839}";
-    pub const OFFLINE: &str = "\u{E774}";
-    pub const MUTE: &str = "\u{E74F}";
-    pub const NOTE: &str = "\u{E8D6}";
-    pub const PAUSED: &str = "\u{E769}";
-    pub const VOLUME: [&str; 4] = ["\u{E992}", "\u{E993}", "\u{E994}", "\u{E995}"];
+mod pick {
+    use ui::symbol::Symbol;
 
-    /// Segoe Fluent Icons has eleven battery levels, with and without a plug.
-    pub fn battery(percent: u8, charging: bool) -> char {
-        let tenth = u32::from(percent.min(100) + 5) / 10;
-        let code = match (charging, tenth) {
-            (false, 10) => 0xE83F,
-            (false, t) => 0xE850 + t,
-            (true, 10) => 0xEA93,
-            (true, 9) => 0xE83E,
-            (true, t) => 0xE85A + t,
-        };
-        char::from_u32(code).unwrap_or('?')
-    }
-
-    pub fn volume(level: f32, muted: bool) -> &'static str {
+    pub fn volume(level: f32, muted: bool) -> Symbol {
         if muted {
-            MUTE
+            Symbol::Muted
         } else if level <= 0.0 {
-            VOLUME[0]
+            Symbol::Volume(0)
         } else if level < 0.34 {
-            VOLUME[1]
+            Symbol::Volume(1)
         } else if level < 0.67 {
-            VOLUME[2]
+            Symbol::Volume(2)
         } else {
-            VOLUME[3]
+            Symbol::Volume(3)
         }
     }
 
-    pub fn wifi(bars: u8) -> &'static str {
-        match bars {
-            0 | 1 => WIFI[0],
-            2 => WIFI[1],
-            3 => WIFI[2],
-            _ => WIFI[3],
-        }
+    pub fn wifi(bars: u8) -> Symbol {
+        Symbol::Wifi(bars.saturating_sub(1).min(3))
     }
 }
 
@@ -143,8 +116,8 @@ impl Id {
 enum Content {
     Logo,
     Text(String, bool),
-    /// An icon-font glyph with optional text before it.
-    Glyph(String, String),
+    /// A drawn symbol with optional text before it.
+    Symbol(Symbol, String),
     Tray(IconKey, u32),
 }
 
@@ -703,7 +676,7 @@ impl MenuBar {
     /// from the right edge inwards.
     fn wanted(&self) -> (Side, Side) {
         let text = |t: &str, bold| Content::Text(t.to_string(), bold);
-        let glyph = |g: &str| Content::Glyph(g.to_string(), String::new());
+        let glyph = |s: Symbol| Content::Symbol(s, String::new());
 
         let name = if self.desktop {
             "Desktop"
@@ -736,20 +709,20 @@ impl MenuBar {
         if self.secondary.is_some() {
             return (left, right);
         }
-        right.push((Id::Controls, glyph(glyph::CONTROLS)));
+        right.push((Id::Controls, glyph(Symbol::Controls)));
         if self.settings.show_search {
-            right.push((Id::Search, glyph(glyph::SEARCH)));
+            right.push((Id::Search, glyph(Symbol::Search)));
         }
         right.push((
             Id::Network,
             glyph(match self.network {
-                Network::Offline => glyph::OFFLINE,
-                Network::Wired => glyph::WIRED,
-                Network::Wifi(bars) => glyph::wifi(bars),
+                Network::Offline => Symbol::Offline,
+                Network::Wired => Symbol::Wired,
+                Network::Wifi(bars) => pick::wifi(bars),
             }),
         ));
         if let Some(volume) = self.speaker.as_ref().and_then(Speaker::volume) {
-            right.push((Id::Volume, glyph(glyph::volume(volume.level, volume.muted))));
+            right.push((Id::Volume, glyph(pick::volume(volume.level, volume.muted))));
         }
         if let Some(battery) = self.battery {
             let percent = if self.settings.battery_percent {
@@ -757,21 +730,21 @@ impl MenuBar {
             } else {
                 String::new()
             };
-            let icon = glyph::battery(battery.percent, battery.plugged_in);
-            right.push((Id::Battery, Content::Glyph(icon.to_string(), percent)));
+            let icon = Symbol::Battery(battery.percent, battery.plugged_in);
+            right.push((Id::Battery, Content::Symbol(icon, percent)));
         }
         if self.bluetooth_on {
-            right.push((Id::Bluetooth, glyph(glyph::BLUETOOTH)));
+            right.push((Id::Bluetooth, glyph(Symbol::Bluetooth)));
         }
         if let Some(media) = &self.media {
-            let glyph = if media.playing {
-                glyph::NOTE
+            let symbol = if media.playing {
+                Symbol::Note
             } else {
-                glyph::PAUSED
+                Symbol::Pause
             };
             right.push((
                 Id::Media,
-                Content::Glyph(glyph.to_string(), now_playing_label(media)),
+                Content::Symbol(symbol, now_playing_label(media)),
             ));
         }
         if let Some(language) = &self.language {
@@ -786,7 +759,7 @@ impl MenuBar {
         );
         // The arrow sits furthest left of all, in front of what it holds.
         if !self.overflow_icons().is_empty() {
-            right.push((Id::TrayMore, glyph(glyph::CHEVRON_DOWN)));
+            right.push((Id::TrayMore, glyph(Symbol::ChevronDown)));
         }
         (left, right)
     }
@@ -864,21 +837,18 @@ impl MenuBar {
                 let brush = gfx.text(text, font, color, width, height, Align::Left)?;
                 (brush, width)
             }
-            Content::Glyph(glyph, extra) => {
-                let icon = self.font(Face::Icons, 15.0, false);
-                let side = gfx.text_width(glyph, icon)?.ceil() + 1.0;
+            Content::Symbol(symbol, extra) => {
+                let side = self.px(15.0);
+                let width = symbol.width(side) + 1.0;
                 if extra.is_empty() {
-                    (
-                        gfx.text(glyph, icon, color, side, height, Align::Left)?,
-                        side,
-                    )
+                    (gfx.symbol(*symbol, side, color, width, height)?, width)
                 } else {
-                    // Percentage before the battery, drawn as one segment.
+                    // Text before the symbol (the battery's percentage), drawn as one segment.
                     let font = self.font(Face::Text, 12.0, false);
                     let text = gfx.text_width(extra, font)?.ceil() + 1.0;
-                    let width = text + self.px(5.0) + side;
+                    let width = text + self.px(5.0) + width;
                     let brush =
-                        gfx.labelled_icon(extra, font, glyph, icon, color, width, height)?;
+                        gfx.labelled_symbol(extra, font, *symbol, side, color, width, height)?;
                     (brush, width)
                 }
             }
@@ -1616,11 +1586,11 @@ mod tests {
     }
 
     #[test]
-    fn battery_glyphs_cover_the_whole_range() {
-        assert_eq!(glyph::battery(0, false), '\u{E850}');
-        assert_eq!(glyph::battery(44, false), '\u{E854}');
-        assert_eq!(glyph::battery(100, false), '\u{E83F}');
-        assert_eq!(glyph::battery(100, true), '\u{EA93}');
-        assert_eq!(glyph::battery(30, true), '\u{E85D}');
+    fn the_bars_of_wifi_map_to_lit_arcs() {
+        assert_eq!(pick::wifi(0), Symbol::Wifi(0));
+        assert_eq!(pick::wifi(2), Symbol::Wifi(1));
+        assert_eq!(pick::wifi(4), Symbol::Wifi(3));
+        assert_eq!(pick::volume(0.5, true), Symbol::Muted);
+        assert_eq!(pick::volume(0.5, false), Symbol::Volume(2));
     }
 }

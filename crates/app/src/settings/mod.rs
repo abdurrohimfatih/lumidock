@@ -7,6 +7,7 @@ use common::config::{self, Config};
 use shell::apps;
 use ui::gfx::{Align, Face, Font, Gfx};
 use ui::glass::{Area, GlassWindow};
+use ui::symbol::Symbol;
 use ui::theme::{self, Theme};
 use windows::UI::Color;
 use windows::UI::Composition::{CompositionSurfaceBrush, ContainerVisual};
@@ -20,11 +21,16 @@ use windows_numerics::{Vector2, Vector3};
 use crate::app::{Command, push};
 use model::{Control, PAGES, Page, Row, Setting, Value};
 
+const WM_MOUSELEAVE: u32 = 0x02A3;
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum SettingsEvent {
     Down(f32, f32),
     Move(f32, f32),
     Up,
+    /// The pointer moved over the window, no button down.
+    Hover(f32, f32),
+    Leave,
     Key(u16),
     Close,
 }
@@ -54,7 +60,8 @@ mod size {
     pub const KNOB: f32 = 16.0;
     pub const TRACK: f32 = 4.0;
     pub const VALUE: f32 = 58.0;
-    pub const CLOSE: f32 = 28.0;
+    /// The round close button at the top right.
+    pub const LIGHT: f32 = 14.0;
     /// As many rows as the fullest page has.
     pub const ROWS: usize = 12;
 }
@@ -89,7 +96,10 @@ struct Layout {
     width: f32,
     height: f32,
     title: Rect,
+    /// The red close button.
     close: Rect,
+    /// Where the strip that drags the window ends: at the close button.
+    drag_end: f32,
     /// The pages, one under the other at the left.
     tabs: Vec<(Rect, Page)>,
     /// The card behind the rows, and each row.
@@ -135,13 +145,8 @@ fn layout(rows: &[Row], scale: f32) -> Layout {
     let inner = width - 2.0 * margin;
     let mut zones = Vec::new();
     let title = rect(margin, 0.0, inner, px(size::TITLE));
-    let side = px(size::CLOSE);
-    let close = rect(
-        width - margin - side,
-        (title.height - side) / 2.0,
-        side,
-        side,
-    );
+    let side = px(size::LIGHT);
+    let close = rect(width - margin - side, (title.height - side) / 2.0, side, side);
     zones.push((close, Zone::Close));
 
     // The pages in a column at the left, the rows to the right of it.
@@ -211,6 +216,7 @@ fn layout(rows: &[Row], scale: f32) -> Layout {
         height: footer + px(size::FOOTER),
         title,
         close,
+        drag_end: close.x,
         tabs,
         card,
         rows: places,
@@ -250,6 +256,20 @@ extern "system" fn settings_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
             send(SettingsEvent::Down(x, y));
         }
         WM_MOUSEMOVE if wp.0 & 0x0001 != 0 => send(SettingsEvent::Move(x, y)),
+        WM_MOUSEMOVE => {
+            // Ask to be told when the pointer leaves, so that nothing stays lit.
+            let mut track = TRACKMOUSEEVENT {
+                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: hwnd,
+                dwHoverTime: 0,
+            };
+            unsafe {
+                let _ = TrackMouseEvent(&mut track);
+            }
+            send(SettingsEvent::Hover(x, y));
+        }
+        WM_MOUSELEAVE => send(SettingsEvent::Leave),
         WM_LBUTTONUP => {
             send(SettingsEvent::Up);
             unsafe {
@@ -281,6 +301,8 @@ pub struct Settings {
     problem: Option<String>,
     /// The slider being dragged: row, track.
     dragging: Option<(usize, f32, f32)>,
+    /// What the pointer is over.
+    hover: Option<Zone>,
     open: bool,
     owner: HWND,
 }
@@ -305,6 +327,7 @@ impl Settings {
             autostart: false,
             problem: None,
             dragging: None,
+            hover: None,
             open: false,
             owner,
         })
@@ -380,6 +403,7 @@ impl Settings {
             return;
         }
         self.dragging = None;
+        self.hover = None;
         self.window.set_visible(false);
         // Free the pictures until next time.
         if let Ok(children) = self.canvas.Children() {
@@ -416,6 +440,27 @@ impl Settings {
             SettingsEvent::Close => self.close(),
             SettingsEvent::Key(key) if key == VK_ESCAPE.0 => self.close(),
             SettingsEvent::Key(_) => {}
+            SettingsEvent::Hover(x, y) => {
+                if self.dragging.is_some() {
+                    return Ok(());
+                }
+                let plan = layout(&self.rows(), self.scale);
+                let over = plan
+                    .zones
+                    .iter()
+                    .rev()
+                    .find(|(area, _)| area.contains(x, y))
+                    .map(|&(_, zone)| zone);
+                if over != self.hover {
+                    self.hover = over;
+                    self.render(gfx)?;
+                }
+            }
+            SettingsEvent::Leave => {
+                if self.hover.take().is_some() {
+                    self.render(gfx)?;
+                }
+            }
             SettingsEvent::Down(x, y) => {
                 let plan = layout(&self.rows(), self.scale);
                 let hit = plan
@@ -582,7 +627,7 @@ impl Settings {
         let rows = self.rows();
         let plan = layout(&rows, self.scale);
         let px = |v: f32| (v * self.scale).round();
-        DRAG.set((plan.title.height as i32, plan.close.x as i32));
+        DRAG.set((plan.title.height as i32, plan.drag_end.floor() as i32));
         self.canvas.Children()?.RemoveAll()?;
 
         let text = self.theme.text;
@@ -610,22 +655,43 @@ impl Settings {
             gfx,
             "lumidock Settings",
             plan.title,
-            14.0,
+            13.0,
             true,
             text,
-            Align::Left,
-        )?;
-        let cross = gfx.text(
-            "\u{e8bb}",
-            Font {
-                face: Face::Icons,
-                px: px(10.0),
-                bold: false,
-            },
-            text,
-            plan.close.width,
-            plan.close.height,
             Align::Center,
+        )?;
+        // A red disc with a cross, the way macOS shows it under the pointer.
+        let side = plan.close.width;
+        let red = Color {
+            A: 255,
+            R: 255,
+            G: 95,
+            B: 87,
+        };
+        let lit = self.hover == Some(Zone::Close);
+        let disc = if lit {
+            Color {
+                R: 255,
+                G: 120,
+                B: 110,
+                ..red
+            }
+        } else {
+            red
+        };
+        self.put(gfx, &gfx.dot(side, disc)?, plan.close)?;
+        let mark = (side * 0.5).round();
+        let cross = gfx.symbol(
+            Symbol::Close,
+            mark,
+            Color {
+                A: if lit { 255 } else { 150 },
+                R: 80,
+                G: 10,
+                B: 5,
+            },
+            side,
+            side,
         )?;
         self.put(gfx, &cross, plan.close)?;
 
@@ -634,6 +700,8 @@ impl Settings {
             let chosen = page == self.page;
             if chosen {
                 self.fill(gfx, area, px(7.0), self.accent)?;
+            } else if self.hover == Some(Zone::Tab(page)) {
+                self.fill(gfx, area, px(7.0), with_alpha(text, 20))?;
             }
             let color = if chosen { white } else { text };
             let label = Rect {
@@ -681,6 +749,11 @@ impl Settings {
             self.control(gfx, &plan, index, row.control)?;
         }
 
+        let well = if self.hover == Some(Zone::OpenFile) {
+            with_alpha(text, 44)
+        } else {
+            well
+        };
         self.fill(gfx, plan.open_file, px(8.0), well)?;
         self.text(
             gfx,
@@ -736,6 +809,10 @@ impl Settings {
                     with_alpha(text, 60)
                 };
                 self.fill(gfx, area, area.height / 2.0, color)?;
+                if self.hover == Some(Zone::Toggle(index)) {
+                    let veil = if on { with_alpha(white, 38) } else { with_alpha(text, 30) };
+                    self.fill(gfx, area, area.height / 2.0, veil)?;
+                }
                 let gap = px(2.0);
                 let side = area.height - 2.0 * gap;
                 let x = if on {
@@ -761,15 +838,21 @@ impl Settings {
                     self.fill(gfx, strip, px(7.0), with_alpha(text, 22))?;
                 }
                 for (option, &area) in areas.iter().enumerate() {
+                    let pad = px(2.0);
+                    let inside = Rect {
+                        x: area.x + pad,
+                        y: area.y + pad,
+                        width: area.width - 2.0 * pad,
+                        height: area.height - 2.0 * pad,
+                    };
+                    let over = self.hover == Some(Zone::Segment(index, option));
                     if option == chosen {
-                        let pad = px(2.0);
-                        let inside = Rect {
-                            x: area.x + pad,
-                            y: area.y + pad,
-                            width: area.width - 2.0 * pad,
-                            height: area.height - 2.0 * pad,
-                        };
                         self.fill(gfx, inside, px(5.0), self.accent)?;
+                        if over {
+                            self.fill(gfx, inside, px(5.0), with_alpha(white, 38))?;
+                        }
+                    } else if over {
+                        self.fill(gfx, inside, px(5.0), with_alpha(text, 34))?;
                     }
                     let color = if option == chosen { white } else { text };
                     self.text(
@@ -809,6 +892,18 @@ impl Settings {
                     width: knob,
                     height: knob,
                 };
+                let lit = matches!(self.hover, Some(Zone::Slide(i, ..)) if i == index)
+                    || matches!(self.dragging, Some((i, ..)) if i == index);
+                if lit {
+                    let halo = px(5.0);
+                    let ring = Rect {
+                        x: circle.x - halo,
+                        y: circle.y - halo,
+                        width: knob + 2.0 * halo,
+                        height: knob + 2.0 * halo,
+                    };
+                    self.fill(gfx, ring, ring.width / 2.0, with_alpha(self.accent, 70))?;
+                }
                 self.fill(gfx, circle, knob / 2.0, white)?;
                 let shown = if range.max <= 1.0 {
                     format!("{}%", (value * 100.0).round())

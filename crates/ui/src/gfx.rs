@@ -31,8 +31,6 @@ const GLYPH: f32 = 0.72;
 #[derive(Debug, Clone, Copy)]
 pub enum Face {
     Text,
-    /// Windows' own icon font: glyphs are private-use code points.
-    Icons,
     /// A font whose letters are all as wide, for text as it was written (code, logs).
     Mono,
 }
@@ -54,7 +52,7 @@ pub enum Align {
 
 pub struct Gfx {
     pub compositor: Compositor,
-    factory: ID2D1Factory1,
+    pub(crate) factory: ID2D1Factory1,
     graphics: CompositionGraphicsDevice,
     dwrite: IDWriteFactory,
     // Composition needs this queue alive on the thread; declared last so it drops last.
@@ -69,7 +67,7 @@ pub struct Pixels<'a> {
     pub bgra: &'a [u8],
 }
 
-fn color_f(color: Color) -> D2D1_COLOR_F {
+pub(crate) fn color_f(color: Color) -> D2D1_COLOR_F {
     let channel = |c: u8| f32::from(c) / 255.0;
     D2D1_COLOR_F {
         r: channel(color.R),
@@ -134,7 +132,7 @@ impl Gfx {
     }
 
     /// Creates a surface and lets `paint` draw on it; coordinates start at (0, 0).
-    fn surface(
+    pub(crate) fn surface(
         &self,
         width: f32,
         height: f32,
@@ -164,11 +162,10 @@ impl Gfx {
         self.compositor.CreateSurfaceBrushWithSurface(&surface)
     }
 
-    fn layout(&self, text: &str, font: Font) -> Result<IDWriteTextLayout> {
+    pub(crate) fn layout(&self, text: &str, font: Font) -> Result<IDWriteTextLayout> {
         let wide: Vec<u16> = text.encode_utf16().collect();
         let family = match font.face {
             Face::Text => w!("Segoe UI Variable Text"),
-            Face::Icons => w!("Segoe Fluent Icons"),
             Face::Mono => w!("Consolas"),
         };
         let weight = if font.bold {
@@ -622,18 +619,6 @@ impl Gfx {
     pub fn settings_icon(&self, side: f32) -> Result<CompositionSurfaceBrush> {
         let tile_side = side * TILE;
         let edge = (side - tile_side) / 2.0;
-        let font = Font {
-            face: Face::Icons,
-            px: tile_side * 0.6,
-            bold: false,
-        };
-        let layout = self.layout("\u{E713}", font)?;
-        unsafe {
-            layout.SetMaxWidth(tile_side)?;
-            layout.SetMaxHeight(tile_side)?;
-            layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
-            layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
-        }
         self.surface(side, side, |dc| unsafe {
             let solid = |r: u8, g: u8, b: u8| {
                 dc.CreateSolidColorBrush(
@@ -652,14 +637,15 @@ impl Gfx {
                 radiusY: tile_side * CORNER,
             };
             dc.FillRoundedRectangle(&tile, &solid(92, 95, 104)?);
-            dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-            dc.DrawTextLayout(
-                windows_numerics::Vector2 { X: edge, Y: edge },
-                &layout,
-                &solid(246, 246, 250)?,
-                D2D1_DRAW_TEXT_OPTIONS_CLIP,
-            );
-            Ok(())
+            let glyph = tile_side * 0.6;
+            let ink = Color {
+                A: 255,
+                R: 246,
+                G: 246,
+                B: 250,
+            };
+            let at = (side - glyph) / 2.0;
+            self.paint(dc, crate::symbol::Symbol::Gear, at, at, glyph, ink)
         })
     }
 

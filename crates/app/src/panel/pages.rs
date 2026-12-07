@@ -10,22 +10,24 @@ use system::worker::{Bluetooth, Wifi};
 use super::widgets::{Round, SliderId, Tile, Widget};
 
 pub mod glyph {
-    pub const WIFI: &str = "\u{E701}";
-    pub const BLUETOOTH: &str = "\u{E702}";
-    pub const AIRPLANE: &str = "\u{E709}";
-    pub const NIGHT: &str = "\u{F08C}";
-    pub const FOCUS: &str = "\u{E708}";
-    pub const DARK: &str = "\u{E793}";
-    pub const SUN: &str = "\u{E706}";
-    pub const VOLUME: &str = "\u{E995}";
-    pub const MUTE: &str = "\u{E74F}";
-    pub const DISPLAY: &str = "\u{E7F4}";
-    pub const SETTINGS: &str = "\u{E713}";
-    pub const LOCK: &str = "\u{E72E}";
-    pub const PREVIOUS: &str = "\u{E892}";
-    pub const PLAY: &str = "\u{E768}";
-    pub const PAUSE: &str = "\u{E769}";
-    pub const NEXT: &str = "\u{E893}";
+    use ui::symbol::Symbol;
+
+    pub const WIFI: Symbol = Symbol::Wifi(3);
+    pub const BLUETOOTH: Symbol = Symbol::Bluetooth;
+    pub const AIRPLANE: Symbol = Symbol::Airplane;
+    pub const NIGHT: Symbol = Symbol::NightLight;
+    pub const FOCUS: Symbol = Symbol::Moon;
+    pub const DARK: Symbol = Symbol::DarkMode;
+    pub const SUN: Symbol = Symbol::Sun;
+    pub const VOLUME: Symbol = Symbol::Volume(3);
+    pub const MUTE: Symbol = Symbol::Muted;
+    pub const DISPLAY: Symbol = Symbol::Display;
+    pub const SETTINGS: Symbol = Symbol::Gear;
+    pub const LOCK: Symbol = Symbol::Lock;
+    pub const PREVIOUS: Symbol = Symbol::Previous;
+    pub const PLAY: Symbol = Symbol::Play;
+    pub const PAUSE: Symbol = Symbol::Pause;
+    pub const NEXT: Symbol = Symbol::Next;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

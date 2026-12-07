@@ -8,5 +8,6 @@ pub mod gfx;
 pub mod glass;
 pub mod mask;
 pub mod sprite;
+pub mod symbol;
 pub mod theme;
 pub mod warp;

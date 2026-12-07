@@ -18,6 +18,7 @@ use system::Notify;
 use ui::anim;
 use ui::gfx::{Align, Face, Font, Gfx, Pixels};
 use ui::glass::{Area, GlassWindow};
+use ui::symbol::Symbol;
 use ui::theme::Theme;
 use windows::UI::Color;
 use windows::UI::Composition::{
@@ -483,18 +484,18 @@ impl Launchpad {
         let background =
             gfx.round_rect(area.width, area.height, self.px(10.0), with_alpha(ink, 30))?;
         Self::sprite(gfx, &self.search_visual, &background.cast()?, area)?;
+        let side = self.px(13.0).round();
         let glass = Rect {
             x: area.x + self.px(10.0),
-            width: self.px(20.0),
+            width: Symbol::Search.width(side),
             ..area
         };
-        let brush = gfx.text(
-            "\u{E721}",
-            self.font(Face::Icons, 13.0),
+        let brush = gfx.symbol(
+            Symbol::Search,
+            side,
             with_alpha(ink, 150),
             glass.width,
             glass.height,
-            Align::Left,
         )?;
         Self::sprite(gfx, &self.search_visual, &brush.cast()?, glass)?;
 

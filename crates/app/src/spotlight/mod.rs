@@ -24,6 +24,7 @@ use system::Notify;
 use ui::anim;
 use ui::gfx::{Align, Face, Font, Gfx, Pixels};
 use ui::glass::{Area, GlassWindow};
+use ui::symbol::Symbol;
 use ui::theme::Theme;
 use windows::UI::Color;
 use windows::UI::Composition::{
@@ -185,23 +186,23 @@ fn with_alpha(color: Color, alpha: u8) -> Color {
     Color { A: alpha, ..color }
 }
 
-/// A glyph of the icon font for what a hit does.
-fn glyph(action: &Action) -> &'static str {
+/// The symbol for what a hit does.
+fn glyph(action: &Action) -> Symbol {
     use engine::Command as Do;
     match action {
-        Action::Open(_) => "\u{E71D}",
-        Action::OpenFile(_) => "\u{E8A5}",
-        Action::Copy(_) => "\u{E8EF}",
+        Action::Open(_) => Symbol::Grid,
+        Action::OpenFile(_) => Symbol::Document,
+        Action::Copy(_) => Symbol::Copy,
         Action::Run(command) => match command {
-            Do::Session(session::Action::Lock) => "\u{E72E}",
-            Do::Session(session::Action::Sleep) => "\u{E708}",
-            Do::Session(session::Action::SignOut) => "\u{E77B}",
-            Do::Session(session::Action::Restart) => "\u{E72C}",
-            Do::Session(session::Action::ShutDown) => "\u{E7E8}",
-            Do::EmptyTrash => "\u{E74D}",
-            Do::WindowsSettings | Do::Settings => "\u{E713}",
-            Do::Launchpad => "\u{E71D}",
-            Do::Quit => "\u{E711}",
+            Do::Session(session::Action::Lock) => Symbol::Lock,
+            Do::Session(session::Action::Sleep) => Symbol::Moon,
+            Do::Session(session::Action::SignOut) => Symbol::SignOut,
+            Do::Session(session::Action::Restart) => Symbol::Restart,
+            Do::Session(session::Action::ShutDown) => Symbol::Power,
+            Do::EmptyTrash => Symbol::Trash,
+            Do::WindowsSettings | Do::Settings => Symbol::Gear,
+            Do::Launchpad => Symbol::Grid,
+            Do::Quit => Symbol::Close,
         },
     }
 }
@@ -623,17 +624,17 @@ impl Spotlight {
 
         // The line being typed, with a magnifier in front.
         let query = layout.query();
+        let side = layout.px(17.0).round();
         let glass = Rect {
-            width: layout.px(26.0),
+            width: Symbol::Search.width(side),
             ..query
         };
-        let brush = gfx.text(
-            "\u{E721}",
-            font(Face::Icons, 18.0),
+        let brush = gfx.symbol(
+            Symbol::Search,
+            side,
             with_alpha(theme.text, 150),
             glass.width,
             glass.height,
-            Align::Left,
         )?;
         place(&brush.cast()?, glass)?;
         let words = Rect {
@@ -706,13 +707,12 @@ impl Spotlight {
                 };
                 place(&picture.cast()?, square)?;
             } else {
-                let brush = gfx.text(
+                let brush = gfx.symbol(
                     glyph(&hit.action),
-                    font(Face::Icons, 18.0),
+                    layout.px(17.0).round(),
                     ink,
                     icon.width,
                     icon.height,
-                    Align::Center,
                 )?;
                 place(&brush.cast()?, icon)?;
                 if let Some((id, source, is_app)) = picture_of

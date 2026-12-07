@@ -1,9 +1,11 @@
 //! What a panel is made of, where each piece goes, and what is under the pointer.
 //! Pure: no drawing happens here.
 
+use ui::symbol::Symbol;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tile<A> {
-    pub glyph: &'static str,
+    pub glyph: Symbol,
     pub title: String,
     pub subtitle: String,
     pub on: bool,
@@ -15,7 +17,7 @@ pub struct Tile<A> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Round<A> {
-    pub glyph: &'static str,
+    pub glyph: Symbol,
     pub caption: &'static str,
     pub on: bool,
     pub action: A,
@@ -42,7 +44,7 @@ pub enum Widget<A> {
     Slider {
         id: SliderId,
         title: &'static str,
-        glyph: &'static str,
+        glyph: Symbol,
         /// 0.0 to 1.0.
         value: f32,
         /// Clicking the heading, e.g. to see output devices.
@@ -297,7 +299,7 @@ mod tests {
 
     fn tile(name: &str) -> Tile<String> {
         Tile {
-            glyph: "",
+            glyph: Symbol::Gear,
             title: name.into(),
             subtitle: String::new(),
             on: false,
@@ -360,7 +362,7 @@ mod tests {
         let slider: Widget<String> = Widget::Slider {
             id: SliderId::Volume,
             title: "v",
-            glyph: "",
+            glyph: Symbol::Gear,
             value: 0.5,
             open: Some("outputs".into()),
         };
