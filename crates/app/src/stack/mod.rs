@@ -29,6 +29,7 @@ use windows::core::{Interface, Result, w};
 use windows_numerics::{Vector2, Vector3};
 
 use crate::app::{Command, push};
+use crate::quicklook;
 use listing::Listing;
 use loader::{Done, Loader};
 
@@ -285,6 +286,8 @@ pub struct Stack {
     open: bool,
     /// Gets the focus back when the stack closes without having started anything.
     previous: isize,
+    /// A Quick Look of the chosen item is up (Space); it follows the arrow keys.
+    looking: bool,
     /// What closed last, and when: see `REOPEN_GUARD`.
     closed: Option<(String, Instant)>,
     notify: Notify,
@@ -317,6 +320,7 @@ impl Stack {
             background_for: (0.0, 0.0),
             open: false,
             previous: 0,
+            looking: false,
             closed: None,
             notify,
             owner,
@@ -372,6 +376,7 @@ impl Stack {
 
     /// `restore` gives the focus back to what had it; not wanted when something was started.
     pub fn close(&mut self, restore: bool) {
+        self.stop_looking();
         let was_open = std::mem::take(&mut self.open);
         self.loader = None;
         if !was_open {
@@ -695,6 +700,34 @@ impl Stack {
         Ok(())
     }
 
+    /// Space: a look at the chosen item, or an end to it.
+    fn toggle_look(&mut self) {
+        if self.looking {
+            self.stop_looking();
+        } else {
+            self.looking = true;
+            self.look_at_chosen();
+        }
+    }
+
+    /// The Quick Look shows what is chosen; with nothing chosen it goes away.
+    fn look_at_chosen(&mut self) {
+        let path = self
+            .chosen
+            .and_then(|i| self.listing.entries.get(i))
+            .map(|e| e.path.clone());
+        match path {
+            Some(path) => push(Command::QuickLook(quicklook::Request::Show(path))),
+            None => self.stop_looking(),
+        }
+    }
+
+    fn stop_looking(&mut self) {
+        if std::mem::take(&mut self.looking) {
+            push(Command::QuickLook(quicklook::Request::Hide));
+        }
+    }
+
     fn open_item(&mut self, index: usize) {
         let Some(entry) = self.listing.entries.get(index).cloned() else {
             return;
@@ -715,8 +748,20 @@ impl Stack {
 
     fn key(&mut self, gfx: &Gfx, key: VIRTUAL_KEY) -> Result<()> {
         let how = match key {
+            // The first Esc ends a Quick Look, as the second closes the stack.
+            VK_ESCAPE if self.looking => {
+                self.stop_looking();
+                return Ok(());
+            }
             VK_ESCAPE => {
                 self.close(true);
+                return Ok(());
+            }
+            VK_SPACE => {
+                // Nothing chosen: nothing to look at; the first key chooses.
+                if self.chosen.is_some() || self.looking {
+                    self.toggle_look();
+                }
                 return Ok(());
             }
             VK_RETURN => {
@@ -741,7 +786,11 @@ impl Stack {
             self.layout.columns,
             how,
         );
-        self.choose(gfx, next, false)
+        let result = self.choose(gfx, next, false);
+        if self.looking {
+            self.look_at_chosen();
+        }
+        result
     }
 
     pub fn handle(&mut self, gfx: &Gfx, event: StackEvent) -> Result<()> {

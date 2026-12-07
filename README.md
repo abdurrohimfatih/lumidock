@@ -6,7 +6,7 @@ This program used to be called im-dock. On first run, Lumidock copies the conten
 `%APPDATA%\im-dock` (settings, pins, icons, themes) to `%APPDATA%\lumidock` and replaces the
 `im-dock` autostart task with `lumidock` if it was enabled. The old folder is not deleted.
 
-**Status:** Stage 12 (now playing in the menu bar), Stage 11 (stacks), Stage 10 (hot corners), Stage 9 (Spotlight). Stage 8 (multiple monitors) was written and tested on one monitor only. What is done, what is not, and notes: [docs/STAGE12.md](docs/STAGE12.md), [STAGE11](docs/STAGE11.md), [STAGE10](docs/STAGE10.md), [STAGE9](docs/STAGE9.md), [STAGE8](docs/STAGE8.md), [STAGE7](docs/STAGE7.md), [STAGE6](docs/STAGE6.md), [STAGE5](docs/STAGE5.md), [STAGE4](docs/STAGE4.md), [STAGE3](docs/STAGE3.md), [STAGE2](docs/STAGE2.md).
+**Status:** Stage 14 (Quick Look), Stage 12 (now playing in the menu bar), Stage 11 (stacks), Stage 10 (hot corners), Stage 9 (Spotlight). Stage 8 (multiple monitors) was written and tested on one monitor only. What is done, what is not, and notes: [docs/STAGE14.md](docs/STAGE14.md), [STAGE12](docs/STAGE12.md), [STAGE11](docs/STAGE11.md), [STAGE10](docs/STAGE10.md), [STAGE9](docs/STAGE9.md), [STAGE8](docs/STAGE8.md), [STAGE7](docs/STAGE7.md), [STAGE6](docs/STAGE6.md), [STAGE5](docs/STAGE5.md), [STAGE4](docs/STAGE4.md), [STAGE3](docs/STAGE3.md), [STAGE2](docs/STAGE2.md).
 
 ## Running
 
@@ -101,6 +101,11 @@ Settings > Dock > Folder click, or `folder_click = "explorer"` under `[dock]`, b
 it in Explorer; the right-click menu of the folder has both. Right-click a folder to sort its stack by date, name or kind and to show it as a grid or a list. The icon of the folder is a pile of its three newest files (`stack_icon = false` or Settings > Dock > Stack icon for the plain one). See
 [docs/STAGE11.md](docs/STAGE11.md).
 
+Quick Look: `Space` on a chosen item of a stack, or `Ctrl+Y` on a file found in Spotlight, shows
+the file in the middle of the screen without opening it (its thumbnail, or the start of its text,
+with its name, kind and size); the arrow keys change the file, `Esc` ends it. See
+[docs/STAGE14.md](docs/STAGE14.md).
+
 Now playing: the song that Windows says is playing shows in the menu bar (`Title — Artist`, with a
 note); a click opens a small panel with the song and its buttons (previous, play/pause, next). Turn it off in Settings > Menu Bar
 > Now playing or with `now_playing = false` under `[menubar]`. See [docs/STAGE12.md](docs/STAGE12.md).
@@ -141,6 +146,7 @@ cargo clippy --workspace --all-targets
 .\scripts\e2e-spotlight.ps1 # Spotlight: shortcut, sums, conversions, copying (types, uses the clipboard)
 .\scripts\e2e-hotcorners.ps1 # hot corners (moves the pointer, shows the desktop)
 .\scripts\e2e-stack.ps1     # stacks (clicks the Dock, runs a small test file; changes the settings and puts them back)
+.\scripts\e2e-quicklook.ps1 # Quick Look (own temporary configuration; moves the pointer, clicks the Dock, types)
 .\scripts\soak.ps1 -Minutes 120 # endurance test; run it while the computer is left alone
 cargo test -p system --test hardware -- --ignored --nocapture --test-threads=1
 .\scripts\measure.ps1       # RAM, handles, threads, idle CPU

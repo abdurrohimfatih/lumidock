@@ -33,6 +33,8 @@ pub enum Face {
     Text,
     /// Windows' own icon font: glyphs are private-use code points.
     Icons,
+    /// A font whose letters are all as wide, for text as it was written (code, logs).
+    Mono,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -167,6 +169,7 @@ impl Gfx {
         let family = match font.face {
             Face::Text => w!("Segoe UI Variable Text"),
             Face::Icons => w!("Segoe Fluent Icons"),
+            Face::Mono => w!("Consolas"),
         };
         let weight = if font.bold {
             DWRITE_FONT_WEIGHT_BOLD
@@ -264,6 +267,38 @@ impl Gfx {
         }
         self.surface(width, height, |dc| unsafe {
             // ClearType needs an opaque background; ours is transparent.
+            dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            let ink = dc.CreateSolidColorBrush(&color_f(color), None)?;
+            dc.DrawTextLayout(
+                windows_numerics::Vector2::default(),
+                &layout,
+                &ink,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+            );
+            Ok(())
+        })
+    }
+
+    /// Several lines of text from the top left, wrapped at `width`; what does not fit `height`
+    /// is cut off with an ellipsis. For a preview of what a file says.
+    pub fn text_block(
+        &self,
+        text: &str,
+        font: Font,
+        color: Color,
+        width: f32,
+        height: f32,
+    ) -> Result<CompositionSurfaceBrush> {
+        let layout = self.layout(text, font)?;
+        unsafe {
+            layout.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
+            layout.SetMaxWidth(width)?;
+            layout.SetMaxHeight(height)?;
+            layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
+            layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)?;
+            self.ellipsize(&layout)?;
+        }
+        self.surface(width, height, |dc| unsafe {
             dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             let ink = dc.CreateSolidColorBrush(&color_f(color), None)?;
             dc.DrawTextLayout(
@@ -425,6 +460,35 @@ impl Gfx {
             dc.DrawBitmap(
                 &bitmap,
                 Some(&rect(0.0, 0.0, side)),
+                1.0,
+                D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
+                None,
+                None,
+            );
+            Ok(())
+        })
+    }
+
+    /// A whole picture scaled to `width` x `height`; the caller keeps its proportions.
+    pub fn picture(
+        &self,
+        image: Pixels,
+        width: f32,
+        height: f32,
+    ) -> Result<CompositionSurfaceBrush> {
+        if image.bgra.len() != (image.width * image.height * 4) as usize {
+            return Err(Error::empty());
+        }
+        self.surface(width, height, |dc| unsafe {
+            let bitmap = self.bitmap(dc, image)?;
+            dc.DrawBitmap(
+                &bitmap,
+                Some(&D2D_RECT_F {
+                    left: 0.0,
+                    top: 0.0,
+                    right: width,
+                    bottom: height,
+                }),
                 1.0,
                 D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
                 None,

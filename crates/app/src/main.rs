@@ -24,6 +24,7 @@ mod menubar;
 mod overflow;
 mod panel;
 mod popup;
+mod quicklook;
 mod scroll;
 mod settings;
 mod spotlight;

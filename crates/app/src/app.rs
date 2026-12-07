@@ -37,6 +37,7 @@ use crate::menubar::{self, BarEvent, MenuBar};
 use crate::overflow::{self, Overflow, OverflowEvent};
 use crate::panel::{Panel, PanelEvent};
 use crate::popup::{Anchor, Entry, Menu, Outcome, Popup, PopupEvent};
+use crate::quicklook::{self, QuickLook};
 use crate::settings::{Settings, SettingsEvent};
 use crate::spotlight::{self, Spotlight, SpotlightEvent};
 use crate::stack::{self, Stack, StackEvent};
@@ -60,6 +61,7 @@ const WM_APP_SETTINGS: u32 = WM_APP + 10;
 const WM_APP_SPOTLIGHT_APPS: u32 = WM_APP + 11;
 const WM_APP_STACK: u32 = WM_APP + 12;
 const WM_APP_MEDIA: u32 = WM_APP + 14;
+const WM_APP_QUICKLOOK: u32 = WM_APP + 15;
 
 const TIMER_HIDE: usize = 1;
 /// Window events come in bursts: act once, shortly after the first.
@@ -132,6 +134,10 @@ pub enum Command {
     BluetoothChanged(usize),
     /// What is playing changed.
     MediaChanged,
+    /// A file is to be looked at, or the look is over.
+    QuickLook(quicklook::Request),
+    /// The file to look at has been read.
+    QuickLookLoaded,
     PowerChanged,
     Timer(usize),
 }
@@ -228,6 +234,7 @@ extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         WM_APP_NETWORK => push(Command::NetworkChanged),
         WM_APP_BLUETOOTH => push(Command::BluetoothChanged(wp.0)),
         WM_APP_MEDIA => push(Command::MediaChanged),
+        WM_APP_QUICKLOOK => push(Command::QuickLookLoaded),
         WM_APP_WORKER => push(Command::SystemReplies),
         // Percentage, cable and power source changes all arrive as this.
         WM_POWERBROADCAST if wp.0 as u32 == PBT_APMPOWERSTATUSCHANGE => {
@@ -354,6 +361,7 @@ struct App {
     launchpad: Launchpad,
     spotlight: Spotlight,
     stack: Stack,
+    quicklook: QuickLook,
     /// How long the pointer has rested in a corner of the screen.
     dwell: Dwell,
     /// The monitors' rectangles, for telling the corners of the screen.
@@ -614,6 +622,7 @@ impl App {
         self.launchpad.close(false);
         self.spotlight.close(false);
         self.stack.close(false);
+        self.quicklook.hide();
         self.settings.close();
         if let Some(genie) = &mut self.genie {
             genie.display_changed();
@@ -1354,6 +1363,16 @@ impl App {
                 .and_then(|()| self.panel_system_changed()),
             Command::NetworkChanged => self.with_bar(MenuBar::network_changed),
             Command::MediaChanged => self.with_bar(MenuBar::media_changed),
+            Command::QuickLook(quicklook::Request::Show(path)) => {
+                let monitor = monitors::at_cursor();
+                self.quicklook.show(self.theme, &path, &monitor);
+                Ok(())
+            }
+            Command::QuickLook(quicklook::Request::Hide) => {
+                self.quicklook.hide();
+                Ok(())
+            }
+            Command::QuickLookLoaded => self.quicklook.loaded(&self.gfx),
             Command::BluetoothChanged(state) => {
                 self.with_bar(|bar, gfx| bar.bluetooth_changed(gfx, state))
             }
@@ -1700,6 +1719,12 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
         theme,
         system::Notify::new(controller, WM_APP_STACK),
     )?;
+    // After the stack and Spotlight, so that it lies over them.
+    let quicklook = QuickLook::new(
+        &gfx,
+        theme,
+        system::Notify::new(controller, WM_APP_QUICKLOOK),
+    )?;
     let notify = system::Notify::new(controller, WM_APP_WORKER);
     let panel = Panel::new(&gfx, controller, theme, notify)?;
     let overflow = Overflow::new(&gfx, theme)?;
@@ -1724,6 +1749,7 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
         launchpad,
         spotlight,
         stack,
+        quicklook,
         dwell: Dwell::default(),
         corner_rects: Vec::new(),
         started: std::time::Instant::now(),

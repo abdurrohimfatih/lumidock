@@ -112,19 +112,31 @@ fn is_picture(source: &str) -> bool {
 
 /// The icon of a program, shortcut, folder or shell item (or the picture itself).
 pub fn icon(source: &str, size: u32) -> Option<Image> {
-    image_of(source, size, SIIGBF_BIGGERSIZEOK)
+    image_of(source, size, SIIGBF_BIGGERSIZEOK, false)
+}
+
+/// What a file looks like, for a preview: the shell's thumbnail of it (a photo, a page of a
+/// PDF, a frame of a video), and `None` for a file that has none (it would only be an icon).
+pub fn thumbnail(source: &str, size: u32) -> Option<Image> {
+    image_of(
+        source,
+        size,
+        SIIGBF_BIGGERSIZEOK | SIIGBF_THUMBNAILONLY,
+        true,
+    )
 }
 
 /// Like [`icon`], but never a larger rendition than asked for.
 pub fn small_icon(source: &str, size: u32) -> Option<Image> {
-    image_of(source, size, SIIGBF_RESIZETOFIT)
+    image_of(source, size, SIIGBF_RESIZETOFIT, false)
 }
 
-fn image_of(source: &str, size: u32, fit: SIIGBF) -> Option<Image> {
+fn image_of(source: &str, size: u32, fit: SIIGBF, thumbnail: bool) -> Option<Image> {
     let factory: IShellItemImageFactory = shell_item(source)
         .inspect_err(|e| log::warn!("no shell item for {source}: {e}"))
         .ok()?;
-    let flags = if is_picture(source) {
+    // A thumbnail, not only an icon, for a picture and when a preview asks.
+    let flags = if thumbnail || is_picture(source) {
         fit
     } else {
         SIIGBF_ICONONLY | fit
@@ -136,10 +148,17 @@ fn image_of(source: &str, size: u32, fit: SIIGBF) -> Option<Image> {
     unsafe {
         let bitmap = factory
             .GetImage(wanted, flags)
-            .inspect_err(|e| log::warn!("no icon for {source}: {e}"))
+            .inspect_err(|e| {
+                // Having no thumbnail is the ordinary case for most files, not a fault.
+                if thumbnail {
+                    log::debug!("no thumbnail: {e}");
+                } else {
+                    log::warn!("no icon for {source}: {e}");
+                }
+            })
             .ok()?;
         let mut image = read_bitmap(bitmap);
-        if let (true, Some(image)) = (is_picture(source), image.as_mut()) {
+        if let (true, Some(image)) = (thumbnail || is_picture(source), image.as_mut()) {
             premultiply_if_straight(&mut image.pixels);
         }
         let _ = DeleteObject(bitmap.into());

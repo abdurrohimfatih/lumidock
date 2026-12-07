@@ -37,6 +37,7 @@ use windows_numerics::{Vector2, Vector3};
 
 use crate::app::{Command, push};
 use crate::launchpad::loader::{Done, Job, Loader};
+use crate::quicklook;
 use engine::{Action, Hit};
 
 const MAX_QUERY: usize = 60;
@@ -245,6 +246,8 @@ pub struct Spotlight {
     pointer: (f32, f32),
     /// `None` when files are not to be found; else the folders searched besides the usual.
     file_folders: Option<Vec<String>>,
+    /// A Quick Look of the chosen file is up (Ctrl+Y); it follows the choice.
+    looking: bool,
     /// What is in the folders searched for files, as of `indexed`.
     files: files::Index,
     indexed: Option<Instant>,
@@ -289,6 +292,7 @@ impl Spotlight {
             background_for: (0.0, 0.0),
             pointer: (-1.0, -1.0),
             file_folders: None,
+            looking: false,
             files: files::Index::default(),
             indexed: None,
             scan: None,
@@ -383,6 +387,7 @@ impl Spotlight {
 
     /// `restore` gives the focus back to whatever had it; not wanted when something was started.
     pub fn close(&mut self, restore: bool) {
+        self.stop_looking();
         if !std::mem::take(&mut self.open) {
             return;
         }
@@ -502,7 +507,35 @@ impl Spotlight {
             .collect();
         self.hits = engine::find(&self.query, &names, &self.files);
         self.selected = 0;
+        self.sync_look();
         self.render(gfx)
+    }
+
+    // ----- a look at the chosen file -----
+
+    /// The path of the chosen hit, if it is a file.
+    fn chosen_file(&self) -> Option<String> {
+        match &self.hits.get(self.selected)?.action {
+            Action::OpenFile(path) => Some(path.clone()),
+            _ => None,
+        }
+    }
+
+    /// While a look is up it shows what is chosen; with a choice that is not a file, it ends.
+    fn sync_look(&mut self) {
+        if !self.looking {
+            return;
+        }
+        match self.chosen_file() {
+            Some(path) => push(Command::QuickLook(quicklook::Request::Show(path))),
+            None => self.stop_looking(),
+        }
+    }
+
+    fn stop_looking(&mut self) {
+        if std::mem::take(&mut self.looking) {
+            push(Command::QuickLook(quicklook::Request::Hide));
+        }
     }
 
     // ----- drawing -----
@@ -728,6 +761,7 @@ impl Spotlight {
     fn choose(&mut self, gfx: &Gfx, index: usize) -> Result<()> {
         if index != self.selected && index < self.hits.len() {
             self.selected = index;
+            self.sync_look();
             self.render(gfx)?;
         }
         Ok(())
@@ -778,6 +812,17 @@ impl Spotlight {
 
     fn key(&mut self, gfx: &Gfx, key: VIRTUAL_KEY) -> Result<Option<Request>> {
         match key {
+            // The first Esc ends a Quick Look.
+            VK_ESCAPE if self.looking => self.stop_looking(),
+            // Ctrl+Y: a look at the chosen file (Space is for typing).
+            VK_Y if unsafe { GetKeyState(i32::from(VK_CONTROL.0)) } < 0 => {
+                if self.looking {
+                    self.stop_looking();
+                } else if self.chosen_file().is_some() {
+                    self.looking = true;
+                    self.sync_look();
+                }
+            }
             VK_ESCAPE if !self.query.is_empty() => {
                 self.query.clear();
                 self.search(gfx)?;
@@ -790,10 +835,12 @@ impl Spotlight {
             }
             VK_DOWN | VK_TAB if !self.hits.is_empty() => {
                 self.selected = (self.selected + 1) % self.hits.len();
+                self.sync_look();
                 self.render(gfx)?;
             }
             VK_UP if !self.hits.is_empty() => {
                 self.selected = (self.selected + self.hits.len() - 1) % self.hits.len();
+                self.sync_look();
                 self.render(gfx)?;
             }
             VK_RETURN => {
