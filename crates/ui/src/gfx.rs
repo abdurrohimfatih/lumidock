@@ -450,8 +450,8 @@ impl Gfx {
         })
     }
 
-    /// A red dot with a thin white rim, filling a `side` x `side` surface: the badge on an icon.
-    pub fn badge(&self, side: f32) -> Result<CompositionSurfaceBrush> {
+    /// A dot of `fill` with a thin white rim, filling a `side` x `side` surface: the badge on an icon.
+    pub fn badge(&self, side: f32, fill: Color) -> Result<CompositionSurfaceBrush> {
         self.surface(side, side, |dc| unsafe {
             let rim = dc.CreateSolidColorBrush(
                 &color_f(Color {
@@ -462,15 +462,7 @@ impl Gfx {
                 }),
                 None,
             )?;
-            let red = dc.CreateSolidColorBrush(
-                &color_f(Color {
-                    A: 255,
-                    R: 255,
-                    G: 59,
-                    B: 48,
-                }),
-                None,
-            )?;
+            let red = dc.CreateSolidColorBrush(&color_f(fill), None)?;
             let centre = windows_numerics::Vector2 {
                 X: side / 2.0,
                 Y: side / 2.0,

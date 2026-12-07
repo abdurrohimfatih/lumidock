@@ -126,6 +126,8 @@ pub enum Command {
     WindowsChanged,
     /// This window flashes to ask for attention.
     WindowFlashed(isize),
+    /// The number of downloads in the Downloads folder changed.
+    DownloadsChanged,
     /// The window the system says came to the front; asking right then may still name the old one.
     ForegroundChanged(isize),
     ForegroundMoved,
@@ -220,6 +222,7 @@ extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         WM_APP_SPOTLIGHT_APPS => push(Command::SpotlightApps),
         WM_APP_STACK => push(Command::StackLoaded),
         dock::WM_APP_FOLDER_PILE => push(Command::FolderPiles),
+        dock::WM_APP_DOWNLOADS => push(Command::DownloadsChanged),
         WM_APP_LAUNCHPAD => push(Command::ToggleLaunchpad),
         WM_APP_APPS => push(Command::AppsLoaded),
         WM_APP_ANIMATING => push(Command::Animating(wp.0 != 0)),
@@ -1353,6 +1356,7 @@ impl App {
                 Ok(())
             }
             Command::WindowFlashed(window) => self.docks.flashed(&self.gfx, window),
+            Command::DownloadsChanged => self.docks.downloads_changed(&self.gfx),
             Command::ForegroundChanged(window) => {
                 self.follow_foreground();
                 self.soon(TIMER_REFRESH, 120);

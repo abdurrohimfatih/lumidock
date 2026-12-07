@@ -111,7 +111,8 @@ icon in the Dock, until the window comes to the front. A dot only, not a count o
 (Windows keeps those to the taskbar of Explorer). Turn it off in Settings > Windows or with
 `badges = false` under `[dock]`. The menu of a browser in the Dock has New Window and New Incognito Window
 (New InPrivate in Edge, New Private in Firefox). The menu of a running app also has Hide and Hide Others
-(minimize its windows, or those of every other app). See [docs/STAGE15.md](docs/STAGE15.md).
+(minimize its windows, or those of every other app). A pinned Downloads folder shows a blue dot while
+something downloads into it and a green one when it is done. See [docs/STAGE15.md](docs/STAGE15.md).
 
 Now playing: the song that Windows says is playing shows in the menu bar (`Title — Artist`, with a
 note); a click opens a small panel with the song and its buttons (previous, play/pause, next). Turn it off in Settings > Menu Bar

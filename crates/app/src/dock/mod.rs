@@ -20,6 +20,7 @@ use common::custom_icons::{self, CustomIcons};
 use common::dock_file::{self, AppPin, DockFile, Pin, StackSort, StackView};
 use shell::appbar::{Edge, Strip};
 use shell::apps::{self, APPS_FOLDER, RECYCLE_BIN};
+use shell::downloads;
 use shell::icon_theme::IconTheme;
 use shell::monitors;
 use shell::peek::Peek;
@@ -35,6 +36,7 @@ use ui::glass::{Area, GlassWindow};
 use ui::mask;
 use ui::theme::Theme;
 use ui::warp::Frame;
+use windows::UI::Color;
 use windows::UI::Composition::{CompositionSurfaceBrush, ContainerVisual, SpriteVisual};
 use windows::Win32::Foundation::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -77,6 +79,8 @@ pub const TIMER_PEEK_CHECK: usize = 17;
 /// every other timer of the controller is below it.
 /// Posted to the controller when a folder's pile of pictures has been made.
 pub const WM_APP_FOLDER_PILE: u32 = WM_APP + 13;
+/// The number of downloads in the Downloads folder changed.
+pub const WM_APP_DOWNLOADS: u32 = WM_APP + 16;
 
 pub const TIMER_STRIDE: usize = 100;
 const PEEK_CHECK_MS: u32 = 400;
@@ -336,6 +340,16 @@ pub struct Dock {
     gliding: bool,
     dot: Option<CompositionSurfaceBrush>,
     badge: Option<CompositionSurfaceBrush>,
+    badge_busy: Option<CompositionSurfaceBrush>,
+    badge_done: Option<CompositionSurfaceBrush>,
+    /// Watches the Downloads folder while it is pinned, for the badge on its icon.
+    downloads: Option<downloads::Watch>,
+    /// The path of the Downloads folder, as asked once.
+    downloads_folder: Option<String>,
+    /// Something was downloading at the last look.
+    downloads_busy: bool,
+    /// A download has finished and the folder has not been looked at since.
+    downloads_done: bool,
     /// Windows that flashed to ask for attention and have not been looked at since.
     attention: HashSet<isize>,
     settings: config::Dock,
@@ -478,6 +492,12 @@ impl Dock {
             gliding: true,
             dot: None,
             badge: None,
+            badge_busy: None,
+            badge_done: None,
+            downloads: None,
+            downloads_folder: downloads::folder().and_then(|p| p.to_str().map(String::from)),
+            downloads_busy: false,
+            downloads_done: false,
             attention: HashSet::new(),
             settings,
             theme,
@@ -666,7 +686,10 @@ impl Dock {
         self.label.SetIsVisible(false)?;
         let side = (4.0 * self.scale).round().max(3.0);
         self.dot = Some(gfx.dot(side, self.theme.text)?);
-        self.badge = Some(gfx.badge(48.0)?);
+        let dot = |r, g, b| Color { A: 255, R: r, G: g, B: b };
+        self.badge = Some(gfx.badge(48.0, dot(255, 59, 48))?);
+        self.badge_busy = Some(gfx.badge(48.0, dot(10, 132, 255))?);
+        self.badge_done = Some(gfx.badge(48.0, dot(48, 209, 88))?);
         self.refresh(gfx)
     }
 
@@ -693,6 +716,7 @@ impl Dock {
         // A window that is gone asks for nothing.
         self.attention
             .retain(|&window| unsafe { IsWindow(Some(tasks::handle(window))).as_bool() });
+        self.sync_downloads();
         self.listed = windows;
         let same_row = items.len() == self.items.len()
             && items.iter().zip(&self.items).all(|(a, b)| a.key == b.key);
@@ -808,6 +832,7 @@ impl Dock {
     fn update_indicators(&mut self, gfx: &Gfx) -> Result<()> {
         let height = self.metrics.icon * 0.4;
         for entry in &self.items {
+            let downloads = self.downloads_badge(entry).cloned();
             let Some(view) = self.views.get_mut(&entry.key) else {
                 continue;
             };
@@ -817,11 +842,95 @@ impl Dock {
                     .windows
                     .iter()
                     .any(|w| self.attention.contains(&w.hwnd));
-            view.set_badge(self.badge.as_ref().filter(|_| asks))?;
+            let brush = if asks {
+                self.badge.as_ref()
+            } else {
+                downloads.as_ref()
+            };
+            view.set_badge(brush)?;
             view.set_bouncing(
                 gfx,
                 self.launching.contains_key(&entry.key).then_some(height),
             )?;
+        }
+        Ok(())
+    }
+
+    /// Whether this item is the folder whose downloads are being watched.
+    fn is_downloads(&self, entry: &Item) -> bool {
+        let Some(watch) = &self.downloads else {
+            return false;
+        };
+        entry.kind == Kind::Folder
+            && matches!(
+                entry.pin.and_then(|i| self.pins.get(i)),
+                Some(Pin::Folder { path, .. }) if downloads::same_folder(path, watch.folder())
+            )
+    }
+
+    /// A blue dot while something downloads into the folder, a green one once it is done and
+    /// until the folder is looked at.
+    fn downloads_badge(&self, entry: &Item) -> Option<&CompositionSurfaceBrush> {
+        if !self.is_downloads(entry) {
+            return None;
+        }
+        let active = self.downloads.as_ref().map_or(0, downloads::Watch::active);
+        if active > 0 {
+            self.badge_busy.as_ref()
+        } else if self.downloads_done {
+            self.badge_done.as_ref()
+        } else {
+            None
+        }
+    }
+
+    /// Starts or ends the watch of the Downloads folder: it runs while that folder is pinned
+    /// and badges are on.
+    fn sync_downloads(&mut self) {
+        let wanted = self
+            .settings
+            .badges
+            .then(|| {
+                self.pins.iter().find_map(|pin| match pin {
+                    Pin::Folder { path, .. }
+                        if self
+                            .downloads_folder
+                            .as_deref()
+                            .is_some_and(|folder| downloads::same_folder(path, folder)) =>
+                    {
+                        Some(path.clone())
+                    }
+                    _ => None,
+                })
+            })
+            .flatten();
+        if self.downloads.as_ref().map(downloads::Watch::folder) == wanted.as_deref() {
+            return;
+        }
+        let notify = Notify::new(self.owner, WM_APP_DOWNLOADS);
+        self.downloads = wanted
+            .and_then(|path| downloads::Watch::start(&path, move || notify.post(0)));
+        self.downloads_busy = self.downloads.as_ref().is_some_and(|w| w.active() > 0);
+        self.downloads_done = false;
+    }
+
+    /// The number of downloads changed.
+    pub fn downloads_changed(&mut self, gfx: &Gfx) -> Result<()> {
+        let busy = self.downloads.as_ref().is_some_and(|w| w.active() > 0);
+        if busy {
+            self.downloads_done = false;
+        } else if self.downloads_busy {
+            self.downloads_done = true;
+        }
+        self.downloads_busy = busy;
+        self.update_indicators(gfx)
+    }
+
+    /// The folder was opened: whatever finished downloading has been seen.
+    fn folder_seen(&mut self, gfx: &Gfx, index: usize) -> Result<()> {
+        if self.downloads_done && self.is_downloads(&self.items[index]) {
+            self.downloads_done = false;
+            self.update_indicators(gfx)?;
         }
         Ok(())
     }
@@ -2354,6 +2463,7 @@ impl Dock {
                 model::Click::Minimize(window) => tasks::minimize(window),
             },
             Kind::Folder => {
+                self.folder_seen(gfx, index)?;
                 if self.settings.folder_click == FolderClick::Stack {
                     self.show_stack(index);
                 } else {
@@ -2576,11 +2686,13 @@ impl Dock {
             }
             Action::ShowStack => {
                 if let Some(index) = index {
+                    self.folder_seen(gfx, index)?;
                     self.show_stack(index);
                 }
             }
             Action::OpenFolder => {
                 if let Some(index) = index {
+                    self.folder_seen(gfx, index)?;
                     self.open_folder(index);
                 }
             }

@@ -590,7 +590,7 @@ pub fn rows(page: Page, config: &Config, autostart: bool, themes: &[String]) -> 
             row(
                 Setting::Badges,
                 "Badges in the Dock",
-                "A red dot on an app whose window asks for attention",
+                "A red dot on an app that asks for attention, a blue or green one on Downloads",
                 Toggle(config.dock.badges),
             ),
         ],

@@ -260,6 +260,14 @@ impl Docks {
         Ok(())
     }
 
+    /// The downloads in the Downloads folder changed.
+    pub fn downloads_changed(&mut self, gfx: &Gfx) -> Result<()> {
+        for pane in &mut self.panes {
+            pane.downloads_changed(gfx)?;
+        }
+        Ok(())
+    }
+
     /// A window flashed to ask for attention.
     pub fn flashed(&mut self, gfx: &Gfx, window: isize) -> Result<()> {
         for pane in &mut self.panes {

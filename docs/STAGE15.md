@@ -11,7 +11,7 @@ exactly this) gets the dot on its app's icon, whether the app is pinned or only 
 app's windows may ask; the dot stays until one of them has been brought to the front, or the window
 that asked is closed. The window in front asks for nothing (it is already being looked at).
 
-Off in Settings > Windows > Badges in the Dock, or `badges = false` under `[dock]`.
+Off in Settings > Windows > Badges in the Dock, or `badges = false` under `[dock]` (this turns off the dots on Downloads too, see below).
 
 ## What it does not do
 
@@ -82,3 +82,29 @@ against the files on this machine). Reading the recent *documents* of a program 
 programs on this machine only Explorer had any, so it was not built.
 
 Tested: the lists and the arguments (unit). Not tried on a screen: the menu needs the pointer.
+
+## Downloads under way (same stage)
+
+The icon of the Downloads folder, when it is pinned in the Dock, gets a **blue dot** while a download
+is under way into it and a **green dot** when that is finished, until the folder is opened (a click
+for the stack, or Show as Stack, or Open in Explorer). A new download takes the green dot away.
+`badges = false` turns it off.
+
+A download under way is a half-written file the browser leaves in the folder: `.crdownload`
+(Chrome, Edge, Brave, Opera and the others built on them), `.part` (Firefox), `.opdownload`,
+`.download`, `.partial`. Programs that write the file whole at the end (some download managers) are
+not seen. There is no progress ring: a browser does not write the size of the whole file where a
+program can read it, so how far along a download is cannot be known. Only that one is under way.
+
+How it works: `shell\downloads.rs` is a thread that waits for the folder to change
+(`FindFirstChangeNotificationW`, so no polling), looks 0.5 s later (a download changes its file all
+the time) and says when the number of half-written files changes (`WM_APP + 16`); `dock\mod.rs:
+sync_downloads, downloads_badge` starts it when the Downloads folder is pinned and ends it when not.
+The badge is the same visual as the attention dot (`ui\gfx.rs: badge`, now with a colour).
+
+Tested: `shell\downloads` against real files in a temporary folder (counting, the watch firing on a
+new and a renamed file, ending on drop) and `scripts\e2e-downloads.ps1` (passes: blue while a
+`.crdownload` exists, green after it is renamed, green gone when a new one starts, none with
+`badges = false`). It names a temporary folder as the Downloads folder with
+`LUMIDOCK_DOWNLOADS_DIR`, so the real one is not touched. Not tried: a real browser download, and
+the click that clears the green dot (it needs the pointer).
