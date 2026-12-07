@@ -44,6 +44,12 @@ pub enum Symbol {
     DarkMode,
     Sun,
     Display,
+    /// Two screens showing the same.
+    DisplayDuplicate,
+    /// Two screens side by side.
+    DisplayExtend,
+    /// A screen with its picture on.
+    DisplayOn,
     Gear,
     Lock,
     Previous,
@@ -82,6 +88,9 @@ impl Symbol {
             | Self::DarkMode
             | Self::Sun
             | Self::Display
+            | Self::DisplayDuplicate
+            | Self::DisplayExtend
+            | Self::DisplayOn
             | Self::Gear
             | Self::Lock
             | Self::Previous
@@ -668,6 +677,33 @@ impl Gfx {
                 0.08,
                 false,
             ),
+            Symbol::DisplayDuplicate => {
+                let front = rounded(0.34, 0.38, 0.62, 0.46, 0.07);
+                self.stroke(pen, &[rounded(0.04, 0.14, 0.62, 0.46, 0.07)], 0.08, false)?;
+                self.erase(pen, &[rounded(0.34, 0.38, 0.62, 0.46, 0.07)])?;
+                self.stroke(pen, &[front], 0.08, false)
+            }
+            Symbol::DisplayExtend => self.stroke(
+                pen,
+                &[
+                    rounded(0.03, 0.26, 0.43, 0.48, 0.07),
+                    rounded(0.54, 0.26, 0.43, 0.48, 0.07),
+                ],
+                0.08,
+                false,
+            ),
+            Symbol::DisplayOn => {
+                self.fill(pen, &[rounded(0.06, 0.14, 0.88, 0.56, 0.08)], &pen.ink)?;
+                self.stroke(
+                    pen,
+                    &[
+                        polyline(&[(0.5, 0.7), (0.5, 0.86)], false),
+                        polyline(&[(0.3, 0.88), (0.7, 0.88)], false),
+                    ],
+                    0.08,
+                    false,
+                )
+            }
             Symbol::Gear => {
                 self.stroke(pen, &[circle(0.5, 0.5, 0.28)], 0.1, false)?;
                 let teeth: Vec<Figure> = (0..8)

@@ -459,18 +459,21 @@ fn display(state: &Snapshot) -> Vec<Widget<Action>> {
         widgets.push(slider);
     }
     widgets.push(Widget::Section("Project".into()));
+    let projection = |label: &str, symbol, mode| {
+        let mut widget = row(label, "", Action::Project(mode));
+        if let Widget::Row { badge, .. } = &mut widget {
+            *badge = Some(symbol);
+        }
+        widget
+    };
     widgets.extend([
-        row(
-            "PC screen only",
-            "",
-            Action::Project(Projection::ThisScreen),
-        ),
-        row("Duplicate", "", Action::Project(Projection::Duplicate)),
-        row("Extend", "", Action::Project(Projection::Extend)),
-        row(
+        projection("PC screen only", Symbol::Display, Projection::ThisScreen),
+        projection("Duplicate", Symbol::DisplayDuplicate, Projection::Duplicate),
+        projection("Extend", Symbol::DisplayExtend, Projection::Extend),
+        projection(
             "Second screen only",
-            "",
-            Action::Project(Projection::OtherScreen),
+            Symbol::DisplayOn,
+            Projection::OtherScreen,
         ),
     ]);
     widgets.push(Widget::Section(String::new()));
