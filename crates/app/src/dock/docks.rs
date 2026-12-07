@@ -340,6 +340,11 @@ impl Docks {
         Ok(())
     }
 
+    /// The windows of the docks, so that the minimize animation can pass behind them.
+    pub fn windows(&self) -> Vec<isize> {
+        self.panes.iter().map(|pane| pane.handle_of_window()).collect()
+    }
+
     /// Where each window's icon is, for the minimize and restore animation: in the dock on
     /// the monitor the window is on, or in the first dock if that monitor has none.
     pub fn targets(&self) -> Vec<genie::Target> {

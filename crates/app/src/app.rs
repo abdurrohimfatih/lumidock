@@ -1414,7 +1414,7 @@ impl App {
             let pending = COMMANDS.with_borrow_mut(std::mem::take);
             if pending.is_empty() {
                 if let Some(genie) = &mut self.genie {
-                    genie.update(&self.docks.targets());
+                    genie.update(&self.docks.targets(), &self.docks.windows());
                 }
                 return true;
             }

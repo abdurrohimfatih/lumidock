@@ -469,10 +469,21 @@ pub fn foreground_state() -> Foreground {
             return Foreground::default();
         }
         let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+        let monitor = monitors::of_window(hwnd);
+        let fullscreen = monitor
+            .as_ref()
+            .is_some_and(|monitor| covers_as_fullscreen(rect, monitor.rect, style));
+        // A window that is being maximized grows into the work area over a moment. Judge it
+        // by where it ends up, or the dock would slide away and come back for nothing.
+        if !fullscreen
+            && IsZoomed(hwnd).as_bool()
+            && let Some(monitor) = &monitor
+        {
+            rect = monitor.work;
+        }
         Foreground {
             rect: Some(rect),
-            fullscreen: monitors::of_window(hwnd)
-                .is_some_and(|monitor| covers_as_fullscreen(rect, monitor.rect, style)),
+            fullscreen,
         }
     }
 }

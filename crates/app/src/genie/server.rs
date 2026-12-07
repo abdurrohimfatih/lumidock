@@ -45,6 +45,8 @@ const FORGET_PICTURES: u32 = WM_APP + 0x23;
 pub struct Shared {
     /// Where each listed window's dock icon is, in screen pixels.
     pub icons: HashMap<isize, Frame>,
+    /// The windows of the docks: the animation passes behind them.
+    pub docks: Vec<isize>,
     /// The listed windows that carry the hook, and so can be animated both ways.
     pub hooked: HashSet<isize>,
     pub effect: Effect,
@@ -479,12 +481,52 @@ impl Server {
         0
     }
 
+    /// The lowest of the docks' windows: below it, a picture is behind all of them.
+    fn lowest_dock(&self) -> Option<HWND> {
+        let docks = {
+            let shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+            shared.docks.clone()
+        };
+        let mut lowest = None;
+        let mut next = unsafe { GetTopWindow(None) };
+        // Bounded: the order can change under our feet.
+        for _ in 0..4000 {
+            let Ok(window) = next else {
+                break;
+            };
+            if docks.contains(&(window.0 as isize)) {
+                lowest = Some(window);
+            }
+            next = unsafe { GetWindow(window, GW_HWNDNEXT) };
+        }
+        lowest
+    }
+
+    /// Puts the picture right behind the docks, and still in front of every other window.
+    fn behind_dock(&self, animation: &Animation) {
+        if let Some(dock) = self.lowest_dock() {
+            unsafe {
+                let _ = SetWindowPos(
+                    animation.sprite.hwnd(),
+                    Some(dock),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
+        }
+    }
+
     /// Pictures start above everything, which suits the front window: whatever Windows
-    /// activates next must not cover its animation. Any other window's picture takes the
+    /// activates next must not cover its animation. But the icon it heads for is in the
+    /// dock, and the picture goes behind that. Any other window's picture takes the
     /// window's own place in the stack, so that it does not pop up over the ones in front
     /// of it.
     fn stack(&self, animation: &Animation) {
         if animation.window.0 as isize == self.front.get() {
+            self.behind_dock(animation);
             return;
         }
         if let Ok(above) = unsafe { GetWindow(animation.window, GW_HWNDPREV) } {
@@ -661,6 +703,8 @@ impl Server {
                 return Ok(());
             };
             self.tell(true);
+            // The window that comes back is the one in front: its picture goes behind the dock.
+            self.behind_dock(&animation);
             animation.draw()?;
             self.active.borrow_mut().push(animation);
         }

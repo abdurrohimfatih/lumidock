@@ -66,6 +66,7 @@ impl Genie {
             .ok()?;
         let shared = Arc::new(Mutex::new(Shared {
             icons: HashMap::new(),
+            docks: Vec::new(),
             hooked: HashSet::new(),
             effect,
             duration: Duration::from_millis(settings.minimize_ms.into()),
@@ -108,10 +109,13 @@ impl Genie {
     }
 
     /// Takes in what the dock shows now.
-    pub fn update(&mut self, targets: &[Target]) {
+    pub fn update(&mut self, targets: &[Target], docks: &[isize]) {
         {
             let mut shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
             shared.icons = targets.iter().map(|t| (t.window, t.icon)).collect();
+            if shared.docks != docks {
+                shared.docks = docks.to_vec();
+            }
         }
         let mut windows: Vec<isize> = targets.iter().map(|t| t.window).collect();
         windows.sort_unstable();

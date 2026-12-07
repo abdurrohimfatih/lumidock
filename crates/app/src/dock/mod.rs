@@ -91,6 +91,9 @@ const PREVIEW_GRACE_MS: u32 = 450;
 const PREVIEW_SWITCH_MS: u32 = 180;
 
 const SETTLE_MS: u32 = 240;
+/// How long a window must cover the screen before the dock goes away for it: a window being
+/// maximized covers it for a moment, and the dock must not flicker out and back.
+const FULLSCREEN_WAIT: Duration = Duration::from_millis(200);
 const LAUNCH_POLL_MS: u32 = 400;
 /// An app that shows no window within this time stops bouncing.
 const LAUNCH_PATIENCE: Duration = Duration::from_secs(8);
@@ -403,6 +406,8 @@ pub struct Dock {
     menu: Option<Pending>,
     press: Option<Press>,
     presence: Presence,
+    /// Since when a window covers the screen, while the dock still waits to see if it stays.
+    covered_since: Option<Instant>,
     launching: HashMap<Key, Instant>,
     /// Apps that hop to ask for attention, and until when.
     calling: HashMap<Key, Instant>,
@@ -555,6 +560,7 @@ impl Dock {
             menu: None,
             press: None,
             presence: Presence::Shown,
+            covered_since: None,
             launching: HashMap::new(),
             calling: HashMap::new(),
             trash_empty: recycle::is_empty(),
@@ -1778,7 +1784,7 @@ impl Dock {
             top: self.screen.bottom - (self.glass_height() + self.margin()) as i32,
             bottom: self.screen.bottom,
         };
-        let next = if self.held {
+        let mut next = if self.held {
             Presence::Shown
         } else {
             visibility::presence(
@@ -1788,6 +1794,17 @@ impl Dock {
                 dock,
             )
         };
+        if next == Presence::Gone && self.presence != Presence::Gone {
+            let since = *self.covered_since.get_or_insert_with(Instant::now);
+            if since.elapsed() < FULLSCREEN_WAIT {
+                // Not yet: look again shortly, and stay as we are meanwhile.
+                self.settle_later();
+                next = self.presence;
+            }
+        }
+        if next != Presence::Gone {
+            self.covered_since = None;
+        }
         if next != Presence::Gone {
             self.keep_reachable(dock);
         }
@@ -2379,6 +2396,11 @@ impl Dock {
     }
 
     /// Whether `hwnd` is this dock's window or its preview.
+    /// The dock's own window.
+    pub fn handle_of_window(&self) -> isize {
+        self.window.hwnd().0 as isize
+    }
+
     pub fn owns(&self, hwnd: isize) -> bool {
         self.window.hwnd().0 as isize == hwnd || self.preview.hwnd().0 as isize == hwnd
     }
