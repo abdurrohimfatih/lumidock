@@ -64,3 +64,21 @@ The choice of windows is pure and tested (`dock\model.rs: to_hide, to_hide_other
 and the action are in `dock\mod.rs`. Not run on a screen: the menu needs the pointer, and the e2e
 scripts that move it are for the user to run. A shortcut (macOS has Cmd+H) is not done: Windows
 keys are mostly taken, and the keyboard watch is only for `Win+D` and `Win+M`.
+
+## A browser's private window (same stage)
+
+Right-click a browser in the Dock, as in the Start menu: **New Window** and **New Incognito
+Window** (**New InPrivate Window** for Edge, **New Private Window** for Firefox), whether the
+browser is pinned or only running. They are the browser started again with `--new-window` and
+`--incognito` (`--inprivate`, `-new-window`, `-private-window`), after the arguments the pin has
+(a profile, say). Chrome, Brave, Chromium, Vivaldi, Edge and Firefox are known, by program name
+(`dock\jump.rs`). A web app of a browser (WhatsApp Web) does not get them.
+
+Why a fixed list: the tasks other programs show in the Start menu are written by those programs
+into undocumented binary files (`%APPDATA%\Microsoft\Windows\Recent\CustomDestinations`), named by a
+hash of the application ID that could not be reproduced here (several CRC-64 variants tried
+against the files on this machine). Reading the recent *documents* of a program is possible
+(`IApplicationDocumentLists`) but only for programs with an explicit application ID; of the
+programs on this machine only Explorer had any, so it was not built.
+
+Tested: the lists and the arguments (unit). Not tried on a screen: the menu needs the pointer.

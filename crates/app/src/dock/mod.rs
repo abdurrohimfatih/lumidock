@@ -3,6 +3,7 @@
 
 mod docks;
 mod droptarget;
+mod jump;
 mod layout;
 mod model;
 mod pile;
@@ -255,6 +256,8 @@ fn shorten(text: &str) -> String {
 enum Action {
     Activate(isize),
     NewInstance,
+    /// Start the app again with these arguments: a browser's private window.
+    Task(&'static str),
     Elevated,
     Keep,
     Remove,
@@ -862,6 +865,13 @@ impl Dock {
 
     /// The executable an app item stands for, without the extension, in lowercase.
     fn exe_name(&self, index: usize) -> Option<String> {
+        let path = self.exe_path(index)?;
+        let name = std::path::Path::new(&path).file_stem()?.to_str()?;
+        Some(name.to_lowercase())
+    }
+
+    /// The executable an app item stands for, with its path.
+    fn exe_path(&self, index: usize) -> Option<String> {
         let pin = self.app_pin(index);
         let from_pin = pin.map(|p| p.exe.clone()).filter(|e| !e.is_empty());
         let from_window = self.items[index]
@@ -879,9 +889,27 @@ impl Dock {
                 None
             }
         });
-        let path = from_pin.or(from_window).or(from_target)?;
-        let name = std::path::Path::new(&path).file_stem()?.to_str()?;
-        Some(name.to_lowercase())
+        from_pin.or(from_window).or(from_target)
+    }
+
+    /// The tasks of a browser (a private window) for this item; none for a web app, which
+    /// shares its browser's program but is not a window of it.
+    fn browser_tasks(&self, index: usize) -> &'static [jump::Task] {
+        let web_app = self.items[index]
+            .windows
+            .iter()
+            .filter_map(|w| w.aumid.as_deref())
+            .chain(
+                self.app_pin(index)
+                    .into_iter()
+                    .flat_map(|p| p.ids.iter().map(String::as_str)),
+            )
+            .any(model::is_web_app);
+        if web_app {
+            return &[];
+        }
+        self.exe_name(index)
+            .map_or(&[][..], |name| jump::tasks_of(&name))
     }
 
     /// The picture the icon theme has for this item, if one is in use and has it.
@@ -2413,12 +2441,16 @@ impl Dock {
                     menu.item(shorten(&window.title), Action::Activate(window.hwnd));
                 }
                 menu.separator();
-                let open = if entry.windows.is_empty() {
-                    "Open"
-                } else {
-                    "New Window"
-                };
-                menu.item(open, Action::NewInstance);
+                let tasks = index.map_or(&[][..], |i| self.browser_tasks(i));
+                if entry.windows.is_empty() {
+                    menu.item("Open", Action::NewInstance);
+                } else if tasks.is_empty() {
+                    menu.item("New Window", Action::NewInstance);
+                }
+                // A browser's own "New Window" comes with them.
+                for task in tasks {
+                    menu.item(task.label, Action::Task(task.args));
+                }
                 let store_app = self
                     .app_pin(index.unwrap_or_default())
                     .is_some_and(|app| app.target.starts_with(APPS_FOLDER));
@@ -2529,6 +2561,12 @@ impl Dock {
             Action::NewInstance | Action::Elevated => {
                 if let Some(index) = index {
                     self.launch(gfx, index, matches!(action, Action::Elevated))?;
+                }
+            }
+            Action::Task(task) => {
+                if let (Some(index), Some(exe)) = (index, index.and_then(|i| self.exe_path(i))) {
+                    let pinned = self.app_pin(index).map(|p| p.args.clone()).unwrap_or_default();
+                    apps::launch(self.owner, &exe, &jump::arguments(&pinned, task), false);
                 }
             }
             Action::Open => {

@@ -47,7 +47,7 @@ fn split_path(path: &str) -> (String, String) {
 }
 
 /// Web apps share their browser's executable but are applications of their own.
-fn is_web_app(aumid: &str) -> bool {
+pub fn is_web_app(aumid: &str) -> bool {
     aumid.to_lowercase().contains("_crx_")
 }
 
