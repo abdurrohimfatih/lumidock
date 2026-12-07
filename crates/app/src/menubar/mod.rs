@@ -17,6 +17,7 @@ use shell::keys;
 use shell::monitors::{self, Monitor};
 use shell::recycle;
 use shell::session;
+use shell::spaces::{self, Spaces};
 use shell::tasks::{self, WindowInfo};
 use shell::tray::{self, Button, IconKey, TrayHost, TrayIcon};
 use system::audio::Speaker;
@@ -119,6 +120,8 @@ enum Id {
     Bluetooth,
     Media,
     Language,
+    /// The virtual desktop that is showing.
+    Space,
     Tray(IconKey),
     /// The arrow that opens the tray icons kept out of the bar.
     TrayMore,
@@ -134,7 +137,7 @@ enum Placement {
 
 impl Id {
     fn has_menu(&self) -> bool {
-        matches!(self, Id::Logo | Id::App | Id::Title(_))
+        matches!(self, Id::Logo | Id::App | Id::Title(_) | Id::Space)
     }
 }
 
@@ -168,6 +171,10 @@ pub enum Action {
     Launchpad,
     Quit,
     NewInstance,
+    /// Go to the virtual desktop at this index.
+    Space(usize),
+    NewSpace,
+    CloseSpace,
     NewDesktopItem(desktop::Item),
     ToggleDesktopIcons,
     EmptyTrash,
@@ -305,6 +312,8 @@ pub struct MenuBar {
     media: Option<Media>,
     speaker: Option<Speaker>,
     language: Option<String>,
+    /// The virtual desktops, read again at each change of the active window and each minute.
+    spaces: Option<Spaces>,
     tray_icons: Vec<TrayIcon>,
     /// Stops hosting when dropped.
     tray: Option<TrayHost>,
@@ -389,6 +398,7 @@ impl MenuBar {
             bluetooth::query(notify(messages.bluetooth));
         }
         let media_notify = notify(messages.media);
+        let first_spaces = (main && settings.spaces).then(spaces::read).flatten();
         let media_watch = (main && settings.now_playing)
             .then(|| start_watch(media_notify))
             .flatten();
@@ -430,6 +440,7 @@ impl MenuBar {
             media: None,
             speaker,
             language: None,
+            spaces: first_spaces,
             tray_icons: Vec::new(),
             tray,
             hover: None,
@@ -558,6 +569,7 @@ impl MenuBar {
             self.media_watch = None;
             self.media = None;
         }
+        self.read_spaces();
         self.hide_tooltip()?;
         self.arrange_window(gfx)
     }
@@ -596,6 +608,8 @@ impl MenuBar {
 
     pub fn foreground_changed(&mut self, gfx: &Gfx, window: isize) -> Result<()> {
         self.follow(window);
+        // Changing desktop changes the window in front, which is how it is noticed.
+        self.read_spaces();
         self.render(gfx)?;
         self.update_presence();
         Ok(())
@@ -641,8 +655,16 @@ impl MenuBar {
             self.schedule_clock();
             self.battery = power::battery();
             self.network = network::status();
+            self.read_spaces();
         }
         self.render(gfx)
+    }
+
+    /// Looks at the virtual desktops again, if the bar shows them.
+    fn read_spaces(&mut self) {
+        self.spaces = (self.secondary.is_none() && self.settings.spaces)
+            .then(spaces::read)
+            .flatten();
     }
 
     pub fn power_changed(&mut self, gfx: &Gfx) -> Result<()> {
@@ -776,6 +798,10 @@ impl MenuBar {
         }
         if let Some(language) = &self.language {
             right.push((Id::Language, text(language, false)));
+        }
+        if let Some(spaces) = &self.spaces {
+            let name = spaces.names.get(spaces.current).map_or("", String::as_str);
+            right.push((Id::Space, text(&shorten_name(name), false)));
         }
         // Newest tray icons appear furthest left, as on the taskbar.
         right.extend(
@@ -1326,6 +1352,25 @@ impl MenuBar {
         Some(menu)
     }
 
+    /// The virtual desktops, the showing one marked, and making or closing one.
+    fn space_menu(&self) -> Option<Menu<Action>> {
+        let spaces = self.spaces.as_ref()?;
+        let mut menu = Menu::new();
+        for (index, name) in spaces.names.iter().enumerate() {
+            let mark = if index == spaces.current { "\u{2713}" } else { "" };
+            menu.item_with(name, mark, true, Some(Action::Space(index)));
+        }
+        menu.separator();
+        menu.item("New Desktop", Action::NewSpace);
+        menu.item_with(
+            "Close This Desktop",
+            "",
+            spaces.names.len() > 1,
+            Some(Action::CloseSpace),
+        );
+        Some(menu)
+    }
+
     fn title_menu(&mut self, index: usize) -> Option<Menu<Action>> {
         if self.desktop {
             return Self::desktop_menu(index);
@@ -1367,6 +1412,7 @@ impl MenuBar {
             Id::Logo => Some(Self::system_menu()),
             Id::App => Some(self.app_menu()),
             Id::Title(index) => self.title_menu(*index),
+            Id::Space => self.space_menu(),
             _ => None,
         };
         let Some((menu, x)) = menu.zip(self.segment(&id).and_then(|s| s.x)) else {
@@ -1453,6 +1499,13 @@ impl MenuBar {
                 };
                 apps::launch(self.controller, &target, "", false);
             }
+            Action::Space(to) => {
+                if let Some(spaces) = &self.spaces {
+                    spaces::go_to(spaces.current, to);
+                }
+            }
+            Action::NewSpace => spaces::create(),
+            Action::CloseSpace => spaces::close_current(),
             Action::NewDesktopItem(item) => {
                 if let Err(e) = desktop::create(item) {
                     log::warn!("could not create {item:?} on the desktop: {e}");
@@ -1538,6 +1591,16 @@ fn full_title(media: &Media) -> String {
 }
 
 /// What the bar says of a song: [`full_title`], cut to the room it may take.
+/// The longest name of a desktop the bar shows in full.
+const SPACE_NAME_MAX: usize = 16;
+
+fn shorten_name(name: &str) -> String {
+    if name.chars().count() <= SPACE_NAME_MAX {
+        return name.to_string();
+    }
+    name.chars().take(SPACE_NAME_MAX - 1).chain(['…']).collect()
+}
+
 fn now_playing_label(media: &Media) -> String {
     let text = full_title(media);
     if text.chars().count() <= NOW_PLAYING_MAX {
@@ -1576,6 +1639,16 @@ fn shortcut_label(keys: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_desktop_name_is_cut_with_an_ellipsis() {
+        assert_eq!(shorten_name("Desktop 2"), "Desktop 2");
+        let exact = "x".repeat(SPACE_NAME_MAX);
+        assert_eq!(shorten_name(&exact), exact);
+        let cut = shorten_name(&"y".repeat(40));
+        assert_eq!(cut.chars().count(), SPACE_NAME_MAX);
+        assert!(cut.ends_with('…'));
+    }
 
     #[test]
     fn shortcuts_read_naturally() {
