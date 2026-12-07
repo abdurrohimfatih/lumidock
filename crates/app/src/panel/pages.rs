@@ -373,11 +373,18 @@ fn sound(state: &Snapshot) -> Vec<Widget<Action>> {
     match state.volume {
         Some(volume) => {
             widgets.push(volume_slider(volume, None));
-            widgets.push(row(
-                if volume.muted { "Unmute" } else { "Mute" },
-                "",
-                Action::Mute,
-            ));
+            widgets.push(Widget::Row {
+                label: if volume.muted { "Unmute" } else { "Mute" }.into(),
+                detail: String::new(),
+                checked: false,
+                marks: Vec::new(),
+                badge: Some(if volume.muted {
+                    Symbol::Volume(3)
+                } else {
+                    Symbol::Muted
+                }),
+                action: Some(Action::Mute),
+            });
         }
         None => widgets.push(info("No output device", "")),
     }
@@ -393,7 +400,7 @@ fn sound(state: &Snapshot) -> Vec<Widget<Action>> {
                     detail: String::new(),
                     checked: output.current,
                     marks: Vec::new(),
-                    badge: None,
+                    badge: Some(Symbol::Volume(3)),
                     action: Some(Action::Output(output.id.clone())),
                 }),
         );
