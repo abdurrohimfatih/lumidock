@@ -251,7 +251,7 @@ fn shorten(text: &str) -> String {
     text.chars().take(59).chain(['…']).collect()
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Action {
     Activate(isize),
     NewInstance,
@@ -262,6 +262,10 @@ enum Action {
     ChangeIcon,
     ResetIcon,
     CloseAll,
+    /// Minimize every window of the app.
+    Hide,
+    /// Minimize every window of every other app.
+    HideOthers,
     Open,
     /// A folder's stack, whatever a click on it does.
     ShowStack,
@@ -2435,6 +2439,20 @@ impl Dock {
                     menu.item("Keep in Dock", Action::Keep);
                 }
                 if !entry.windows.is_empty() {
+                    let at = index.unwrap_or_default();
+                    let can = |ids: Vec<isize>| !ids.is_empty();
+                    menu.item_with(
+                        "Hide",
+                        "",
+                        can(model::to_hide(&self.items, at)),
+                        Some(Action::Hide),
+                    );
+                    menu.item_with(
+                        "Hide Others",
+                        "",
+                        can(model::to_hide_others(&self.items, at)),
+                        Some(Action::HideOthers),
+                    );
                     menu.item("Close All Windows", Action::CloseAll);
                 }
             }
@@ -2562,6 +2580,18 @@ impl Dock {
                     } else {
                         Command::ResetIcon(keys)
                     });
+                }
+            }
+            Action::Hide | Action::HideOthers => {
+                if let Some(index) = index {
+                    let windows = if action == Action::Hide {
+                        model::to_hide(&self.items, index)
+                    } else {
+                        model::to_hide_others(&self.items, index)
+                    };
+                    for window in windows {
+                        tasks::minimize(window);
+                    }
                 }
             }
             Action::CloseAll => {

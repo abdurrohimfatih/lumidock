@@ -52,3 +52,15 @@ window); two monitors (each Dock gets the message and shows its own dots).
 A bounce until looked at (macOS does), a dot in Launchpad, the count of windows asking, and
 reading Explorer's overlay icons by UI Automation (fragile: it works on the taskbar only while the
 taskbar is shown).
+
+## Hide and Hide Others (same stage)
+
+The right-click menu of a running app in the Dock has **Hide** (minimizes every window of the app
+that is in view) and **Hide Others** (the same for every other app). Each is greyed out when there
+is nothing to put away. Clicking an icon brings its windows back as before. It is `SC_MINIMIZE`
+posted to the windows, so the minimize animation applies.
+
+The choice of windows is pure and tested (`dock\model.rs: to_hide, to_hide_others`); the menu rows
+and the action are in `dock\mod.rs`. Not run on a screen: the menu needs the pointer, and the e2e
+scripts that move it are for the user to run. A shortcut (macOS has Cmd+H) is not done: Windows
+keys are mostly taken, and the keyboard watch is only for `Win+D` and `Win+M`.

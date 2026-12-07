@@ -109,7 +109,8 @@ with its name, kind and size); the arrow keys change the file, `Esc` ends it. Se
 Badges: a program whose window flashes to ask for attention gets a red dot on the corner of its
 icon in the Dock, until the window comes to the front. A dot only, not a count of unread messages
 (Windows keeps those to the taskbar of Explorer). Turn it off in Settings > Windows or with
-`badges = false` under `[dock]`. See [docs/STAGE15.md](docs/STAGE15.md).
+`badges = false` under `[dock]`. The menu of a running app in the Dock also has Hide and Hide Others
+(minimize its windows, or those of every other app). See [docs/STAGE15.md](docs/STAGE15.md).
 
 Now playing: the song that Windows says is playing shows in the menu bar (`Title — Artist`, with a
 note); a click opens a small panel with the song and its buttons (previous, play/pause, next). Turn it off in Settings > Menu Bar

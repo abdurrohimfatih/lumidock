@@ -210,6 +210,32 @@ pub fn click(windows: &[WindowInfo], foreground: isize) -> Click {
     }
 }
 
+/// The windows of the item at `index` that are in view: what "Hide" puts away.
+pub fn to_hide(items: &[Item], index: usize) -> Vec<isize> {
+    items
+        .get(index)
+        .map(|item| in_view(&item.windows))
+        .unwrap_or_default()
+}
+
+/// The windows in view of every app but the one at `index`: what "Hide Others" puts away.
+pub fn to_hide_others(items: &[Item], index: usize) -> Vec<isize> {
+    items
+        .iter()
+        .enumerate()
+        .filter(|&(i, item)| i != index && item.kind == Kind::App)
+        .flat_map(|(_, item)| in_view(&item.windows))
+        .collect()
+}
+
+fn in_view(windows: &[WindowInfo]) -> Vec<isize> {
+    windows
+        .iter()
+        .filter(|w| !w.minimized)
+        .map(|w| w.hwnd)
+        .collect()
+}
+
 /// Moves the pin at `from` so that it ends up at index `to` of the resulting list.
 pub fn move_pin(pins: &mut Vec<Pin>, from: usize, to: usize) {
     if from < pins.len() {
@@ -310,6 +336,32 @@ mod tests {
         let mut minimized = window(1, "a.exe", None);
         minimized.minimized = true;
         assert_eq!(click(&[minimized], 1), Click::Activate(1));
+    }
+
+    #[test]
+    fn hide_puts_away_what_is_in_view_of_one_app_or_of_all_the_others() {
+        let mut gone = window(3, "a.exe", None);
+        gone.minimized = true;
+        let app = |windows: Vec<WindowInfo>| Item {
+            key: Key::App(String::new()),
+            kind: Kind::App,
+            pin: None,
+            windows,
+        };
+        let items = [
+            app(vec![window(1, "a.exe", None), gone]),
+            app(vec![window(2, "b.exe", None)]),
+            app(Vec::new()),
+            Item {
+                kind: Kind::Trash,
+                ..app(Vec::new())
+            },
+        ];
+        assert_eq!(to_hide(&items, 0), [1]);
+        assert_eq!(to_hide(&items, 2), Vec::<isize>::new());
+        assert_eq!(to_hide(&items, 9), Vec::<isize>::new());
+        assert_eq!(to_hide_others(&items, 0), [2]);
+        assert_eq!(to_hide_others(&items, 1), [1]);
     }
 
     #[test]
