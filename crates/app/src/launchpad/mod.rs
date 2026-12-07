@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use common::custom_icons::{self, CustomIcons};
+use shell::appmenu;
 use shell::apps;
 use shell::catalog::App;
 use shell::icon_theme::IconTheme;
@@ -59,6 +60,8 @@ pub enum MenuAction {
     Pin,
     ChangeIcon,
     ResetIcon,
+    /// The entry of the shell's own menu for the app at this place in `menu_verbs`.
+    Verb(usize),
 }
 
 /// What Launchpad needs the application to do.
@@ -141,6 +144,8 @@ pub struct Launchpad {
     previous: isize,
     /// The app whose context menu is open.
     menu_target: Option<App>,
+    /// The verbs of the shell's entries in the open menu: "Open file location", "Uninstall", ...
+    menu_verbs: Vec<String>,
     swipe: Swipe,
     /// Origin of the swipe's clock.
     started: Instant,
@@ -196,6 +201,7 @@ impl Launchpad {
             open: false,
             previous: 0,
             menu_target: None,
+            menu_verbs: Vec::new(),
             swipe: Swipe::default(),
             started: Instant::now(),
             notify,
@@ -786,6 +792,15 @@ impl Launchpad {
                 menu.header(app.name.clone());
                 menu.item("Open", MenuAction::Open);
                 menu.item("Run as Administrator", MenuAction::Elevated);
+                // What the Start menu offers for the app: where it is, a new window, uninstall.
+                let native = appmenu::entries(&app.id);
+                if !native.is_empty() {
+                    menu.separator();
+                }
+                for (index, entry) in native.iter().enumerate() {
+                    menu.item(entry.label.clone(), MenuAction::Verb(index));
+                }
+                self.menu_verbs = native.into_iter().map(|entry| entry.verb).collect();
                 menu.separator();
                 menu.item("Keep in Dock", MenuAction::Pin);
                 menu.separator();
@@ -844,6 +859,14 @@ impl Launchpad {
             }
             Some(MenuAction::Elevated) => {
                 self.launch(&app, true);
+                None
+            }
+            Some(MenuAction::Verb(index)) => {
+                // Closed first: what Windows asks (to confirm an uninstall) must not lie under it.
+                self.close(false);
+                if let Some(verb) = self.menu_verbs.get(index) {
+                    appmenu::invoke(self.owner, &app.id, verb);
+                }
                 None
             }
             Some(MenuAction::Pin) => Some(Request::Pin(app)),

@@ -108,3 +108,24 @@ new and a renamed file, ending on drop) and `scripts\e2e-downloads.ps1` (passes:
 `badges = false`). It names a temporary folder as the Downloads folder with
 `LUMIDOCK_DOWNLOADS_DIR`, so the real one is not touched. Not tried: a real browser download, and
 the click that clears the green dot (it needs the pointer).
+
+## Launchpad: the menu of the Start menu (same stage)
+
+Right-click an app in Launchpad and, between "Run as Administrator" and "Keep in Dock", come the
+entries Windows itself offers for that app in the Start menu: **Open file location**, **Open new
+window** (Brave, Zed, ...), **Uninstall**, **Pin to Start** / **Unpin from Start**, and whatever else
+the app has. They are asked of the shell (`IContextMenu` of the app's item in `shell:AppsFolder`),
+so they differ per app, are in the user's language, and are carried out by Windows: Open file
+location opens the folder of the app's Start menu shortcut (as the Start menu does), Uninstall of a
+Store app asks for confirmation, Uninstall of a desktop program opens Windows' own list. An app for
+which Windows offers none of them (AMD Software here has Uninstall and Pin to Start only) shows what
+it has. Launchpad closes first, so what Windows asks does not lie under it.
+
+Left out, because Launchpad has its own: Open and Run as administrator. Also left out: Create
+shortcut, and entries with a submenu or greyed out.
+
+`shell\appmenu.rs: entries, invoke`; `launchpad\mod.rs` (`MenuAction::Verb`). Tested: reading the
+entries of real apps (Brave, Zed, Claude, Calculator, Notepad, Explorer, AMD Software), the menu
+drawn in Launchpad (screenshot, with the click posted to the window), and one entry carried out for
+real (Open file location of Zed opened Explorer at its Start menu folder; the test is `#[ignore]`d
+because it opens a window). Not carried out: Uninstall and Pin to Start, on purpose.

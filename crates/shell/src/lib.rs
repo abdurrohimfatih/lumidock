@@ -1,6 +1,7 @@
 //! Everything that touches the Windows shell.
 
 pub mod appbar;
+pub mod appmenu;
 pub mod apps;
 pub mod autostart;
 pub mod catalog;
