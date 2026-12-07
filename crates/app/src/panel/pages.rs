@@ -503,7 +503,7 @@ fn media_page(state: &Snapshot) -> Vec<Widget<Action>> {
     let mut widgets = vec![title("Now Playing", None)];
     match media_widget(state) {
         Some(media) => widgets.push(media),
-        None => widgets.push(info("Nothing is playing", "")),
+        None => widgets.push(badged(info("Nothing is playing", ""), Symbol::Note)),
     }
     widgets
 }

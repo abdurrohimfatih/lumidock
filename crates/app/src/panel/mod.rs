@@ -882,7 +882,18 @@ impl Panel {
                 ..
             } => {
                 let button = self.px(size::BUTTON);
-                let wide = area.width - 2.0 * pad - 3.0 * button - self.px(6.0);
+                // A tile with a note where the cover would be.
+                let cover = self.px(40.0).round();
+                let tile = rect(
+                    area.x + pad,
+                    area.y + (area.height - cover) / 2.0,
+                    cover,
+                    cover,
+                );
+                self.fill(gfx, tile, self.px(8.0), with_alpha(self.theme.text, 30))?;
+                self.write_symbol(gfx, Symbol::Note, 18.0, faint, tile, Align::Center)?;
+                let left = area.x + pad + cover + self.px(10.0);
+                let wide = area.x + area.width - pad - 3.0 * button - self.px(6.0) - left;
                 let line = self.px(18.0);
                 let top = area.y + (area.height - 2.0 * line) / 2.0;
                 self.write(
@@ -890,7 +901,7 @@ impl Panel {
                     title,
                     text(12.0, true),
                     ink,
-                    rect(area.x + pad, top, wide, line),
+                    rect(left, top, wide, line),
                     Align::Left,
                 )?;
                 self.write(
@@ -898,19 +909,21 @@ impl Panel {
                     artist,
                     text(11.0, false),
                     faint,
-                    rect(area.x + pad, top + line, wide, line),
+                    rect(left, top + line, wide, line),
                     Align::Left,
                 )?;
                 let middle = if *playing { glyph::PAUSE } else { glyph::PLAY };
                 let y = area.y + (area.height - button) / 2.0;
-                for (from_right, symbol) in
-                    [(0.0, glyph::NEXT), (1.0, middle), (2.0, glyph::PREVIOUS)]
-                {
+                for (from_right, symbol, size) in [
+                    (0.0, glyph::NEXT, 15.0),
+                    (1.0, middle, 19.0),
+                    (2.0, glyph::PREVIOUS, 15.0),
+                ] {
                     let x = area.x + area.width - pad - button * (from_right + 1.0);
                     self.write_symbol(
                         gfx,
                         symbol,
-                        15.0,
+                        size,
                         ink,
                         rect(x, y, button, button),
                         Align::Center,
