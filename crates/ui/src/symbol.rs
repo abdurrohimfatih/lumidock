@@ -66,6 +66,8 @@ pub enum Symbol {
     Bolt,
     Clock,
     Folder,
+    /// The web.
+    Globe,
 }
 
 impl Symbol {
@@ -108,7 +110,8 @@ impl Symbol {
             | Self::Trash
             | Self::Bolt
             | Self::Clock
-            | Self::Folder => 1.0,
+            | Self::Folder
+            | Self::Globe => 1.0,
         }
     }
 
@@ -734,6 +737,24 @@ impl Gfx {
                 0.08,
                 false,
             ),
+            Symbol::Globe => {
+                // A meridian: two shallow arcs from pole to pole.
+                let meridian = Figure {
+                    start: (0.5, 0.1),
+                    parts: vec![Part::Arc(0.534, 0.5, 0.9), Part::Arc(0.534, 0.5, 0.1)],
+                    closed: true,
+                };
+                self.stroke(
+                    pen,
+                    &[
+                        circle(0.5, 0.5, 0.4),
+                        meridian,
+                        polyline(&[(0.1, 0.5), (0.9, 0.5)], false),
+                    ],
+                    0.07,
+                    false,
+                )
+            }
             Symbol::Folder => self.stroke(
                 pen,
                 &[

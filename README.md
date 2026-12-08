@@ -90,7 +90,11 @@ Spotlight: `Alt+Space` opens a search bar in the upper middle of the screen, in 
 macOS Tahoe. Round buttons beside the empty bar (or `Ctrl+1` to `Ctrl+3`) list apps, files or
 actions alone. Type part of an app's
 name to start it, a sum (`12*(3+4)`) or a conversion (`5 km in mi`) to get the answer, which Enter
-copies, or a command (`lock`, `sleep`, `restart`, `empty trash`, ...). Esc clears, then closes.
+copies, a command (`lock`, `sleep`, `restart`, `empty trash`, ...), or a page of Windows Settings
+(`bluetooth`, `wifi`, `display`, ...). A web address (`example.com`) is opened in your browser as
+it is. The last row searches the web in your browser; nothing is
+sent before you choose it (`web_search` under `[spotlight]` sets the address, empty for none).
+Esc clears, then closes.
 Turn it off in Settings > General or with `enabled = false` under `[spotlight]`; change the
 shortcut with `hotkey` there (empty for none). If another program has `Alt+Space`, the log says
 so. It also finds files and folders by name (two characters or more; `Ctrl+Enter` shows one in Explorer; turn it off with `files = false`); see [docs/STAGE9.md](docs/STAGE9.md).

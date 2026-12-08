@@ -51,9 +51,10 @@ function Wait-For([scriptblock]$condition, [int]$seconds = 5) {
 }
 function Open-Spotlight { [Sp]::Chord(0x12, 0x20); Wait-For { [Sp]::Up('Lumidock.Spotlight') } 3 }  # Alt+Space
 function Press([string]$keys) { [System.Windows.Forms.SendKeys]::SendWait($keys); Start-Sleep -Milliseconds 500 }
-function Set-Spotlight([bool]$enabled) {
+function Set-Spotlight([bool]$enabled, [string]$more = "web_search = `"`"`n") {
     $value = if ($enabled) { 'true' } else { 'false' }
-    [IO.File]::WriteAllText($configFile, "[dock]`nauto_hide = `"never`"`n[spotlight]`nenabled = $value`n")
+    # No web search but where it is tested: its row would answer Enter with the browser.
+    [IO.File]::WriteAllText($configFile, "[dock]`nauto_hide = `"never`"`n[spotlight]`nenabled = $value`n$more")
 }
 function Set-Clip([string]$text) { Set-Clipboard -Value $text }
 
@@ -181,7 +182,7 @@ try {
         Assert-That 'the file is found: a row appears under the line' (($r[3] - $r[1]) -gt $empty)
         Press '{ESC}{ESC}'
         Assert-That 'closed' (Wait-For { -not [Sp]::Up('Lumidock.Spotlight') } 3)
-        [IO.File]::WriteAllText($configFile, "[dock]`nauto_hide = `"never`"`n[spotlight]`nenabled = true`nfiles = false`n")
+        Set-Spotlight $true "files = false`nweb_search = `"`"`n"
         Start-Sleep -Seconds 2
         Assert-That 'it opens with files off' (Open-Spotlight)
         Press 'e2equokka'
@@ -193,6 +194,17 @@ try {
     finally {
         Remove-Item $probe -ErrorAction SilentlyContinue
     }
+
+    '10. with web search on, a name nothing matches is offered to the web'
+    # Never Enter here: it would open the browser.
+    Set-Spotlight $true "files = false`n"
+    Start-Sleep -Seconds 2
+    Assert-That 'it opens' (Open-Spotlight)
+    Press 'e2equokka'
+    $r = [Sp]::RectOf('Lumidock.Spotlight')
+    Assert-That 'a row for the web appears' (($r[3] - $r[1]) -gt $empty)
+    Press '{ESC}{ESC}'
+    Assert-That 'closed' (Wait-For { -not [Sp]::Up('Lumidock.Spotlight') } 3)
 
     Assert-That 'still running' (@(Get-Process lumidock).Count -eq 2)
     Assert-That 'no warnings or errors were logged' (-not (Get-NewLog | Where-Object { $_ -match ' (WARN|ERROR) ' -and $_ -notmatch 'TOML parse|keeping the previous|did not accept the close request|was not centered' }))

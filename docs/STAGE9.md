@@ -36,6 +36,21 @@ chooses), so that Enter alone cannot lock or sleep. There is no clipboard button
 | part of an app's name, a later word, or initials (`vsc`) | the app, with its own icon | starts it |
 | `lock`, `sleep`, `restart`, `shut down`, `sign out`, `empty trash`, `windows settings`, `lumidock settings`, `launchpad`, `quit lumidock` | the command | does it |
 | part of a file or folder name (two characters or more) | up to three files, under the apps, with the folder they are in | opens it; `Ctrl+Enter` shows it in Explorer |
+| the start of a word of a settings page (`bluetooth`, `wallpaper`, `vpn`) | up to three pages of Windows Settings | opens the page |
+| a web address (`example.com`, `docs.rs/serde`, `localhost:3000`, `http://...`) | the address, first (after an app or file of that very name) | opens it in the browser |
+| anything of two characters or more that is not a sum | last, a search of the web | opens it in the browser |
+
+An address needs a dot and an ending of two letters or more, `localhost`, an IPv4 address, or a
+scheme; `https://` is put before a domain, `http://` before `localhost` and numbers. Common file
+endings (`report.pdf`, `node.js`) are not taken for domains unless `www.` or a path says so.
+It does not depend on `web_search`. There is no list of real endings, so a mistyped one is
+still offered.
+
+Settings pages are a fixed list (`app\spotlight\pages.rs`) with their `ms-settings:` addresses,
+matched only at the start of a word, and also listed under Actions once two letters are typed.
+The web search goes to `web_search` under `[spotlight]` (default Google, `{}` marks where the
+text goes, empty for none; only `http` and `https` addresses are opened). Nothing is sent while
+typing, and there are no suggestions from the web.
 
 A sum or conversion comes first, then apps and commands ranked together by the same search
 Launchpad uses: names that start with the text, then words that start with it, then the rest,
@@ -139,7 +154,7 @@ lets the shortcut go at once. If another program (PowerToys Run, Flow Launcher) 
 - **Files by name only**, from a list made by walking the folders (see Files), not from the
   Windows Search index; no contents, no other drives unless listed in `folders`, no tags or dates
   in the query, no filter by kind.
-- No history, no "web search" fallback, no clipboard paste into the box (Ctrl+V), no moving the
+- No history, no web suggestions, no clipboard paste into the box (Ctrl+V), no moving the
   cursor inside the text; Backspace deletes from the end.
 - The commands are a fixed list; there are no user commands or plug-ins.
 - The calculator has no variables, no previous answer, no currency (it would need the network).

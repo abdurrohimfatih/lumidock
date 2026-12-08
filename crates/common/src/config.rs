@@ -94,6 +94,8 @@ hotkey = "alt+space"
 files = true
 # Folder tambahan yang dicari, mis. ['D:\Kerja']
 folders = []
+# Alamat untuk "cari di web"; {} diganti teks yang diketik. Kosongkan untuk mematikan
+web_search = "https://www.google.com/search?q={}"
 
 [hotcorners]
 # Aksi saat kursor menetap di sudut layar: "none", "task_view", "desktop", "launchpad",
@@ -436,6 +438,9 @@ pub struct Spotlight {
     pub files: bool,
     /// Folders searched besides Desktop, Documents, Downloads, Pictures, Videos and Music.
     pub folders: Vec<String>,
+    /// The address that searches the web, with `{}` where the text goes; empty for no web
+    /// search.
+    pub web_search: String,
 }
 
 impl Default for Spotlight {
@@ -445,6 +450,7 @@ impl Default for Spotlight {
             hotkey: "alt+space".into(),
             files: true,
             folders: Vec::new(),
+            web_search: "https://www.google.com/search?q={}".into(),
         }
     }
 }
@@ -734,6 +740,14 @@ folder_click = \"fan\""
         let custom = parse("[spotlight]\nfiles = false\nfolders = ['D:\\Work']").unwrap();
         assert!(!custom.spotlight.files);
         assert_eq!(custom.spotlight.folders, ["D:\\Work"]);
+    }
+
+    #[test]
+    fn spotlight_searches_the_web_unless_given_no_address() {
+        let spotlight = parse("").unwrap().spotlight;
+        assert!(spotlight.web_search.starts_with("https://"));
+        let off = parse("[spotlight]\nweb_search = \"\"").unwrap().spotlight;
+        assert!(off.web_search.is_empty());
     }
 
     #[test]

@@ -1043,6 +1043,8 @@ impl App {
             .files
             .then(|| self.config.spotlight.folders.clone());
         self.spotlight.find_files_in(folders);
+        self.spotlight
+            .search_web_with(&self.config.spotlight.web_search);
         self.spotlight.open(
             &self.gfx,
             self.theme,

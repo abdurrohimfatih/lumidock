@@ -7,6 +7,7 @@
 pub mod calc;
 pub mod engine;
 pub mod files;
+mod pages;
 pub mod units;
 
 use std::collections::{HashMap, HashSet};
@@ -260,6 +261,10 @@ fn in_view(chosen: usize, top: usize, visible: usize) -> usize {
 /// What follows the typed text in the bar: the rest of the chosen title and what Enter does,
 /// or, when the title does not start with the text, the title itself.
 fn completion(query: &str, hit: &Hit) -> String {
+    // Its title holds the text already.
+    if matches!(hit.action, Action::Web(_)) {
+        return " \u{2014} Search the web".into();
+    }
     let mut title = hit.title.chars();
     let starts = query.chars().all(|typed| {
         title
@@ -270,9 +275,10 @@ fn completion(query: &str, hit: &Hit) -> String {
         return format!(" \u{2014} {}", hit.title);
     }
     let verb = match hit.action {
-        Action::Open(_) | Action::OpenFile(_) => "Open",
+        Action::Open(_) | Action::OpenFile(_) | Action::OpenPage(_) | Action::Visit(_) => "Open",
         Action::Copy(_) => "Copy",
         Action::Run(_) => "Run",
+        Action::Web(_) => "Search",
     };
     format!("{} \u{2014} {verb}", title.as_str())
 }
@@ -377,6 +383,8 @@ fn glyph(action: &Action) -> Symbol {
     match action {
         Action::Open(_) => Symbol::Grid,
         Action::OpenFile(_) => Symbol::Document,
+        Action::OpenPage(_) => Symbol::Gear,
+        Action::Web(_) | Action::Visit(_) => Symbol::Globe,
         Action::Copy(_) => Symbol::Copy,
         Action::Run(command) => match command {
             Do::Session(session::Action::Lock) => Symbol::Lock,
@@ -430,6 +438,8 @@ pub struct Spotlight {
     pointer: (f32, f32),
     /// `None` when files are not to be found; else the folders searched besides the usual.
     file_folders: Option<Vec<String>>,
+    /// The address that searches the web; empty when that is not offered.
+    web_search: String,
     /// A Quick Look of the chosen file is up (Ctrl+Y); it follows the choice.
     looking: bool,
     /// What is in the folders searched for files, as of `indexed`.
@@ -479,6 +489,7 @@ impl Spotlight {
             theme,
             pointer: (-1.0, -1.0),
             file_folders: None,
+            web_search: String::new(),
             looking: false,
             files: files::Index::default(),
             indexed: None,
@@ -498,6 +509,11 @@ impl Spotlight {
     /// the next opening.
     pub fn find_files_in(&mut self, folders: Option<Vec<String>>) {
         self.file_folders = folders;
+    }
+
+    /// Says with which address the web is searched (see [`engine::web_url`]).
+    pub fn search_web_with(&mut self, template: &str) {
+        self.web_search = template.to_string();
     }
 
     /// Opens an empty box in the upper middle of `screen`.
@@ -710,7 +726,8 @@ impl Spotlight {
             .iter()
             .map(|&i| self.apps[i].name.as_str())
             .collect();
-        self.hits = engine::search(self.mode, &self.query, &names, &self.files);
+        let web = engine::web_url(&self.web_search, "").is_some();
+        self.hits = engine::search(self.mode, &self.query, &names, &self.files, web);
         let preselect = !self.hits.is_empty() && engine::preselects(self.mode, &self.query);
         self.selected = preselect.then_some(0);
         self.top = 0;
@@ -1182,6 +1199,23 @@ impl Spotlight {
                 } else {
                     apps::launch(self.owner, &path, "", false);
                 }
+                Ok(None)
+            }
+            Action::OpenPage(page) => {
+                self.close(false);
+                apps::launch(self.owner, &format!("ms-settings:{page}"), "", false);
+                Ok(None)
+            }
+            Action::Web(query) => {
+                self.close(false);
+                if let Some(url) = engine::web_url(&self.web_search, &query) {
+                    apps::launch(self.owner, &url, "", false);
+                }
+                Ok(None)
+            }
+            Action::Visit(url) => {
+                self.close(false);
+                apps::launch(self.owner, &url, "", false);
                 Ok(None)
             }
             Action::Copy(text) => {
