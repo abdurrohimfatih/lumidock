@@ -4,8 +4,8 @@
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/keep-settings.ps1"
 # Not whatever the user has switched off: the test starts from the defaults (the real
-# settings come back at the end).
-[IO.File]::WriteAllText((Join-Path $env:APPDATA 'lumidock/config.toml'), "# Sembunyikan taskbar Windows selama lumidock berjalan.`n[general]`nhide_taskbar = true`n")
+# settings come back at the end), except that tray icons stay on the bar, not behind the arrow.
+[IO.File]::WriteAllText((Join-Path $env:APPDATA 'lumidock/config.toml'), "# Sembunyikan taskbar Windows selama lumidock berjalan.`n[general]`nhide_taskbar = true`n[menubar]`ntray_overflow = false`n")
 # Tests never load the hook DLL into the programs of whoever runs them.
 $env:LUMIDOCK_HOOK_ONLY = '0'
 $exe = Join-Path $PSScriptRoot '..\target\release\lumidock.exe'
@@ -88,7 +88,7 @@ try {
     $icon.Visible = $true
     Wait-Pumping 2000
     $line = Get-TrayLine
-    Assert-That 'icon shown in the bar' ($line -match 'powershell\.exe@(\d+)')
+    Assert-That 'icon shown in the bar' ("$line" -match 'powershell\.exe@(\d+)')
     if ($line -match 'powershell\.exe@(\d+)') {
         $x = [int]$Matches[1]
         Send-Click $x 0x202

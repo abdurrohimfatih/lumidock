@@ -82,9 +82,6 @@ The log says `display changed: N monitor(s)`, `dock for the monitor at (x, y), W
 - The extra bars have no tray, no Control Center, and no clock settings of their own. The
   color that follows the window works on the main bar only.
 - Launchpad, Settings and Control Center are one window each, opened on one monitor at a time.
-- `e2e-bar.ps1`, `e2e-barcolor.ps1` and `e2e-launchpad.ps1` fail on the computer this was
-  written on, and failed in the same way before this stage. They do not tell anything about
-  multiple monitors.
 
 ## Verification
 

@@ -126,7 +126,9 @@ try {
     Send-To 'Lumidock.Launchpad' 0x205 0 $cx $cy
     Wait-Pumping 1200
     Assert-That 'menu opens over Launchpad' ((Test-Visible 'Lumidock.Popup') -and (Test-Visible 'Lumidock.Launchpad'))
-    # Up selects the last entry, which is "keep in Dock"; nothing else can be chosen.
+    # Up twice from nothing: past "Change Icon..." (last, and its file window would block the
+    # rest of the test) to "Keep in Dock".
+    Press 'Lumidock.Popup' 0x26
     Press 'Lumidock.Popup' 0x26
     Press 'Lumidock.Popup' 0x0D
     Wait-Pumping 800

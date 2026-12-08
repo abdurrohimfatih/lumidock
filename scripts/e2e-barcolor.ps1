@@ -1,5 +1,5 @@
 # The menu bar can take the colour along the top of the active window ("window" in
-# [menubar] color). Two plain windows of known colours are brought forward in turn; the log
+# [menubar] color). Maximized windows of known colours are brought forward in turn; the log
 # says which colour the bar took.
 #   .\scripts\build.ps1; .\scripts\e2e-barcolor.ps1
 $ErrorActionPreference = 'Stop'
@@ -17,6 +17,8 @@ public static class Win {
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
     [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int command);
+    [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int index);
+    [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr h, int index, int value);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, IntPtr extra);
@@ -45,7 +47,14 @@ function Test-Near($found, $r, $g, $b) {
 function Set-Front([IntPtr]$window) {
     [Win]::keybd_event(0x11, 0, 0, [IntPtr]::Zero); [void][Win]::SetForegroundWindow($window); [Win]::keybd_event(0x11, 0, 2, [IntPtr]::Zero)
 }
-# A frameless window of one colour, so that its top strip has exactly that colour.
+# Only a maximized window gives the bar its colour. It needs a sizing frame (WS_THICKFRAME),
+# or one that covers the screen counts as full screen, like a game.
+function Show-Maximized([IntPtr]$window) {
+    $style = [Win]::GetWindowLong($window, -16) -bor 0x00040000 -bor 0x00010000
+    [void][Win]::SetWindowLong($window, -16, $style)
+    [void][Win]::ShowWindowAsync($window, 3)
+}
+# A window without a title bar and of one colour, so that its top strip has exactly that colour.
 function Start-ColorWindow([string]$title, [int]$r, [int]$g, [int]$b, [string]$bounds) {
     $code = "Add-Type -AssemblyName System.Windows.Forms, System.Drawing; Add-Type 'using System.Runtime.InteropServices; public static class P { [DllImport(`"user32.dll`")] public static extern bool SetProcessDPIAware(); }'; [void][P]::SetProcessDPIAware(); `$f = New-Object Windows.Forms.Form; `$f.Text = '$title'; `$f.FormBorderStyle = 'None'; `$f.StartPosition = 'Manual'; `$f.BackColor = [Drawing.Color]::FromArgb($r, $g, $b); `$f.SetBounds($bounds); [Windows.Forms.Application]::Run(`$f)"
     $process = Start-Process powershell -ArgumentList '-NoProfile', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))) -WindowStyle Hidden -PassThru
@@ -54,21 +63,21 @@ function Start-ColorWindow([string]$title, [int]$r, [int]$g, [int]$b, [string]$b
         Start-Sleep -Milliseconds 100
         $window = [Win]::FindWindow([NullString]::Value, $title)
     }
-    [void][Win]::ShowWindowAsync($window, 5)
+    Show-Maximized $window
     Start-Sleep -Milliseconds 400
     @{ Process = $process; Window = $window }
 }
 
 # A window like most: a coloured title bar, and a light body below it that must not count.
 function Start-TitledWindow([string]$title, [int]$r, [int]$g, [int]$b, [string]$bounds) {
-    $code = "Add-Type -AssemblyName System.Windows.Forms, System.Drawing; Add-Type 'using System.Runtime.InteropServices; public static class P { [DllImport(`"user32.dll`")] public static extern bool SetProcessDPIAware(); }'; [void][P]::SetProcessDPIAware(); `$f = New-Object Windows.Forms.Form; `$f.Text = '$title'; `$f.FormBorderStyle = 'None'; `$f.StartPosition = 'Manual'; `$f.BackColor = [Drawing.Color]::FromArgb(235, 235, 240); `$p = New-Object Windows.Forms.Panel; `$p.Dock = 'Top'; `$p.Height = 36; `$p.BackColor = [Drawing.Color]::FromArgb($r, $g, $b); `$f.Controls.Add(`$p); `$f.SetBounds($bounds); [Windows.Forms.Application]::Run(`$f)"
+    $code = "Add-Type -AssemblyName System.Windows.Forms, System.Drawing; Add-Type 'using System.Runtime.InteropServices; public static class P { [DllImport(`"user32.dll`")] public static extern bool SetProcessDPIAware(); }'; [void][P]::SetProcessDPIAware(); `$f = New-Object Windows.Forms.Form; `$f.Text = '$title'; `$f.FormBorderStyle = 'None'; `$f.StartPosition = 'Manual'; `$f.BackColor = [Drawing.Color]::FromArgb(235, 235, 240); `$p = New-Object Windows.Forms.Panel; `$p.Dock = 'Top'; `$p.Height = 120; `$p.BackColor = [Drawing.Color]::FromArgb($r, $g, $b); `$f.Controls.Add(`$p); `$f.SetBounds($bounds); [Windows.Forms.Application]::Run(`$f)"
     $process = Start-Process powershell -ArgumentList '-NoProfile', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))) -WindowStyle Hidden -PassThru
     $window = [IntPtr]::Zero
     for ($i = 0; $i -lt 150 -and $window -eq [IntPtr]::Zero; $i++) {
         Start-Sleep -Milliseconds 100
         $window = [Win]::FindWindow([NullString]::Value, $title)
     }
-    [void][Win]::ShowWindowAsync($window, 5)
+    Show-Maximized $window
     Start-Sleep -Milliseconds 400
     @{ Process = $process; Window = $window }
 }
