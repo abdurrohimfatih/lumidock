@@ -25,6 +25,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::PCWSTR;
 
 use super::store::Store;
+use super::timing::Timing;
 use super::{keys, protocol};
 
 /// Each running animation holds two bitmaps the size of its window.
@@ -71,6 +72,7 @@ struct Animation {
     since: Option<Instant>,
     /// Holds still until Windows has moved the window away (Win+D), since when.
     park: Option<Instant>,
+    timing: Timing,
 }
 
 impl Animation {
@@ -89,8 +91,16 @@ impl Animation {
 
     fn draw(&mut self) -> windows::core::Result<()> {
         let t = self.progress();
-        self.sprite
-            .frame(&self.picture, self.effect, self.place, self.icon, t)
+        let begun = Instant::now();
+        let computing = self
+            .sprite
+            .frame(&self.picture, self.effect, self.place, self.icon, t)?;
+        // Only the movement is timed, not the still frame that covers the window first.
+        if self.since.is_some() {
+            let showing = begun.elapsed().saturating_sub(computing);
+            self.timing.frame(Instant::now(), computing, showing);
+        }
+        Ok(())
     }
 
     /// Heads for `to` from wherever it is now.
@@ -99,6 +109,7 @@ impl Animation {
         self.to = to;
         self.since = None;
         self.park = None;
+        self.timing = Timing::default();
     }
 }
 
@@ -324,6 +335,23 @@ fn pause() {
     }
 }
 
+fn report(animation: &mut Animation) {
+    let Some(times) = animation.timing.report() else {
+        return;
+    };
+    let way = if animation.to == 1.0 {
+        "minimize"
+    } else {
+        "restore"
+    };
+    let power = match system::power::battery() {
+        Some(battery) if !battery.plugged_in => ", on battery",
+        _ => "",
+    };
+    let (width, height) = animation.picture.size();
+    log::info!("animation timing: {way} {width}x{height}, {times}{power}");
+}
+
 impl Server {
     /// Keeps the dock on screen while something is on its way into or out of it.
     fn tell(&self, animating: bool) {
@@ -365,8 +393,12 @@ impl Server {
             }
             let mut at = 0;
             while at < active.len() {
+                let arrived = active[at].arrived();
+                if arrived {
+                    report(&mut active[at]);
+                }
                 // A finished restore stays until its window is back on screen.
-                if active[at].to == 1.0 && active[at].arrived() {
+                if active[at].to == 1.0 && arrived {
                     finished.push(active.remove(at));
                 } else if active[at]
                     .park
@@ -445,6 +477,7 @@ impl Server {
             to: 1.0 - from,
             since: None,
             park: None,
+            timing: Timing::default(),
         }))
     }
 
@@ -547,18 +580,22 @@ impl Server {
     /// Pictures `window` and covers it with the picture, ready to move. `None` if it
     /// cannot be done; Windows then animates as usual.
     fn cover(&self, window: HWND) -> windows::core::Result<Option<Animation>> {
+        let begun = Instant::now();
         // The dock slides up while the picture is being taken.
         self.tell(true);
         // First of all: taking the picture takes long enough for Windows' own animation
         // to start, and it would show before ours does.
         shell::transitions::disable(window.0 as isize);
-        let covered = ui::capture::window(window)
+        let captured = ui::capture::window(window);
+        let picture_took = begun.elapsed();
+        let covered = captured
             .and_then(|(picture, place)| self.animation(window, picture, place, 0.0))
             .and_then(|animation| match animation {
                 Some(mut animation) => {
                     self.stack(&animation);
                     animation.draw()?;
                     pause();
+                    animation.timing.started(begun.elapsed(), picture_took);
                     Ok(Some(animation))
                 }
                 None => Ok(None),
@@ -695,10 +732,12 @@ impl Server {
             None => false,
         };
         if !turned {
+            let begun = Instant::now();
             let Some((picture, place)) = self.store.borrow_mut().take(window.0 as isize) else {
                 skipped(window, "no picture from when it was minimized");
                 return Ok(());
             };
+            let picture_took = begun.elapsed();
             let Some(mut animation) = self.animation(window, picture, place, 1.0)? else {
                 return Ok(());
             };
@@ -706,6 +745,7 @@ impl Server {
             // The window that comes back is the one in front: its picture goes behind the dock.
             self.behind_dock(&animation);
             animation.draw()?;
+            animation.timing.started(begun.elapsed(), picture_took);
             self.active.borrow_mut().push(animation);
         }
         log::info!("restore animation");

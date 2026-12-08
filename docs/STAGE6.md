@@ -81,6 +81,20 @@ animation.
   (`spikes\src\bin\genie_slices.rs`)
 - The built-in animation is turned off from the lumidock process, not from inside the app
 
+## If the animation feels laggy
+
+Each animation leaves a line in the log:
+
+`animation timing: minimize 1920x1040, ready in 150 ms (picture 120 ms), 25 frames in 410 ms,
+longest gap 34 ms, per frame 6.0 ms to draw and 5.0 ms to show, on battery`
+
+| Part | Meaning |
+|---|---|
+| `ready in` | from the request to the picture being up, before anything moves; `picture` is the part spent taking it (restore: unpacking it) |
+| `frames in` | the movement itself; at 60 Hz a smooth one has about 25 frames in 0.42 s |
+| `longest gap` | the longest wait between two frames; much over 17 ms (at 60 Hz) is a visible jump |
+| `to draw`, `to show` | CPU time per frame for computing it and for handing it to Windows |
+
 ## If the animation does not appear
 
 The reason is recorded in the log: `no animation for <program>: <reason>`.

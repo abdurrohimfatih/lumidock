@@ -1,6 +1,8 @@
 //! A throwaway, click-through, always-on-top window showing the frames of one animation.
 //! Everything it holds is released when it is dropped.
 
+use std::time::{Duration, Instant};
+
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_EXCLUDED_FROM_PEEK, DWMWA_TRANSITIONS_FORCEDISABLED, DwmSetWindowAttribute,
@@ -94,7 +96,8 @@ impl Sprite {
         self.hwnd
     }
 
-    /// Draws and presents the animation at time `t`.
+    /// Draws and presents the animation at time `t`; returns how long the drawing took,
+    /// without the presenting.
     pub fn frame(
         &mut self,
         picture: &Picture,
@@ -102,7 +105,8 @@ impl Sprite {
         window: Frame,
         icon: Frame,
         t: f32,
-    ) -> Result<()> {
+    ) -> Result<Duration> {
+        let begun = Instant::now();
         let mut canvas = Canvas {
             pixels: self.dib.pixels(),
             width: self.width,
@@ -111,7 +115,9 @@ impl Sprite {
             dirty: &mut self.dirty,
         };
         crate::warp::draw(&mut canvas, picture, effect, window, icon, t);
-        self.present(255)
+        let computing = begun.elapsed();
+        self.present(255)?;
+        Ok(computing)
     }
 
     /// Shows the last frame again, faded to `opacity`.
