@@ -216,10 +216,14 @@ fn content_of(taskbar: HWND) -> Option<HWND> {
     .ok()
 }
 
-/// Whether the taskbar and what draws it are both really there.
-fn is_drawn(taskbar: HWND) -> bool {
-    Placement::of(taskbar).is_on_screen()
-        && content_of(taskbar).is_none_or(|content| Placement::of(content).is_on_screen())
+/// Whether the taskbar is back as the user had it. One that hides itself has slid off the
+/// screen, with what draws it hidden, so only the window itself can be asked for.
+fn is_back(taskbar: &Placement, content: Option<&Placement>, autohide: bool) -> bool {
+    if autohide {
+        taskbar.shown && !taskbar.cloaked
+    } else {
+        taskbar.is_on_screen() && content.is_none_or(Placement::is_on_screen)
+    }
 }
 
 /// For the process that outlives the main one: once we are gone, checks that the taskbar is
@@ -239,7 +243,15 @@ pub fn verify_after_exit(another_copy_runs: bool) {
             appbar_state()
         );
     }
-    let broken: Vec<HWND> = bars.iter().copied().filter(|&h| !is_drawn(h)).collect();
+    let autohide = appbar_state() & ABS_AUTOHIDE != 0;
+    let broken: Vec<HWND> = bars
+        .iter()
+        .copied()
+        .filter(|&hwnd| {
+            let content = content_of(hwnd).map(Placement::of);
+            !is_back(&Placement::of(hwnd), content.as_ref(), autohide)
+        })
+        .collect();
     if broken.is_empty() {
         return;
     }
@@ -330,6 +342,31 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_file(&self.0);
         }
+    }
+
+    fn placement(shown: bool, height: i32) -> Placement {
+        Placement {
+            shown,
+            cloaked: false,
+            rect: RECT::default(),
+            visible: (1536, height),
+        }
+    }
+
+    #[test]
+    fn a_taskbar_that_hides_itself_is_back_when_slid_away() {
+        let (bar, content) = (placement(true, 2), placement(false, 2));
+        assert!(is_back(&bar, Some(&content), true));
+        assert!(!is_back(&bar, Some(&content), false));
+        assert!(!is_back(&placement(false, 2), Some(&content), true));
+    }
+
+    #[test]
+    fn a_fixed_taskbar_needs_its_content_on_screen() {
+        let bar = placement(true, 48);
+        assert!(is_back(&bar, Some(&placement(true, 48)), false));
+        assert!(is_back(&bar, None, false));
+        assert!(!is_back(&bar, Some(&placement(false, 48)), false));
     }
 
     #[test]
