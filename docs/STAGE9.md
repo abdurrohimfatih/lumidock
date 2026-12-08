@@ -161,5 +161,9 @@ taken by another program.
 The Tahoe looks were seen in screenshots over a plain backdrop (empty bar, a typed name, the
 lists of apps, files and actions), on one monitor, dark theme. Each button was clicked with a
 sent mouse click (at first the click closed the box: a button must answer `MA_NOACTIVATE`).
-Not tried: the wheel, the light theme. The checks of `e2e-spotlight.ps1` about position were
-changed to match, and a step 1b clicks a button; the script has not been run since.
+The light theme was seen the same way. The wheel was tried with sent notches and with small
+touchpad-like steps (not with a real touchpad); this found that in v0.4.0 the choice stayed on a
+row scrolled out of sight, where Enter still acted on it, and that small steps did nothing.
+Both are fixed: the choice moves with the list, and steps add up. The checks of
+`e2e-spotlight.ps1` about position were changed to match, and a step 1b clicks a button; the
+script has not been run since.

@@ -40,10 +40,13 @@ use windows_numerics::{Vector2, Vector3};
 use crate::app::{Command, push};
 use crate::launchpad::loader::{Done, Job, Loader};
 use crate::quicklook;
+use crate::scroll::Fine;
 use engine::{Action, Hit, Mode};
 
 const MAX_QUERY: usize = 60;
 const FADE: Duration = Duration::from_millis(120);
+/// How far one notch of the wheel moves a long list.
+const ROWS_PER_NOTCH: f32 = 3.0;
 /// How opaque the glass is at least: text needs more contrast than a very clear one gives.
 const MIN_TINT: u8 = 175;
 /// Windows leaves this one out of the messages module.
@@ -72,7 +75,7 @@ pub enum SpotlightEvent {
     Click(f32, f32),
     Char(u32),
     Key(u16),
-    /// Notches of the wheel; positive is away from the user.
+    /// The raw value of `WM_MOUSEWHEEL`; positive is away from the user.
     Wheel(i32),
     Deactivated,
     /// The pointer is on the round button of this window.
@@ -97,7 +100,7 @@ extern "system" fn spotlight_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_KEYDOWN => send(SpotlightEvent::Key(wp.0 as u16)),
         WM_MOUSEWHEEL => {
             let delta = (wp.0 >> 16) as u16 as i16;
-            send(SpotlightEvent::Wheel(i32::from(delta / WHEEL_DELTA as i16)));
+            send(SpotlightEvent::Wheel(i32::from(delta)));
         }
         WM_ACTIVATE if (wp.0 & 0xFFFF) as u32 == WA_INACTIVE => send(SpotlightEvent::Deactivated),
         _ => return unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
@@ -247,6 +250,11 @@ fn scrolled_to(top: usize, chosen: usize, visible: usize) -> usize {
     } else {
         top
     }
+}
+
+/// `chosen`, or the row nearest to it among the `visible` ones from `top` on.
+fn in_view(chosen: usize, top: usize, visible: usize) -> usize {
+    chosen.clamp(top, top + visible - 1)
 }
 
 /// What follows the typed text in the bar: the rest of the chosen title and what Enter does,
@@ -403,6 +411,8 @@ pub struct Spotlight {
     selected: Option<usize>,
     /// The first hit shown, when there are more than rows.
     top: usize,
+    /// Wheel movement not yet worth a row: a touchpad sends it in small pieces.
+    wheel: Fine,
     layout: Layout,
     /// Window position of the top left corner, in screen pixels.
     origin: (i32, i32),
@@ -458,6 +468,7 @@ impl Spotlight {
             hits: Vec::new(),
             selected: None,
             top: 0,
+            wheel: Fine::default(),
             layout: Layout::new(0, 0, 1.0),
             icons: HashMap::new(),
             requested: HashSet::new(),
@@ -1044,12 +1055,12 @@ impl Spotlight {
 
         // A thin bar at the side says there is more than is shown.
         if self.hits.len() > rows {
-            let track = rows as f32 * layout.px(Layout::ROW);
+            let track = rows as f32 * layout.px(Layout::ROW) - layout.px(10.0);
             let total = self.hits.len() as f32;
             let length = (track * rows as f32 / total).max(layout.px(24.0)).round();
             let along = (track - length) * self.top as f32 / (total - rows as f32);
             let thumb = Rect {
-                x: layout.width - layout.px(6.0),
+                x: layout.width - layout.px(8.0),
                 y: layout.row(0).y + along,
                 width: layout.px(3.0),
                 height: length,
@@ -1098,6 +1109,22 @@ impl Spotlight {
         if Some(index) != self.selected && index < self.hits.len() {
             self.selected = Some(index);
             self.top = scrolled_to(self.top, index, engine::MAX_HITS);
+            self.sync_look();
+            self.render(gfx)?;
+        }
+        Ok(())
+    }
+
+    /// Moves a long list by `rows`, down when positive. The choice stays in sight: Enter
+    /// must never act on a row that has been scrolled away.
+    fn scroll(&mut self, gfx: &Gfx, rows: isize) -> Result<()> {
+        let most = self.hits.len().saturating_sub(engine::MAX_HITS);
+        let top = self.top.saturating_add_signed(rows).min(most);
+        if top != self.top {
+            self.top = top;
+            self.selected = self
+                .selected
+                .map(|chosen| in_view(chosen, top, engine::MAX_HITS));
             self.sync_look();
             self.render(gfx)?;
         }
@@ -1237,12 +1264,9 @@ impl Spotlight {
                     return self.run(gfx, false);
                 }
             }
-            SpotlightEvent::Wheel(notches) => {
-                let most = self.hits.len().saturating_sub(engine::MAX_HITS);
-                let top = self.top.saturating_add_signed(-notches as isize).min(most);
-                if top != self.top {
-                    self.top = top;
-                    self.render(gfx)?;
+            SpotlightEvent::Wheel(delta) => {
+                if let Some(notches) = self.wheel.take(delta) {
+                    self.scroll(gfx, -(notches * ROWS_PER_NOTCH).round() as isize)?;
                 }
             }
             SpotlightEvent::Hover(id) => {
@@ -1349,6 +1373,13 @@ mod tests {
         assert_eq!(scrolled_to(5, 2, 8), 2);
         // Round from the first to the last.
         assert_eq!(scrolled_to(0, 29, 8), 22);
+    }
+
+    #[test]
+    fn a_choice_scrolled_away_moves_to_the_nearest_row_in_sight() {
+        assert_eq!(in_view(0, 2, 8), 2);
+        assert_eq!(in_view(5, 2, 8), 5);
+        assert_eq!(in_view(11, 2, 8), 9);
     }
 
     #[test]
