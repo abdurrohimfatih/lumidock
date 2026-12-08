@@ -214,3 +214,7 @@ When the desktop is active (no window open), the menu bar only shows "Desktop" w
 menus and cannot be clicked, as on macOS. Next to it are the File (new folder or document,
 Empty Recycle Bin), View (hide desktop icons, wallpaper, display settings) and Go (This PC,
 Documents, Downloads, ...) menus.
+
+## License
+
+MIT, see [LICENSE](LICENSE). This covers the bundled icon theme too.

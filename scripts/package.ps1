@@ -23,7 +23,7 @@ try {
     New-Item -ItemType Directory -Path $stage -Force | Out-Null
     foreach ($f in $files) { Copy-Item "$rel\$f" $stage }
     Copy-Item "$rel\themes" $stage -Recurse
-    Copy-Item 'README.md' $stage
+    Copy-Item 'README.md', 'LICENSE' $stage
 
     $zip = "dist\$name.zip"
     if (Test-Path $zip) { Remove-Item $zip -Force }
