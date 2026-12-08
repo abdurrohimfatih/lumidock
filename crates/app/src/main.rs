@@ -14,8 +14,8 @@
 #![windows_subsystem = "windows"]
 
 mod app;
-mod crash;
 mod corners;
+mod crash;
 mod dialog;
 mod dock;
 mod genie;

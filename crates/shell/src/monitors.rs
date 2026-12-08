@@ -78,12 +78,7 @@ pub fn list() -> Vec<Monitor> {
     }
     let mut handles: Vec<isize> = Vec::new();
     unsafe {
-        let _ = EnumDisplayMonitors(
-            None,
-            None,
-            Some(collect),
-            LPARAM(&raw mut handles as isize),
-        );
+        let _ = EnumDisplayMonitors(None, None, Some(collect), LPARAM(&raw mut handles as isize));
     }
     let mut monitors: Vec<Monitor> = handles.into_iter().filter_map(info).collect();
     order(&mut monitors);

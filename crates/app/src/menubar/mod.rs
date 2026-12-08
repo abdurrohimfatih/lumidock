@@ -742,10 +742,7 @@ impl MenuBar {
             } else {
                 Symbol::Pause
             };
-            right.push((
-                Id::Media,
-                Content::Symbol(symbol, now_playing_label(media)),
-            ));
+            right.push((Id::Media, Content::Symbol(symbol, now_playing_label(media))));
         }
         if let Some(language) = &self.language {
             right.push((Id::Language, text(language, false)));

@@ -146,7 +146,12 @@ fn layout(rows: &[Row], scale: f32) -> Layout {
     let mut zones = Vec::new();
     let title = rect(margin, 0.0, inner, px(size::TITLE));
     let side = px(size::LIGHT);
-    let close = rect(width - margin - side, (title.height - side) / 2.0, side, side);
+    let close = rect(
+        width - margin - side,
+        (title.height - side) / 2.0,
+        side,
+        side,
+    );
     zones.push((close, Zone::Close));
 
     // The pages in a column at the left, the rows to the right of it.
@@ -810,7 +815,11 @@ impl Settings {
                 };
                 self.fill(gfx, area, area.height / 2.0, color)?;
                 if self.hover == Some(Zone::Toggle(index)) {
-                    let veil = if on { with_alpha(white, 38) } else { with_alpha(text, 30) };
+                    let veil = if on {
+                        with_alpha(white, 38)
+                    } else {
+                        with_alpha(text, 30)
+                    };
                     self.fill(gfx, area, area.height / 2.0, veil)?;
                 }
                 let gap = px(2.0);

@@ -809,7 +809,15 @@ impl Panel {
                         side,
                     );
                     let (fill, ink) = if *checked {
-                        (self.accent, Color { A: 255, R: 255, G: 255, B: 255 })
+                        (
+                            self.accent,
+                            Color {
+                                A: 255,
+                                R: 255,
+                                G: 255,
+                                B: 255,
+                            },
+                        )
                     } else {
                         (with_alpha(self.theme.text, 36), self.theme.text)
                     };
@@ -853,12 +861,7 @@ impl Panel {
                     label,
                     text(12.5, false),
                     color,
-                    rect(
-                        x,
-                        area.y,
-                        right_edge - pad - x - detail_width,
-                        area.height,
-                    ),
+                    rect(x, area.y, right_edge - pad - x - detail_width, area.height),
                     Align::Left,
                 )?;
                 self.write(

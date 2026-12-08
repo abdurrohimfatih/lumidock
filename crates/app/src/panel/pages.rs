@@ -448,7 +448,10 @@ fn battery(state: &Snapshot) -> Vec<Widget<Action>> {
         None => widgets.push(info("This PC has no battery", "")),
     }
     widgets.push(Widget::Section(String::new()));
-    widgets.push(settings_row("Power & Battery Settings…", "ms-settings:powersleep"));
+    widgets.push(settings_row(
+        "Power & Battery Settings…",
+        "ms-settings:powersleep",
+    ));
     widgets
 }
 

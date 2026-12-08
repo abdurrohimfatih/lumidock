@@ -176,15 +176,29 @@ mod tests {
         ] {
             assert!(is_unfinished(name), "{name}");
         }
-        for name in ["setup.exe", "notes.txt", "part", ".part", "partial", "a.partx", ""] {
+        for name in [
+            "setup.exe",
+            "notes.txt",
+            "part",
+            ".part",
+            "partial",
+            "a.partx",
+            "",
+        ] {
             assert!(!is_unfinished(name), "{name}");
         }
     }
 
     #[test]
     fn folders_are_compared_by_what_they_name() {
-        assert!(same_folder(r"C:\Users\A\Downloads", r"c:\users\a\downloads\"));
-        assert!(!same_folder(r"C:\Users\A\Downloads", r"C:\Users\A\Documents"));
+        assert!(same_folder(
+            r"C:\Users\A\Downloads",
+            r"c:\users\a\downloads\"
+        ));
+        assert!(!same_folder(
+            r"C:\Users\A\Downloads",
+            r"C:\Users\A\Documents"
+        ));
         assert!(!same_folder("", ""));
     }
 

@@ -210,7 +210,11 @@ mod tests {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         }
         assert!(entries("No.Such.App_0000!Nothing").is_empty());
-        assert!(!invoke(HWND::default(), "No.Such.App_0000!Nothing", "Uninstall"));
+        assert!(!invoke(
+            HWND::default(),
+            "No.Such.App_0000!Nothing",
+            "Uninstall"
+        ));
     }
 
     /// Opens an Explorer window on the screen, so it is run by hand:
@@ -239,7 +243,11 @@ mod tests {
         // Explorer is on every machine. Only the asking is tested, never an entry carried out.
         let found = entries("Microsoft.Windows.Explorer");
         eprintln!("entries of Explorer: {found:?}");
-        assert!(found.iter().all(|e| !e.label.is_empty() && !e.verb.is_empty()));
+        assert!(
+            found
+                .iter()
+                .all(|e| !e.label.is_empty() && !e.verb.is_empty())
+        );
         assert!(found.iter().all(|e| !e.verb.eq_ignore_ascii_case("open")));
     }
 }

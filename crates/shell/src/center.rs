@@ -236,10 +236,7 @@ mod tests {
     fn small_windows_sit_in_the_middle() {
         assert_eq!(centered_in(rect(0, 28, 1920, 1080), 800, 600), (560, 254));
         // Another monitor, to the left of the primary one.
-        assert_eq!(
-            centered_in(rect(-1280, 0, 0, 1024), 400, 200),
-            (-840, 412)
-        );
+        assert_eq!(centered_in(rect(-1280, 0, 0, 1024), 400, 200), (-840, 412));
     }
 
     #[test]

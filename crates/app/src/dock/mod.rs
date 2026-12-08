@@ -708,7 +708,12 @@ impl Dock {
         self.label.SetIsVisible(false)?;
         let side = (4.0 * self.scale).round().max(3.0);
         self.dot = Some(gfx.dot(side, self.theme.text)?);
-        let dot = |r, g, b| Color { A: 255, R: r, G: g, B: b };
+        let dot = |r, g, b| Color {
+            A: 255,
+            R: r,
+            G: g,
+            B: b,
+        };
         self.badge = Some(gfx.badge(48.0, dot(255, 59, 48))?);
         self.badge_busy = Some(gfx.badge(48.0, dot(10, 132, 255))?);
         self.badge_done = Some(gfx.badge(48.0, dot(48, 209, 88))?);
@@ -931,8 +936,8 @@ impl Dock {
             return;
         }
         let notify = Notify::new(self.owner, WM_APP_DOWNLOADS);
-        self.downloads = wanted
-            .and_then(|path| downloads::Watch::start(&path, move || notify.post(0)));
+        self.downloads =
+            wanted.and_then(|path| downloads::Watch::start(&path, move || notify.post(0)));
         self.downloads_busy = self.downloads.as_ref().is_some_and(|w| w.active() > 0);
         self.downloads_done = false;
     }
@@ -2697,7 +2702,10 @@ impl Dock {
             })
             .or_else(|| {
                 let ids = pin.into_iter().flat_map(|p| p.ids.iter().cloned());
-                let aumids = self.items[index].windows.iter().filter_map(|w| w.aumid.clone());
+                let aumids = self.items[index]
+                    .windows
+                    .iter()
+                    .filter_map(|w| w.aumid.clone());
                 ids.chain(aumids).find_map(&wanted)
             })
     }
@@ -2790,7 +2798,10 @@ impl Dock {
             }
             Action::Task(task) => {
                 if let (Some(index), Some(exe)) = (index, index.and_then(|i| self.exe_path(i))) {
-                    let pinned = self.app_pin(index).map(|p| p.args.clone()).unwrap_or_default();
+                    let pinned = self
+                        .app_pin(index)
+                        .map(|p| p.args.clone())
+                        .unwrap_or_default();
                     apps::launch(self.owner, &exe, &jump::arguments(&pinned, task), false);
                 }
             }
