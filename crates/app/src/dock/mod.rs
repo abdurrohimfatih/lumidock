@@ -26,7 +26,7 @@ use shell::icon_theme::IconTheme;
 use shell::monitors;
 use shell::peek::Peek;
 use shell::recycle;
-use shell::tasks::{self, Scanner, WindowInfo};
+use shell::tasks::{self, Foreground, Passing, Scanner, WindowInfo};
 use shell::zorder::Raiser;
 
 /// Stands for the picture drawn for lumidock's own Settings window.
@@ -406,6 +406,10 @@ pub struct Dock {
     menu: Option<Pending>,
     press: Option<Press>,
     presence: Presence,
+    /// The last active window that told where the dock belongs (see `visibility::judged`).
+    beneath: Foreground,
+    /// Since when there is no active window at all.
+    no_window_since: Option<Instant>,
     /// Since when a window covers the screen, while the dock still waits to see if it stays.
     covered_since: Option<Instant>,
     launching: HashMap<Key, Instant>,
@@ -560,6 +564,8 @@ impl Dock {
             menu: None,
             press: None,
             presence: Presence::Shown,
+            beneath: Foreground::default(),
+            no_window_since: None,
             covered_since: None,
             launching: HashMap::new(),
             calling: HashMap::new(),
@@ -1781,6 +1787,23 @@ impl Dock {
         }
     }
 
+    /// The active window, as far as it says where the dock belongs.
+    fn judged_foreground(&mut self) -> Foreground {
+        let now = tasks::foreground_state();
+        let empty_for = if now.passing == Some(Passing::NoWindow) {
+            let since = *self.no_window_since.get_or_insert_with(Instant::now);
+            if since.elapsed() < visibility::NO_WINDOW_WAIT {
+                self.settle_later();
+            }
+            since.elapsed()
+        } else {
+            self.no_window_since = None;
+            Duration::ZERO
+        };
+        self.beneath = visibility::judged(now, self.beneath, empty_for);
+        self.beneath
+    }
+
     pub fn update_presence(&mut self) -> Result<()> {
         let resting = self.resting();
         let dock = RECT {
@@ -1789,15 +1812,11 @@ impl Dock {
             top: self.screen.bottom - (self.glass_height() + self.margin()) as i32,
             bottom: self.screen.bottom,
         };
+        let active = self.judged_foreground();
         let mut next = if self.held {
             Presence::Shown
         } else {
-            visibility::presence(
-                self.settings.auto_hide,
-                self.in_use(),
-                tasks::foreground_state(),
-                dock,
-            )
+            visibility::presence(self.settings.auto_hide, self.in_use(), active, dock)
         };
         if next == Presence::Gone && self.presence != Presence::Gone {
             let since = *self.covered_since.get_or_insert_with(Instant::now);

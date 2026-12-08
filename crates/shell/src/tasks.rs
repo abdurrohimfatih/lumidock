@@ -346,12 +346,23 @@ pub fn close(hwnd: isize) {
     }
 }
 
+/// An active window, or the lack of one, that says nothing about what lies under the dock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Passing {
+    /// A panel of Windows floating over the others: calendar and notifications, Quick Settings.
+    SystemPanel,
+    /// No window at all, as for a moment while the focus changes hands.
+    NoWindow,
+}
+
 /// How the active window relates to the screen, for auto-hiding.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Foreground {
     /// Visible bounds; `None` for the desktop or when there is no real window.
     pub rect: Option<RECT>,
     pub fullscreen: bool,
+    /// Set for the cases above; `rect` is then `None`.
+    pub passing: Option<Passing>,
 }
 
 /// Covers the whole monitor without a resizable frame (which maximized windows keep).
@@ -442,14 +453,33 @@ pub fn maximized_backdrop() -> Option<Backdrop> {
     None
 }
 
+/// Whether a `CoreWindow` of this program is a panel of Windows itself. Store apps have such
+/// windows too, so the class alone does not tell.
+fn is_panel_host(exe: &str) -> bool {
+    let name = exe.rsplit('\\').next().unwrap_or_default();
+    name.eq_ignore_ascii_case("ShellExperienceHost.exe")
+}
+
 pub fn foreground_state() -> Foreground {
     unsafe {
         let hwnd = GetForegroundWindow();
         let mut pid = 0;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        if hwnd.is_invalid()
-            || pid == std::process::id()
-            || SHELL_CLASSES[..4].contains(&class_of(hwnd).as_str())
+        let passing = |why| Foreground {
+            passing: Some(why),
+            ..Default::default()
+        };
+        if hwnd.is_invalid() {
+            return passing(Passing::NoWindow);
+        }
+        // Before the checks below: such a panel is still cloaked when it takes the focus.
+        let class = class_of(hwnd);
+        // The class first, so that the program is only looked up for the few that match.
+        if class == "Windows.UI.Core.CoreWindow" && is_panel_host(&executable_of(pid)) {
+            return passing(Passing::SystemPanel);
+        }
+        if pid == std::process::id()
+            || SHELL_CLASSES[..4].contains(&class.as_str())
             || IsIconic(hwnd).as_bool()
             || !IsWindowVisible(hwnd).as_bool()
             || is_cloaked(hwnd)
@@ -484,6 +514,7 @@ pub fn foreground_state() -> Foreground {
         Foreground {
             rect: Some(rect),
             fullscreen,
+            passing: None,
         }
     }
 }
@@ -572,6 +603,17 @@ pub fn foreground_is_own() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_shell_experience_host_hosts_system_panels() {
+        assert!(is_panel_host(
+            r"C:\Windows\SystemApps\ShellExperienceHost_cw5n1h2txyewy\ShellExperienceHost.exe"
+        ));
+        assert!(!is_panel_host(
+            r"C:\Windows\System32\ApplicationFrameHost.exe"
+        ));
+        assert!(!is_panel_host(""));
+    }
 
     #[test]
     fn the_desktop_and_taskbar_are_shell_surfaces_not_programs() {
