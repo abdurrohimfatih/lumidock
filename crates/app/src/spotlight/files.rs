@@ -83,6 +83,14 @@ impl Index {
         self.entries.len()
     }
 
+    /// The `limit` files changed last, newest first; no folders.
+    pub fn recent(&self, limit: usize) -> Vec<&Entry> {
+        let mut found: Vec<&Entry> = self.entries.iter().filter(|e| !e.is_dir).collect();
+        found.sort_by_key(|e| std::cmp::Reverse(e.modified));
+        found.truncate(limit);
+        found
+    }
+
     /// The best `limit` entries for `query`: a name that starts with it, then a name with a
     /// word that starts with it, then a name that contains it; of equal rank, the most
     /// recently changed first. Words in the query (`report 2024`) must all be in the name.

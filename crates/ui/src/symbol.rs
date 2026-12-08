@@ -65,6 +65,7 @@ pub enum Symbol {
     Trash,
     Bolt,
     Clock,
+    Folder,
 }
 
 impl Symbol {
@@ -106,7 +107,8 @@ impl Symbol {
             | Self::Copy
             | Self::Trash
             | Self::Bolt
-            | Self::Clock => 1.0,
+            | Self::Clock
+            | Self::Folder => 1.0,
         }
     }
 
@@ -728,6 +730,25 @@ impl Gfx {
                 &[
                     circle(0.5, 0.5, 0.4),
                     polyline(&[(0.5, 0.26), (0.5, 0.5), (0.68, 0.6)], false),
+                ],
+                0.08,
+                false,
+            ),
+            Symbol::Folder => self.stroke(
+                pen,
+                &[
+                    polyline(
+                        &[
+                            (0.1, 0.18),
+                            (0.38, 0.18),
+                            (0.48, 0.3),
+                            (0.9, 0.3),
+                            (0.9, 0.82),
+                            (0.1, 0.82),
+                        ],
+                        true,
+                    ),
+                    polyline(&[(0.1, 0.44), (0.9, 0.44)], false),
                 ],
                 0.08,
                 false,

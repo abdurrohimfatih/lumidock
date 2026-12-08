@@ -24,6 +24,8 @@ public static class Sp {
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
     [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+    [DllImport("user32.dll")] static extern void mouse_event(uint flags, int x, int y, uint data, UIntPtr extra);
+    public static void Click() { mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
     public static void Chord(byte mod, byte key) {
         keybd_event(mod, 0, 0, UIntPtr.Zero); keybd_event(key, 0, 0, UIntPtr.Zero);
         keybd_event(key, 0, 2, UIntPtr.Zero); keybd_event(mod, 0, 2, UIntPtr.Zero);
@@ -74,17 +76,37 @@ try {
     $r = [Sp]::RectOf('Lumidock.Spotlight')
     $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
     Assert-That 'it lies within the primary monitor' ($r[0] -ge $screen.Left -and $r[2] -le $screen.Right -and $r[1] -ge $screen.Top -and $r[3] -le $screen.Bottom)
-    $middle = ($r[0] + $r[2]) / 2
-    Assert-That 'it is horizontally centered' ([math]::Abs($middle - ($screen.Left + $screen.Width / 2)) -le 2)
+    # The empty bar leaves room on its right for the round buttons.
+    $emptyLeft, $emptyRight = $r[0], $r[2]
+    Assert-That 'the buttons stand beside the empty bar' ([Sp]::Up('Lumidock.SpotlightButton'))
     Assert-That 'it is in the upper half' ($r[1] -lt $screen.Top + $screen.Height / 2)
     $empty = $r[3] - $r[1]
     Assert-That 'it has the keyboard focus' ([Sp]::GetForegroundWindow() -eq [Sp]::Find('Lumidock.Spotlight'))
+
+    '1b. a click on the first button keeps the box open and lists the apps'
+    # It stands a gap (10 of the 56 the bar is high) to the right of the bar.
+    $x = [int]($r[2] + $empty * 10 / 56 + $empty / 2)
+    [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point($x, [int]($r[1] + $empty / 2))
+    Start-Sleep -Milliseconds 500
+    [Sp]::Click()
+    Start-Sleep -Seconds 2
+    Assert-That 'it stays open with the focus' ([Sp]::Up('Lumidock.Spotlight') -and [Sp]::GetForegroundWindow() -eq [Sp]::Find('Lumidock.Spotlight'))
+    $listed = [Sp]::RectOf('Lumidock.Spotlight')
+    Assert-That 'rows appear without typing' (($listed[3] - $listed[1]) -gt $empty)
+    [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(700, 300)
+    Press '{ESC}'
+    $back = [Sp]::RectOf('Lumidock.Spotlight')
+    Assert-That 'Esc goes back to the empty bar' ([Sp]::Up('Lumidock.Spotlight') -and ($back[3] - $back[1]) -eq $empty)
 
     '2. a sum grows the box, and Enter copies the result'
     Set-Clip 'untouched'
     Press '2{+}2*3'
     $r = [Sp]::RectOf('Lumidock.Spotlight')
     Assert-That 'a row appears under the line' (($r[3] - $r[1]) -gt $empty)
+    $middle = ($r[0] + $r[2]) / 2
+    Assert-That 'with text it is horizontally centered' ([math]::Abs($middle - ($screen.Left + $screen.Width / 2)) -le 2)
+    Assert-That 'it grew to the right, over the room of the buttons' ($r[0] -eq $emptyLeft -and $r[2] -gt $emptyRight)
+    Assert-That 'and the buttons are gone' (-not [Sp]::Up('Lumidock.SpotlightButton'))
     Press '{ENTER}'
     Assert-That 'Spotlight closes' (Wait-For { -not [Sp]::Up('Lumidock.Spotlight') } 3)
     Assert-That '2+2*3 is 8 on the clipboard' ((Get-Clipboard -Raw).Trim() -eq '8')

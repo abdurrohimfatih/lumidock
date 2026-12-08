@@ -7,7 +7,27 @@ does a sum, converts a unit or runs a command.
 
 `Alt+Space` opens it on the monitor the pointer is on; the same shortcut, Esc, or taking the
 focus elsewhere closes it. Up, Down and Tab choose a row (the pointer chooses too), Enter or a
-click does it. Esc clears the text first, and closes only when there is none.
+click does it. Esc clears the text first, then leaves the kind searched (see below), and closes
+only when there is neither.
+
+## Looks (8 December 2026)
+
+Drawn in the manner of macOS Tahoe. Empty, it is a capsule with a blinking cursor and, beside
+it, three round glass buttons. With text, the bar takes their room, completes the chosen title
+after the text (`calc|ulator — Open`, or `— Title` when the title does not start with it), shows
+that item's picture at its end, and lists rows of a picture, a name and a second line.
+
+| Button | Shortcut | Lists |
+|---|---|---|
+| Applications | `Ctrl+1` | every app, by name |
+| Files | `Ctrl+2` | the 50 files changed last; typing finds up to 50 files and folders, from one letter on |
+| Actions | `Ctrl+3` | every command |
+
+Without file search there is no Files button, and Actions is `Ctrl+2`. A list longer than eight
+rows scrolls with the keys or the wheel. Backspace on an empty bar leaves the kind too. In the
+list of actions **nothing is chosen until two letters are typed** (or Up, Down or the pointer
+chooses), so that Enter alone cannot lock or sleep. There is no clipboard button: Windows has
+`Win+V`.
 
 | Type | Shows | Enter |
 |---|---|---|
@@ -101,7 +121,9 @@ lets the shortcut go at once. If another program (PowerToys Run, Flow Launcher) 
   first two; a command is handed back to the application, which closes Spotlight first and then
   does it (so a question or Settings opens over what was behind, not over Spotlight).
 - The box is a focusable glass window like Launchpad's, `Lumidock.Spotlight`. It grows and
-  shrinks with its rows; the top stays where it is.
+  shrinks with its rows; the top and the left edge stay where they are. Each round button is a
+  glass window of its own (`Lumidock.SpotlightButton`) that never takes the focus, so that
+  pressing one does not close the box.
 - The list of apps comes from the same background loader as Launchpad's, started when the box
   opens (the previous list serves until the new one is there) and stopped when it closes. App
   pictures come from the same loader, with the icon theme and the pictures chosen by the user,
@@ -135,3 +157,9 @@ for the list to age, so the whole run is longer).
 The script types into the focused window and uses the real clipboard (put back afterwards), so
 leave the keyboard and mouse alone while it runs. It stops with a message if `Alt+Space` is
 taken by another program.
+
+The Tahoe looks were seen in screenshots over a plain backdrop (empty bar, a typed name, the
+lists of apps, files and actions), on one monitor, dark theme. Each button was clicked with a
+sent mouse click (at first the click closed the box: a button must answer `MA_NOACTIVATE`).
+Not tried: the wheel, the light theme. The checks of `e2e-spotlight.ps1` about position were
+changed to match, and a step 1b clicks a button; the script has not been run since.

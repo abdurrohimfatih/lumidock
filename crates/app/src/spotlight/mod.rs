@@ -1,5 +1,6 @@
-//! Spotlight: a box in the middle of the screen where typing finds an app, does a sum,
-//! converts a unit or runs a command. Up and Down choose, Enter does it, Esc closes.
+//! Spotlight: a bar in the middle of the screen, as macOS Tahoe draws it, where typing finds
+//! an app, does a sum, converts a unit or runs a command. Round buttons beside the empty bar
+//! narrow it to apps, files or actions. Up and Down choose, Enter does it, Esc goes back.
 //!
 //! What to show for the typed text is decided by [`engine`]; this is the window around it.
 
@@ -28,7 +29,7 @@ use ui::symbol::Symbol;
 use ui::theme::Theme;
 use windows::UI::Color;
 use windows::UI::Composition::{
-    CompositionBrush, CompositionSurfaceBrush, ContainerVisual, SpriteVisual,
+    CompositionBrush, CompositionSurfaceBrush, ContainerVisual, SpriteVisual, VisualCollection,
 };
 use windows::Win32::Foundation::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -39,12 +40,14 @@ use windows_numerics::{Vector2, Vector3};
 use crate::app::{Command, push};
 use crate::launchpad::loader::{Done, Job, Loader};
 use crate::quicklook;
-use engine::{Action, Hit};
+use engine::{Action, Hit, Mode};
 
 const MAX_QUERY: usize = 60;
 const FADE: Duration = Duration::from_millis(120);
-/// The longest line of detail shown, in characters.
-const MAX_DETAIL: usize = 34;
+/// How opaque the glass is at least: text needs more contrast than a very clear one gives.
+const MIN_TINT: u8 = 175;
+/// Windows leaves this one out of the messages module.
+const WM_MOUSELEAVE: u32 = 0x02A3;
 /// How long the list of files is trusted before the next opening makes it again.
 const FILES_FRESH: Duration = Duration::from_secs(60);
 
@@ -69,7 +72,13 @@ pub enum SpotlightEvent {
     Click(f32, f32),
     Char(u32),
     Key(u16),
+    /// Notches of the wheel; positive is away from the user.
+    Wheel(i32),
     Deactivated,
+    /// The pointer is on the round button of this window.
+    Hover(isize),
+    Leave(isize),
+    Press(isize),
 }
 
 /// What Spotlight needs the application to do.
@@ -86,7 +95,36 @@ extern "system" fn spotlight_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_LBUTTONUP => send(SpotlightEvent::Click(x, y)),
         WM_CHAR => send(SpotlightEvent::Char(wp.0 as u32)),
         WM_KEYDOWN => send(SpotlightEvent::Key(wp.0 as u16)),
+        WM_MOUSEWHEEL => {
+            let delta = (wp.0 >> 16) as u16 as i16;
+            send(SpotlightEvent::Wheel(i32::from(delta / WHEEL_DELTA as i16)));
+        }
         WM_ACTIVATE if (wp.0 & 0xFFFF) as u32 == WA_INACTIVE => send(SpotlightEvent::Deactivated),
+        _ => return unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
+    }
+    LRESULT(0)
+}
+
+extern "system" fn button_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let id = hwnd.0 as isize;
+    let send = |event| push(Command::Spotlight(event));
+    match msg {
+        WM_MOUSEMOVE => {
+            let mut track = TRACKMOUSEEVENT {
+                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: hwnd,
+                dwHoverTime: 0,
+            };
+            unsafe {
+                let _ = TrackMouseEvent(&mut track);
+            }
+            send(SpotlightEvent::Hover(id));
+        }
+        WM_MOUSELEAVE => send(SpotlightEvent::Leave(id)),
+        // A click must leave the focus with the box, which closes when it loses it.
+        WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+        WM_LBUTTONUP => send(SpotlightEvent::Press(id)),
         _ => return unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
     }
     LRESULT(0)
@@ -107,7 +145,8 @@ impl Rect {
     }
 }
 
-/// Where everything lies for a number of rows, at a scale. The box grows with its rows.
+/// Where everything lies for a number of rows, at a scale. The box grows with its rows; with
+/// buttons beside it, the bar is that much shorter.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Layout {
     width: f32,
@@ -117,23 +156,26 @@ struct Layout {
 }
 
 impl Layout {
-    const WIDTH: f32 = 620.0;
-    const PAD: f32 = 12.0;
-    const QUERY: f32 = 58.0;
-    const ROW: f32 = 46.0;
-    const FOOT: f32 = 10.0;
+    const WIDTH: f32 = 660.0;
+    const PAD: f32 = 8.0;
+    const FIELD: f32 = 56.0;
+    const ROW: f32 = 48.0;
+    /// Above and under the rows.
+    const MARGIN: f32 = 6.0;
+    /// Between the bar and a button, and between two buttons; a button is as high as the bar.
+    const GAP: f32 = 10.0;
 
-    fn new(rows: usize, scale: f32) -> Self {
+    fn new(rows: usize, buttons: usize, scale: f32) -> Self {
         let px = |logical: f32| (logical * scale).round();
         let list = if rows == 0 {
             0.0
         } else {
-            // A hairline, the rows, and a margin under them.
-            px(1.0) + rows as f32 * px(Self::ROW) + px(Self::FOOT)
+            // A hairline, and the rows with a margin above and under them.
+            px(1.0) + rows as f32 * px(Self::ROW) + 2.0 * px(Self::MARGIN)
         };
         Self {
-            width: px(Self::WIDTH),
-            height: px(Self::QUERY) + list,
+            width: px(Self::WIDTH) - buttons as f32 * (px(Self::FIELD) + px(Self::GAP)),
+            height: px(Self::FIELD) + list,
             scale,
             rows,
         }
@@ -143,27 +185,37 @@ impl Layout {
         (logical * self.scale).round()
     }
 
+    /// The left edge of a button beside the bar, from the left edge of the bar.
+    fn button_x(&self, index: usize) -> f32 {
+        self.width + self.px(Self::GAP) + index as f32 * (self.px(Self::FIELD) + self.px(Self::GAP))
+    }
+
+    /// The corners: those of a capsule, kept when the box grows.
+    fn radius(&self) -> f32 {
+        self.px(Self::FIELD) / 2.0
+    }
+
     /// The side of an app's picture.
     fn icon(&self) -> f32 {
-        self.px(30.0)
+        self.px(32.0)
     }
 
     /// The line the text is typed on.
-    fn query(&self) -> Rect {
+    fn field(&self) -> Rect {
         Rect {
-            x: self.px(Self::PAD) + self.px(8.0),
+            x: 0.0,
             y: 0.0,
-            width: self.width - 2.0 * self.px(Self::PAD) - self.px(16.0),
-            height: self.px(Self::QUERY),
+            width: self.width,
+            height: self.px(Self::FIELD),
         }
     }
 
     /// The hairline between the line and the rows.
     fn line(&self) -> Rect {
         Rect {
-            x: self.px(Self::PAD),
-            y: self.px(Self::QUERY),
-            width: self.width - 2.0 * self.px(Self::PAD),
+            x: self.px(20.0),
+            y: self.px(Self::FIELD),
+            width: self.width - 2.0 * self.px(20.0),
             height: self.px(1.0),
         }
     }
@@ -171,7 +223,10 @@ impl Layout {
     fn row(&self, index: usize) -> Rect {
         Rect {
             x: self.px(Self::PAD),
-            y: self.px(Self::QUERY) + self.px(1.0) + index as f32 * self.px(Self::ROW),
+            y: self.px(Self::FIELD)
+                + self.px(1.0)
+                + self.px(Self::MARGIN)
+                + index as f32 * self.px(Self::ROW),
             width: self.width - 2.0 * self.px(Self::PAD),
             height: self.px(Self::ROW),
         }
@@ -179,6 +234,128 @@ impl Layout {
 
     fn row_at(&self, x: f32, y: f32) -> Option<usize> {
         (0..self.rows).find(|&i| self.row(i).contains(x, y))
+    }
+}
+
+/// The first row to show so that `chosen` is among the `visible` ones, moving no more than
+/// needed from `top`.
+fn scrolled_to(top: usize, chosen: usize, visible: usize) -> usize {
+    if chosen < top {
+        chosen
+    } else if chosen >= top + visible {
+        chosen + 1 - visible
+    } else {
+        top
+    }
+}
+
+/// What follows the typed text in the bar: the rest of the chosen title and what Enter does,
+/// or, when the title does not start with the text, the title itself.
+fn completion(query: &str, hit: &Hit) -> String {
+    let mut title = hit.title.chars();
+    let starts = query.chars().all(|typed| {
+        title
+            .next()
+            .is_some_and(|c| c.to_lowercase().eq(typed.to_lowercase()))
+    });
+    if !starts {
+        return format!(" \u{2014} {}", hit.title);
+    }
+    let verb = match hit.action {
+        Action::Open(_) | Action::OpenFile(_) => "Open",
+        Action::Copy(_) => "Copy",
+        Action::Run(_) => "Run",
+    };
+    format!("{} \u{2014} {verb}", title.as_str())
+}
+
+fn mode_symbol(mode: Mode) -> Symbol {
+    match mode {
+        Mode::All => Symbol::Search,
+        Mode::Apps => Symbol::Grid,
+        Mode::Files => Symbol::Folder,
+        Mode::Actions => Symbol::Bolt,
+    }
+}
+
+/// Puts a sprite showing `brush` over `rect` into `into`.
+fn place(
+    gfx: &Gfx,
+    into: &VisualCollection,
+    brush: &CompositionBrush,
+    rect: Rect,
+) -> Result<SpriteVisual> {
+    let sprite = gfx.compositor.CreateSpriteVisual()?;
+    sprite.SetBrush(brush)?;
+    sprite.SetOffset(Vector3 {
+        X: rect.x.round(),
+        Y: rect.y.round(),
+        Z: 0.0,
+    })?;
+    sprite.SetSize(Vector2 {
+        X: rect.width,
+        Y: rect.height,
+    })?;
+    into.InsertAtTop(&sprite)?;
+    Ok(sprite)
+}
+
+/// A round button beside the bar: a glass window of its own, which never takes the focus.
+struct Button {
+    mode: Mode,
+    window: GlassWindow,
+    layers: ContainerVisual,
+}
+
+impl Button {
+    fn new(gfx: &Gfx, mode: Mode) -> Result<Self> {
+        let window = GlassWindow::new(gfx, w!("Lumidock.SpotlightButton"), Some(button_proc))?;
+        let layers = gfx.compositor.CreateContainerVisual()?;
+        window.content().Children()?.InsertAtTop(&layers)?;
+        Ok(Self {
+            mode,
+            window,
+            layers,
+        })
+    }
+
+    fn id(&self) -> isize {
+        self.window.hwnd().0 as isize
+    }
+
+    fn draw(&self, gfx: &Gfx, theme: &Theme, rect: RECT, scale: f32, hovered: bool) -> Result<()> {
+        let side = (rect.right - rect.left) as f32;
+        self.window.set_window(rect)?;
+        self.window.set_glass(
+            Area {
+                x: 0.0,
+                y: 0.0,
+                width: side,
+                height: side,
+            },
+            side / 2.0,
+        )?;
+        let whole = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: side,
+            height: side,
+        };
+        let children = self.layers.Children()?;
+        children.RemoveAll()?;
+        if hovered {
+            let fill = gfx.dot(side, with_alpha(theme.text, 32))?;
+            place(gfx, &children, &fill.cast()?, whole)?;
+        }
+        let symbol = gfx.symbol(
+            mode_symbol(self.mode),
+            (21.0 * scale).round(),
+            with_alpha(theme.text, 210),
+            side,
+            side,
+        )?;
+        place(gfx, &children, &symbol.cast()?, whole)?;
+        Ok(())
     }
 }
 
@@ -207,19 +384,14 @@ fn glyph(action: &Action) -> Symbol {
     }
 }
 
-/// `text` cut to `max` characters, ending in "…" if it was longer.
-fn shorten(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.to_string();
-    }
-    let kept: String = text.chars().take(max.saturating_sub(1)).collect();
-    format!("{kept}\u{2026}")
-}
-
 pub struct Spotlight {
     window: GlassWindow,
-    background: SpriteVisual,
     layers: ContainerVisual,
+    /// Apps, files and actions, in the order of Ctrl+1 to Ctrl+3.
+    buttons: Vec<Button>,
+    /// The button under the pointer.
+    hovered: Option<isize>,
+    mode: Mode,
     loader: Option<Loader>,
     apps: Vec<App>,
     /// Indices into `apps` of the ones that may be found (those not hidden).
@@ -227,7 +399,10 @@ pub struct Spotlight {
     hidden: Vec<String>,
     query: String,
     hits: Vec<Hit>,
-    selected: usize,
+    /// The hit Enter acts on, if any.
+    selected: Option<usize>,
+    /// The first hit shown, when there are more than rows.
+    top: usize,
     layout: Layout,
     /// Window position of the top left corner, in screen pixels.
     origin: (i32, i32),
@@ -240,8 +415,6 @@ pub struct Spotlight {
     custom_icons: Arc<CustomIcons>,
     /// Counts the times the pictures were thrown away, so that late answers can be told.
     epoch: u32,
-    /// The size the background picture was last made for.
-    background_for: (f32, f32),
     /// Where the pointer last was, so that a window that moves under it is not taken for
     /// the pointer moving.
     pointer: (f32, f32),
@@ -265,24 +438,27 @@ impl Spotlight {
     pub fn new(gfx: &Gfx, owner: HWND, theme: Theme, notify: Notify) -> Result<Self> {
         let window =
             GlassWindow::new_focusable(gfx, w!("Lumidock.Spotlight"), Some(spotlight_proc))?;
-        window.set_edge_visible(false)?;
-        let background = gfx.compositor.CreateSpriteVisual()?;
         let layers = gfx.compositor.CreateContainerVisual()?;
-        let children = window.content().Children()?;
-        children.InsertAtTop(&background)?;
-        children.InsertAtTop(&layers)?;
+        window.content().Children()?.InsertAtTop(&layers)?;
+        let buttons = [Mode::Apps, Mode::Files, Mode::Actions]
+            .into_iter()
+            .map(|mode| Button::new(gfx, mode))
+            .collect::<Result<_>>()?;
         Ok(Self {
             window,
-            background,
             layers,
+            buttons,
+            hovered: None,
+            mode: Mode::All,
             loader: None,
             apps: Vec::new(),
             visible: Vec::new(),
             hidden: Vec::new(),
             query: String::new(),
             hits: Vec::new(),
-            selected: 0,
-            layout: Layout::new(0, 1.0),
+            selected: None,
+            top: 0,
+            layout: Layout::new(0, 0, 1.0),
             icons: HashMap::new(),
             requested: HashSet::new(),
             icon_theme: None,
@@ -290,7 +466,6 @@ impl Spotlight {
             epoch: 0,
             origin: (0, 0),
             theme,
-            background_for: (0.0, 0.0),
             pointer: (-1.0, -1.0),
             file_folders: None,
             looking: false,
@@ -346,9 +521,12 @@ impl Spotlight {
         self.hidden = hidden;
         self.query.clear();
         self.hits.clear();
-        self.selected = 0;
+        self.selected = None;
+        self.top = 0;
+        self.mode = Mode::All;
+        self.hovered = None;
         self.pointer = (-1.0, -1.0);
-        self.layout = Layout::new(0, scale);
+        self.layout = Layout::new(0, 0, scale);
         self.list_visible();
 
         self.refresh_files();
@@ -365,11 +543,18 @@ impl Spotlight {
 
         let screen_width = (screen.right - screen.left) as f32;
         let screen_height = (screen.bottom - screen.top) as f32;
+        // The left edge stays put, whether the buttons are there or the bar has their room.
+        let full = Layout::new(0, 0, scale).width;
         self.origin = (
-            screen.left + ((screen_width - self.layout.width) / 2.0) as i32,
+            screen.left + ((screen_width - full) / 2.0) as i32,
             screen.top + (screen_height * 0.2) as i32,
         );
-        self.window.set_theme(&theme)?;
+        let mut glass = theme;
+        glass.tint.A = glass.tint.A.max(MIN_TINT);
+        self.window.set_theme(&glass)?;
+        for button in &self.buttons {
+            button.window.set_theme(&glass)?;
+        }
         self.render(gfx)?;
 
         if !self.open {
@@ -378,6 +563,11 @@ impl Spotlight {
         self.open = true;
         self.window.set_visible(true);
         anim::fade_in(&gfx.compositor, &self.window.content().cast()?, FADE)?;
+        // They show only once the box counts as open.
+        self.render_buttons(gfx)?;
+        for button in &self.buttons {
+            anim::fade_in(&gfx.compositor, &button.window.content().cast()?, FADE)?;
+        }
         unsafe {
             if !SetForegroundWindow(self.window.hwnd()).as_bool() {
                 log::warn!("spotlight did not get the focus");
@@ -394,6 +584,9 @@ impl Spotlight {
         }
         let ours = self.has_focus();
         self.window.set_visible(false);
+        for button in &self.buttons {
+            button.window.set_visible(false);
+        }
         if restore && ours && self.previous != 0 {
             unsafe {
                 let _ = SetForegroundWindow(HWND(self.previous as *mut _));
@@ -506,8 +699,10 @@ impl Spotlight {
             .iter()
             .map(|&i| self.apps[i].name.as_str())
             .collect();
-        self.hits = engine::find(&self.query, &names, &self.files);
-        self.selected = 0;
+        self.hits = engine::search(self.mode, &self.query, &names, &self.files);
+        let preselect = !self.hits.is_empty() && engine::preselects(self.mode, &self.query);
+        self.selected = preselect.then_some(0);
+        self.top = 0;
         self.sync_look();
         self.render(gfx)
     }
@@ -516,7 +711,7 @@ impl Spotlight {
 
     /// The path of the chosen hit, if it is a file.
     fn chosen_file(&self) -> Option<String> {
-        match &self.hits.get(self.selected)?.action {
+        match &self.hits.get(self.selected?)?.action {
             Action::OpenFile(path) => Some(path.clone()),
             _ => None,
         }
@@ -563,16 +758,70 @@ impl Spotlight {
         }
     }
 
+    /// The buttons there are; without file search, none for files.
+    fn offered(&self) -> impl Iterator<Item = &Button> {
+        self.buttons
+            .iter()
+            .filter(|b| b.mode != Mode::Files || self.file_folders.is_some())
+    }
+
+    /// How many buttons stand beside the bar: only beside the empty one.
+    fn buttons_shown(&self) -> usize {
+        if self.mode != Mode::All || !self.query.is_empty() {
+            return 0;
+        }
+        self.offered().count()
+    }
+
+    /// Where the picture of a hit comes from: id, source, whether it is an app. A file is
+    /// known by its path, an app by its id.
+    fn picture_of(&self, hit: &Hit) -> Option<(String, String, bool)> {
+        match &hit.action {
+            Action::Open(index) => {
+                let app = self.visible.get(*index).and_then(|&i| self.apps.get(i))?;
+                Some((app.id.clone(), app.target(), true))
+            }
+            Action::OpenFile(path) => Some((path.clone(), path.clone(), false)),
+            _ => None,
+        }
+    }
+
+    /// The picture of a hit, a square at `area`; a glyph until it is there, and for what has
+    /// none. Notes in `wanted` a picture still to be asked for.
+    fn draw_picture(
+        &self,
+        gfx: &Gfx,
+        into: &VisualCollection,
+        hit: &Hit,
+        area: Rect,
+        ink: Color,
+        wanted: &mut Vec<(String, String, bool)>,
+    ) -> Result<()> {
+        let picture_of = self.picture_of(hit);
+        if let Some(picture) = picture_of.as_ref().and_then(|(id, ..)| self.icons.get(id)) {
+            place(gfx, into, &picture.cast()?, area)?;
+            return Ok(());
+        }
+        // A tile behind the glyph, so that it stands among the pictures as one of them.
+        let side = area.width;
+        let tile = gfx.round_rect(side, side, side * 0.25, with_alpha(ink, 30))?;
+        place(gfx, into, &tile.cast()?, area)?;
+        let glyph = gfx.symbol(glyph(&hit.action), (side * 0.55).round(), ink, side, side)?;
+        place(gfx, into, &glyph.cast()?, area)?;
+        if let Some((id, source, is_app)) = picture_of
+            && !self.requested.contains(&id)
+        {
+            wanted.push((id, source, is_app));
+        }
+        Ok(())
+    }
+
     fn render(&mut self, gfx: &Gfx) -> Result<()> {
         let scale = self.layout.scale;
-        let layout = Layout::new(self.hits.len(), scale);
+        let rows = self.hits.len().min(engine::MAX_HITS);
+        let layout = Layout::new(rows, self.buttons_shown(), scale);
         self.layout = layout;
-        let theme = self.theme;
-        let font = |face, size: f32| Font {
-            face,
-            px: size * scale,
-            bold: false,
-        };
+        self.top = self.top.min(self.hits.len() - rows);
 
         self.window.set_window(RECT {
             left: self.origin.0,
@@ -580,7 +829,6 @@ impl Spotlight {
             right: self.origin.0 + layout.width as i32,
             bottom: self.origin.1 + layout.height as i32,
         })?;
-        let radius = layout.px(18.0);
         self.window.set_glass(
             Area {
                 x: 0.0,
@@ -588,170 +836,258 @@ impl Spotlight {
                 width: layout.width,
                 height: layout.height,
             },
-            radius,
+            layout.radius(),
         )?;
-        self.background.SetSize(Vector2 {
-            X: layout.width,
-            Y: layout.height,
-        })?;
-        // Text needs more contrast than the glass alone gives.
-        if self.background_for != (layout.width, layout.height) {
-            self.background_for = (layout.width, layout.height);
-            self.background.SetBrush(&gfx.round_rect(
-                layout.width,
-                layout.height,
-                radius,
-                with_alpha(theme.tint, 190),
-            )?)?;
-        }
+        self.render_buttons(gfx)?;
 
         let children = self.layers.Children()?;
         children.RemoveAll()?;
-        let place = |brush: &CompositionBrush, rect: Rect| -> Result<()> {
-            let sprite = gfx.compositor.CreateSpriteVisual()?;
-            sprite.SetBrush(brush)?;
-            sprite.SetOffset(Vector3 {
-                X: rect.x.round(),
-                Y: rect.y.round(),
-                Z: 0.0,
-            })?;
-            sprite.SetSize(Vector2 {
-                X: rect.width,
-                Y: rect.height,
-            })?;
-            children.InsertAtTop(&sprite)
-        };
+        let mut wanted = Vec::new();
+        self.render_field(gfx, &children, &mut wanted)?;
+        self.render_rows(gfx, &children, &mut wanted)?;
+        for (id, source, is_app) in wanted {
+            self.request_picture(&id, source, is_app);
+        }
+        Ok(())
+    }
 
-        // The line being typed, with a magnifier in front.
-        let query = layout.query();
-        let side = layout.px(17.0).round();
-        let glass = Rect {
-            width: Symbol::Search.width(side),
-            ..query
+    fn font(&self, size: f32) -> Font {
+        Font {
+            face: Face::Text,
+            px: size * self.layout.scale,
+            bold: false,
+        }
+    }
+
+    /// The line being typed: a magnifier (or the kind searched), the text, a cursor, what
+    /// the text leads to, and at the end the picture of that.
+    fn render_field(
+        &self,
+        gfx: &Gfx,
+        children: &VisualCollection,
+        wanted: &mut Vec<(String, String, bool)>,
+    ) -> Result<()> {
+        let layout = self.layout;
+        let theme = self.theme;
+        let chosen = self.selected.and_then(|i| self.hits.get(i));
+        let field = layout.field();
+        let magnifier = Rect {
+            x: layout.px(18.0),
+            width: layout.px(24.0),
+            ..field
         };
         let brush = gfx.symbol(
-            Symbol::Search,
-            side,
-            with_alpha(theme.text, 150),
-            glass.width,
-            glass.height,
+            mode_symbol(self.mode),
+            layout.px(21.0),
+            with_alpha(theme.text, 160),
+            magnifier.width,
+            magnifier.height,
         )?;
-        place(&brush.cast()?, glass)?;
-        let words = Rect {
-            x: query.x + layout.px(34.0),
-            width: query.width - layout.px(34.0),
-            ..query
-        };
-        let (text, color) = if self.query.is_empty() {
-            ("Spotlight Search".to_string(), with_alpha(theme.text, 120))
-        } else {
-            (format!("{}|", self.query), theme.text)
-        };
-        let brush = gfx.text(
-            &text,
-            font(Face::Text, 21.0),
-            color,
-            words.width,
-            words.height,
-            Align::Left,
-        )?;
-        place(&brush.cast()?, words)?;
+        place(gfx, children, &brush.cast()?, magnifier)?;
 
-        if self.hits.is_empty() {
+        let start = magnifier.x + magnifier.width + layout.px(10.0);
+        let end = layout.px(if chosen.is_some() { 62.0 } else { 18.0 });
+        let room = layout.width - start - end;
+        let large = self.font(22.0);
+        // Text longer than the bar shows its end, where the cursor is.
+        let mut typed = self.query.as_str();
+        let mut typed_width = gfx.text_width(typed, large)?.ceil();
+        while typed_width > room && !typed.is_empty() {
+            let mut rest = typed.chars();
+            rest.next();
+            typed = rest.as_str();
+            typed_width = gfx.text_width(typed, large)?.ceil();
+        }
+        if !typed.is_empty() {
+            let words = Rect {
+                x: start,
+                width: typed_width + layout.px(2.0),
+                ..field
+            };
+            let brush = gfx.text(
+                typed,
+                large,
+                theme.text,
+                words.width,
+                words.height,
+                Align::Left,
+            )?;
+            place(gfx, children, &brush.cast()?, words)?;
+        }
+        let cursor = Rect {
+            x: start + typed_width,
+            y: ((field.height - layout.px(26.0)) / 2.0).round(),
+            width: layout.px(2.0),
+            height: layout.px(26.0),
+        };
+        // With nothing typed, the name of what is searched or of the button pointed at.
+        let after = if self.query.is_empty() {
+            let pointed = self
+                .offered()
+                .enumerate()
+                .find(|(_, b)| Some(b.id()) == self.hovered);
+            match pointed {
+                Some((n, button)) => format!("{}   Ctrl+{}", button.mode.name(), n + 1),
+                None => self.mode.name().to_string(),
+            }
+        } else {
+            chosen.map_or_else(String::new, |hit| completion(&self.query, hit))
+        };
+        // What completes the typed text follows it directly; the name shown in an empty bar
+        // stands clear of the cursor.
+        let x = if self.query.is_empty() {
+            cursor.x + cursor.width + layout.px(1.0)
+        } else {
+            cursor.x
+        };
+        let hint = Rect {
+            x,
+            width: start + room - x,
+            ..field
+        };
+        if !after.is_empty() && hint.width >= layout.px(24.0) {
+            let brush = gfx.text(
+                &after,
+                large,
+                with_alpha(theme.text, 110),
+                hint.width,
+                hint.height,
+                Align::Left,
+            )?;
+            place(gfx, children, &brush.cast()?, hint)?;
+        }
+        let accent = gfx.compositor.CreateColorBrushWithColor(ACCENT)?;
+        let caret = place(gfx, children, &accent.cast()?, cursor)?;
+        anim::blink(&gfx.compositor, &caret.cast()?)?;
+        if let Some(hit) = chosen {
+            let side = layout.px(30.0);
+            let picture = Rect {
+                x: layout.width - layout.px(18.0) - side,
+                y: ((field.height - side) / 2.0).round(),
+                width: side,
+                height: side,
+            };
+            self.draw_picture(gfx, children, hit, picture, theme.text, wanted)?;
+        }
+        Ok(())
+    }
+
+    /// The rows under the line, each with a picture, a name and where it is from.
+    fn render_rows(
+        &self,
+        gfx: &Gfx,
+        children: &VisualCollection,
+        wanted: &mut Vec<(String, String, bool)>,
+    ) -> Result<()> {
+        let layout = self.layout;
+        let theme = self.theme;
+        let rows = layout.rows;
+        if rows == 0 {
             return Ok(());
         }
         let hairline = gfx
             .compositor
-            .CreateColorBrushWithColor(with_alpha(theme.text, 36))?;
-        place(&hairline.cast()?, layout.line())?;
+            .CreateColorBrushWithColor(with_alpha(theme.text, 30))?;
+        place(gfx, children, &hairline.cast()?, layout.line())?;
 
-        // Pictures to ask for: id, where from, whether it is an app.
-        let mut wanted: Vec<(String, String, bool)> = Vec::new();
-        for (index, hit) in self.hits.iter().enumerate() {
-            let row = layout.row(index);
-            let chosen = index == self.selected;
+        for (position, hit) in self.hits.iter().skip(self.top).take(rows).enumerate() {
+            let row = layout.row(position);
+            let chosen = Some(self.top + position) == self.selected;
             let (ink, quiet) = if chosen {
-                (WHITE, with_alpha(WHITE, 200))
+                (WHITE, with_alpha(WHITE, 205))
             } else {
-                (theme.text, with_alpha(theme.text, 140))
+                (theme.text, with_alpha(theme.text, 135))
             };
             if chosen {
-                let fill = gfx.round_rect(row.width, row.height, layout.px(10.0), ACCENT)?;
-                place(&fill.cast()?, row)?;
+                let fill = gfx.round_rect(row.width, row.height, layout.px(14.0), ACCENT)?;
+                place(gfx, children, &fill.cast()?, row)?;
             }
-            let inset = layout.px(12.0);
+            let side = layout.icon();
             let icon = Rect {
-                x: row.x + inset,
-                width: layout.px(30.0),
-                ..row
+                x: row.x + layout.px(10.0),
+                y: row.y + ((row.height - side) / 2.0).round(),
+                width: side,
+                height: side,
             };
-            // An app shows its own picture once it is there, a glyph until then.
-            let app = match &hit.action {
-                Action::Open(index) => self.visible.get(*index).and_then(|&i| self.apps.get(i)),
-                _ => None,
-            };
-            // A file is known by its path, an app by its id.
-            let picture_of: Option<(String, String, bool)> = match (&hit.action, app) {
-                (_, Some(app)) => Some((app.id.clone(), app.target(), true)),
-                (Action::OpenFile(path), _) => Some((path.clone(), path.clone(), false)),
-                _ => None,
-            };
-            let picture = picture_of.as_ref().and_then(|(id, ..)| self.icons.get(id));
-            if let Some(picture) = picture {
-                let side = layout.icon();
-                let square = Rect {
-                    y: row.y + (row.height - side) / 2.0,
-                    width: side,
-                    height: side,
-                    ..icon
-                };
-                place(&picture.cast()?, square)?;
-            } else {
-                let brush = gfx.symbol(
-                    glyph(&hit.action),
-                    layout.px(17.0).round(),
-                    ink,
-                    icon.width,
-                    icon.height,
-                )?;
-                place(&brush.cast()?, icon)?;
-                if let Some((id, source, is_app)) = picture_of
-                    && !self.requested.contains(&id)
-                {
-                    wanted.push((id, source, is_app));
-                }
-            }
+            self.draw_picture(gfx, children, hit, icon, ink, wanted)?;
 
+            let x = icon.x + icon.width + layout.px(12.0);
             let title = Rect {
-                x: icon.x + icon.width + layout.px(10.0),
-                width: row.width - (icon.width + inset * 2.0 + layout.px(10.0)),
-                ..row
+                x,
+                y: row.y + layout.px(6.0),
+                width: row.x + row.width - x - layout.px(14.0),
+                height: layout.px(20.0),
             };
-            let brush = gfx.text(
-                &shorten(&hit.title, 44),
-                font(Face::Text, 15.0),
-                ink,
-                title.width,
-                title.height,
-                Align::Left,
-            )?;
-            place(&brush.cast()?, title)?;
             let detail = Rect {
-                width: title.width,
+                y: row.y + layout.px(26.0),
+                height: layout.px(16.0),
                 ..title
             };
-            let brush = gfx.text(
-                &shorten(&hit.detail, MAX_DETAIL),
-                font(Face::Text, 11.5),
-                quiet,
-                detail.width,
-                detail.height,
-                Align::Right,
-            )?;
-            place(&brush.cast()?, detail)?;
+            for (text, size, color, area) in [
+                (&hit.title, 14.5, ink, title),
+                (&hit.detail, 11.5, quiet, detail),
+            ] {
+                if text.is_empty() {
+                    continue;
+                }
+                let brush = gfx.text(
+                    text,
+                    self.font(size),
+                    color,
+                    area.width,
+                    area.height,
+                    Align::Left,
+                )?;
+                place(gfx, children, &brush.cast()?, area)?;
+            }
         }
-        for (id, source, is_app) in wanted {
-            self.request_picture(&id, source, is_app);
+
+        // A thin bar at the side says there is more than is shown.
+        if self.hits.len() > rows {
+            let track = rows as f32 * layout.px(Layout::ROW);
+            let total = self.hits.len() as f32;
+            let length = (track * rows as f32 / total).max(layout.px(24.0)).round();
+            let along = (track - length) * self.top as f32 / (total - rows as f32);
+            let thumb = Rect {
+                x: layout.width - layout.px(6.0),
+                y: layout.row(0).y + along,
+                width: layout.px(3.0),
+                height: length,
+            };
+            let brush = gfx.round_rect(
+                thumb.width,
+                thumb.height,
+                thumb.width / 2.0,
+                with_alpha(theme.text, 60),
+            )?;
+            place(gfx, children, &brush.cast()?, thumb)?;
+        }
+        Ok(())
+    }
+
+    fn render_buttons(&self, gfx: &Gfx) -> Result<()> {
+        let layout = self.layout;
+        let side = layout.px(Layout::FIELD) as i32;
+        let mut shown = Vec::new();
+        if self.open && self.buttons_shown() > 0 {
+            for (n, button) in self.offered().enumerate() {
+                let left = self.origin.0 + layout.button_x(n) as i32;
+                let rect = RECT {
+                    left,
+                    top: self.origin.1,
+                    right: left + side,
+                    bottom: self.origin.1 + side,
+                };
+                let hovered = Some(button.id()) == self.hovered;
+                button.draw(gfx, &self.theme, rect, layout.scale, hovered)?;
+                button.window.set_visible(true);
+                shown.push(button.id());
+            }
+        }
+        for button in &self.buttons {
+            if !shown.contains(&button.id()) {
+                button.window.set_visible(false);
+            }
         }
         Ok(())
     }
@@ -759,18 +1095,43 @@ impl Spotlight {
     // ----- input -----
 
     fn choose(&mut self, gfx: &Gfx, index: usize) -> Result<()> {
-        if index != self.selected && index < self.hits.len() {
-            self.selected = index;
+        if Some(index) != self.selected && index < self.hits.len() {
+            self.selected = Some(index);
+            self.top = scrolled_to(self.top, index, engine::MAX_HITS);
             self.sync_look();
             self.render(gfx)?;
         }
         Ok(())
     }
 
+    /// Chooses the next hit (`step` 1) or the one before (-1), round the ends.
+    fn step(&mut self, gfx: &Gfx, step: isize) -> Result<()> {
+        let count = self.hits.len() as isize;
+        if count == 0 {
+            return Ok(());
+        }
+        let from = match self.selected {
+            Some(selected) => selected as isize,
+            // With nothing chosen, Down takes the first and Up the last.
+            None if step > 0 => -1,
+            None => 0,
+        };
+        self.choose(gfx, (from + step).rem_euclid(count) as usize)
+    }
+
+    /// Narrows the search to one kind, or widens it to all; the typed text goes.
+    fn enter(&mut self, gfx: &Gfx, mode: Mode) -> Result<()> {
+        self.stop_looking();
+        self.mode = mode;
+        self.hovered = None;
+        self.query.clear();
+        self.search(gfx)
+    }
+
     /// Does what the chosen hit says.
     /// `reveal` shows a file in its folder instead of opening it.
     fn run(&mut self, gfx: &Gfx, reveal: bool) -> Result<Option<Request>> {
-        let Some(hit) = self.hits.get(self.selected).cloned() else {
+        let Some(hit) = self.selected.and_then(|i| self.hits.get(i)).cloned() else {
             return Ok(None);
         };
         let _ = gfx;
@@ -827,22 +1188,27 @@ impl Spotlight {
                 self.query.clear();
                 self.search(gfx)?;
             }
+            VK_ESCAPE if self.mode != Mode::All => self.enter(gfx, Mode::All)?,
             VK_ESCAPE => self.close(true),
             VK_BACK => {
                 if self.query.pop().is_some() {
                     self.search(gfx)?;
+                } else if self.mode != Mode::All {
+                    self.enter(gfx, Mode::All)?;
                 }
             }
-            VK_DOWN | VK_TAB if !self.hits.is_empty() => {
-                self.selected = (self.selected + 1) % self.hits.len();
-                self.sync_look();
-                self.render(gfx)?;
+            // Ctrl+1 to Ctrl+3: the same as the buttons.
+            VIRTUAL_KEY(code)
+                if (VK_1.0..=VK_3.0).contains(&code)
+                    && unsafe { GetKeyState(i32::from(VK_CONTROL.0)) } < 0 =>
+            {
+                let wanted = self.offered().nth(usize::from(code - VK_1.0));
+                if let Some(mode) = wanted.map(|b| b.mode) {
+                    self.enter(gfx, mode)?;
+                }
             }
-            VK_UP if !self.hits.is_empty() => {
-                self.selected = (self.selected + self.hits.len() - 1) % self.hits.len();
-                self.sync_look();
-                self.render(gfx)?;
-            }
+            VK_DOWN | VK_TAB => self.step(gfx, 1)?,
+            VK_UP => self.step(gfx, -1)?,
             VK_RETURN => {
                 let reveal = unsafe { GetKeyState(i32::from(VK_CONTROL.0)) } < 0;
                 return self.run(gfx, reveal);
@@ -860,15 +1226,41 @@ impl Spotlight {
             SpotlightEvent::Move(x, y) => {
                 if (x, y) != self.pointer {
                     self.pointer = (x, y);
-                    if let Some(index) = self.layout.row_at(x, y) {
-                        self.choose(gfx, index)?;
+                    if let Some(row) = self.layout.row_at(x, y) {
+                        self.choose(gfx, self.top + row)?;
                     }
                 }
             }
             SpotlightEvent::Click(x, y) => {
-                if let Some(index) = self.layout.row_at(x, y) {
-                    self.choose(gfx, index)?;
+                if let Some(row) = self.layout.row_at(x, y) {
+                    self.choose(gfx, self.top + row)?;
                     return self.run(gfx, false);
+                }
+            }
+            SpotlightEvent::Wheel(notches) => {
+                let most = self.hits.len().saturating_sub(engine::MAX_HITS);
+                let top = self.top.saturating_add_signed(-notches as isize).min(most);
+                if top != self.top {
+                    self.top = top;
+                    self.render(gfx)?;
+                }
+            }
+            SpotlightEvent::Hover(id) => {
+                if self.hovered != Some(id) {
+                    self.hovered = Some(id);
+                    self.render(gfx)?;
+                }
+            }
+            SpotlightEvent::Leave(id) => {
+                if self.hovered == Some(id) {
+                    self.hovered = None;
+                    self.render(gfx)?;
+                }
+            }
+            SpotlightEvent::Press(id) => {
+                let wanted = self.offered().find(|b| b.id() == id).map(|b| b.mode);
+                if let Some(mode) = wanted {
+                    self.enter(gfx, mode)?;
                 }
             }
             SpotlightEvent::Char(code) => {
@@ -899,50 +1291,80 @@ mod tests {
 
     #[test]
     fn the_box_grows_with_its_rows_and_with_the_scale() {
-        let empty = Layout::new(0, 1.0);
-        let three = Layout::new(3, 1.0);
-        assert_eq!(empty.height, Layout::QUERY);
+        let empty = Layout::new(0, 0, 1.0);
+        let three = Layout::new(3, 0, 1.0);
+        assert_eq!(empty.height, Layout::FIELD);
         assert_eq!(
             three.height,
-            Layout::QUERY + 1.0 + 3.0 * Layout::ROW + Layout::FOOT
+            Layout::FIELD + 1.0 + 3.0 * Layout::ROW + 2.0 * Layout::MARGIN
         );
-        let doubled = Layout::new(3, 2.0);
+        let doubled = Layout::new(3, 0, 2.0);
         assert_eq!(doubled.height, three.height * 2.0);
         assert_eq!(doubled.width, three.width * 2.0);
     }
 
     #[test]
+    fn the_bar_and_its_buttons_take_the_width_of_the_box() {
+        for scale in [1.0, 1.25, 1.5] {
+            let full = Layout::new(0, 0, scale);
+            let bar = Layout::new(0, 3, scale);
+            assert!(bar.button_x(0) > bar.width);
+            assert_eq!(bar.button_x(2) + bar.px(Layout::FIELD), full.width);
+        }
+    }
+
+    #[test]
     fn rows_lie_below_the_line_one_after_another_inside_the_box() {
-        let layout = Layout::new(engine::MAX_HITS, 1.0);
-        assert_eq!(layout.row(0).y, Layout::QUERY + 1.0);
+        let layout = Layout::new(engine::MAX_HITS, 0, 1.0);
+        assert_eq!(layout.row(0).y, Layout::FIELD + 1.0 + Layout::MARGIN);
         for i in 1..engine::MAX_HITS {
             assert_eq!(layout.row(i).y, layout.row(i - 1).y + Layout::ROW);
         }
         let last = layout.row(engine::MAX_HITS - 1);
-        assert_eq!(last.y + last.height + Layout::FOOT, layout.height);
+        assert_eq!(last.y + last.height + Layout::MARGIN, layout.height);
         assert!(last.x + last.width <= layout.width);
     }
 
     #[test]
     fn a_point_finds_its_row_and_nothing_outside_them() {
-        let layout = Layout::new(3, 1.0);
+        let layout = Layout::new(3, 0, 1.0);
         let middle = layout.row(1);
         assert_eq!(layout.row_at(middle.x + 5.0, middle.y + 5.0), Some(1));
         assert_eq!(layout.row_at(middle.x + 5.0, middle.y - 1.0), Some(0));
         // The line being typed, the margin on the sides and the one under the rows.
+        assert_eq!(layout.row_at(100.0, layout.row(0).y - 1.0), None);
         assert_eq!(layout.row_at(100.0, 10.0), None);
         assert_eq!(layout.row_at(1.0, middle.y + 5.0), None);
         let last = layout.row(2);
         assert_eq!(layout.row_at(100.0, last.y + last.height + 1.0), None);
         // No rows, nothing to find.
-        assert_eq!(Layout::new(0, 1.0).row_at(100.0, 80.0), None);
+        assert_eq!(Layout::new(0, 0, 1.0).row_at(100.0, 80.0), None);
     }
 
     #[test]
-    fn long_text_is_cut_with_an_ellipsis() {
-        assert_eq!(shorten("short", 10), "short");
-        assert_eq!(shorten("exactly ten", 11), "exactly ten");
-        assert_eq!(shorten("a rather long line", 8), "a rathe\u{2026}");
-        assert_eq!(shorten("", 5), "");
+    fn the_list_moves_only_as_far_as_the_choice_needs() {
+        assert_eq!(scrolled_to(0, 7, 8), 0);
+        assert_eq!(scrolled_to(0, 8, 8), 1);
+        assert_eq!(scrolled_to(5, 6, 8), 5);
+        assert_eq!(scrolled_to(5, 2, 8), 2);
+        // Round from the first to the last.
+        assert_eq!(scrolled_to(0, 29, 8), 22);
+    }
+
+    #[test]
+    fn the_bar_completes_the_chosen_title() {
+        let hit = |title: &str, action| Hit {
+            title: title.into(),
+            detail: String::new(),
+            action,
+        };
+        let app = hit("Calculator", Action::Open(0));
+        assert_eq!(completion("ca", &app), "lculator \u{2014} Open");
+        assert_eq!(completion("calculator", &app), " \u{2014} Open");
+        // Found by something else than its start.
+        assert_eq!(completion("lat", &app), " \u{2014} Calculator");
+        assert_eq!(completion("calculators", &app), " \u{2014} Calculator");
+        let sum = hit("4", Action::Copy("4".into()));
+        assert_eq!(completion("2+2", &sum), " \u{2014} 4");
     }
 }

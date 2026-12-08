@@ -3,12 +3,15 @@
 
 use shell::session;
 
-use super::files::Index;
+use super::files::{Entry, Index};
 use super::{calc, units};
 use crate::launchpad::search;
 
-/// The most hits shown.
+/// The most rows shown at once, and the most hits when everything is searched.
 pub const MAX_HITS: usize = 8;
+
+/// The most files listed when only files are searched; the list scrolls.
+const MAX_LISTED_FILES: usize = 50;
 
 /// The most of them that are files; apps and commands take the rest.
 const MAX_FILE_HITS: usize = 3;
@@ -79,6 +82,101 @@ pub struct Hit {
     pub action: Action,
 }
 
+/// What is searched: everything, or one kind, as the buttons beside the box choose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    All,
+    Apps,
+    Files,
+    Actions,
+}
+
+impl Mode {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::All => "Spotlight Search",
+            Self::Apps => "Applications",
+            Self::Files => "Files",
+            Self::Actions => "Actions",
+        }
+    }
+}
+
+/// Whether the first hit is chosen before the user chooses one. Not for the bare list of
+/// actions, for the same reason as [`MIN_COMMAND_QUERY`]: Enter alone, or after one letter,
+/// must not put the computer to sleep.
+pub fn preselects(mode: Mode, query: &str) -> bool {
+    mode != Mode::Actions || query.trim().chars().count() >= MIN_COMMAND_QUERY
+}
+
+/// The hits for `query` in `mode`. One kind alone is listed even with nothing typed.
+pub fn search(mode: Mode, query: &str, apps: &[&str], files: &Index) -> Vec<Hit> {
+    let query = query.trim();
+    match mode {
+        Mode::All => find(query, apps, files),
+        Mode::Apps => {
+            let mut found = search::filter(apps.iter().copied(), query);
+            if query.is_empty() {
+                found.sort_by_key(|&index| apps[index].to_lowercase());
+            }
+            found
+                .into_iter()
+                .map(|index| app_hit(apps, index))
+                .collect()
+        }
+        Mode::Files => {
+            let found = if query.is_empty() {
+                files.recent(MAX_LISTED_FILES)
+            } else {
+                files.find(query, MAX_LISTED_FILES)
+            };
+            let home = std::env::var("USERPROFILE").unwrap_or_default();
+            found
+                .into_iter()
+                .map(|file| file_hit(file, &home))
+                .collect()
+        }
+        Mode::Actions => {
+            let (names, owners): (Vec<&str>, Vec<usize>) = COMMANDS
+                .iter()
+                .enumerate()
+                .flat_map(|(index, (_, aliases))| aliases.iter().map(move |&a| (a, index)))
+                .unzip();
+            let mut listed = Vec::new();
+            for found in search::filter(names.iter().copied(), query) {
+                if !listed.contains(&owners[found]) {
+                    listed.push(owners[found]);
+                }
+            }
+            listed.into_iter().map(command_hit).collect()
+        }
+    }
+}
+
+fn app_hit(apps: &[&str], index: usize) -> Hit {
+    Hit {
+        title: apps[index].to_string(),
+        detail: "Application".into(),
+        action: Action::Open(index),
+    }
+}
+
+fn command_hit(index: usize) -> Hit {
+    Hit {
+        title: COMMANDS[index].1[0].to_string(),
+        detail: "Command".into(),
+        action: Action::Run(COMMANDS[index].0),
+    }
+}
+
+fn file_hit(file: &Entry, home: &str) -> Hit {
+    Hit {
+        title: file.name().to_string(),
+        detail: place_of(file.folder(), home),
+        action: Action::OpenFile(file.path.clone()),
+    }
+}
+
 /// Where a name in the list that is searched leads.
 #[derive(Clone, Copy)]
 enum Target {
@@ -134,31 +232,17 @@ pub fn find(query: &str, apps: &[&str], files: &Index) -> Vec<Hit> {
             break;
         }
         match targets[found] {
-            Target::App(index) => hits.push(Hit {
-                title: apps[index].to_string(),
-                detail: "Application".into(),
-                action: Action::Open(index),
-            }),
+            Target::App(index) => hits.push(app_hit(apps, index)),
             // A command answers to several names but is listed once.
             Target::Command(index) if !seen_commands.contains(&index) => {
                 seen_commands.push(index);
-                hits.push(Hit {
-                    title: COMMANDS[index].1[0].to_string(),
-                    detail: "Command".into(),
-                    action: Action::Run(COMMANDS[index].0),
-                });
+                hits.push(command_hit(index));
             }
             Target::Command(_) => {}
         }
     }
     let home = std::env::var("USERPROFILE").unwrap_or_default();
-    for file in files_found {
-        hits.push(Hit {
-            title: file.name().to_string(),
-            detail: place_of(file.folder(), &home),
-            action: Action::OpenFile(file.path.clone()),
-        });
-    }
+    hits.extend(files_found.into_iter().map(|file| file_hit(file, &home)));
     hits
 }
 
@@ -201,6 +285,40 @@ mod tests {
 
     fn titles(query: &str) -> Vec<String> {
         find(query, &APPS).into_iter().map(|h| h.title).collect()
+    }
+
+    fn listed(mode: Mode, query: &str) -> Vec<String> {
+        search(mode, query, &APPS, &Index::default())
+            .into_iter()
+            .map(|h| h.title)
+            .collect()
+    }
+
+    #[test]
+    fn one_kind_is_listed_with_nothing_typed() {
+        assert_eq!(listed(Mode::Apps, ""), APPS);
+        let actions = listed(Mode::Actions, "");
+        assert_eq!(actions.len(), COMMANDS.len());
+        assert_eq!(actions[0], "Lock Screen");
+        assert!(listed(Mode::All, "").is_empty());
+    }
+
+    #[test]
+    fn one_kind_holds_nothing_of_the_others() {
+        assert_eq!(listed(Mode::Apps, "lock"), ["Clock"]);
+        assert_eq!(listed(Mode::Actions, "lock"), ["Lock Screen"]);
+        assert!(listed(Mode::Files, "lock").is_empty());
+        // A command that answers to several names is listed once.
+        assert_eq!(listed(Mode::Actions, "shut"), ["Shut Down"]);
+    }
+
+    #[test]
+    fn no_action_is_chosen_before_two_letters() {
+        assert!(!preselects(Mode::Actions, ""));
+        assert!(!preselects(Mode::Actions, "s "));
+        assert!(preselects(Mode::Actions, "sl"));
+        assert!(preselects(Mode::All, "s"));
+        assert!(preselects(Mode::Apps, ""));
     }
 
     #[test]

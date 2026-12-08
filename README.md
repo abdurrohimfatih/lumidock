@@ -86,7 +86,9 @@ switches while lumidock runs, and monitors can be plugged in and out. Launchpad,
 Restart/Shut Down question open on the monitor the pointer is on. This has not yet been seen on
 two monitors; see [docs/STAGE8.md](docs/STAGE8.md).
 
-Spotlight: `Alt+Space` opens a search box in the upper middle of the screen. Type part of an app's
+Spotlight: `Alt+Space` opens a search bar in the upper middle of the screen, in the manner of
+macOS Tahoe. Round buttons beside the empty bar (or `Ctrl+1` to `Ctrl+3`) list apps, files or
+actions alone. Type part of an app's
 name to start it, a sum (`12*(3+4)`) or a conversion (`5 km in mi`) to get the answer, which Enter
 copies, or a command (`lock`, `sleep`, `restart`, `empty trash`, ...). Esc clears, then closes.
 Turn it off in Settings > General or with `enabled = false` under `[spotlight]`; change the

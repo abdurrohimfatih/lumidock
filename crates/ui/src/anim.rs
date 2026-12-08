@@ -114,6 +114,18 @@ pub fn fade_in(compositor: &Compositor, visual: &Visual, duration: Duration) -> 
     visual.StartAnimation(&"Opacity".into(), &animation)
 }
 
+/// On and off like a text cursor, starting on; repeats until the visual is gone.
+pub fn blink(compositor: &Compositor, visual: &Visual) -> Result<()> {
+    let animation = compositor.CreateScalarKeyFrameAnimation()?;
+    // Held between pairs of equal frames, so it switches instead of fading.
+    for (at, opacity) in [(0.0, 1.0), (0.5, 1.0), (0.51, 0.0), (0.99, 0.0), (1.0, 1.0)] {
+        animation.InsertKeyFrame(at, opacity)?;
+    }
+    animation.SetDuration(span(Duration::from_millis(1060)))?;
+    animation.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+    visual.StartAnimation(&"Opacity".into(), &animation)
+}
+
 /// Comes to rest at its place from `dx` pixels to the side.
 pub fn slide_in(
     compositor: &Compositor,
