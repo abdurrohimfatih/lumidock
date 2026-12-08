@@ -1,4 +1,4 @@
-# Pushing a tag like v0.1.0 builds Lumidock and publishes a GitHub Release with the zip.
+# Pushing a tag like v0.1.0 tests and builds Lumidock and publishes a GitHub Release with the zip.
 #   git tag v0.1.0 && git push origin v0.1.0
 name: Release
 
@@ -31,6 +31,10 @@ jobs:
           rustup target add i686-pc-windows-msvc
 
       - uses: Swatinem/rust-cache@v2
+
+      - name: Test
+        shell: pwsh
+        run: cargo test
 
       - name: Build
         shell: pwsh

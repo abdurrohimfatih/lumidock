@@ -188,9 +188,10 @@ A GitHub Release is built by `.github/workflows/release.yml` when a `v*` tag is 
    git tag v0.2.0
    git push origin v0.2.0
    ```
-3. Watch the run in the Actions tab. It builds the 64-bit and 32-bit parts with
-   `scripts\build.ps1`, packs `lumidock-v0.2.0-win64.zip` with `scripts\package.ps1`, and creates
-   the release with notes generated from the commits.
+3. Watch the run in the Actions tab. It runs `cargo test`, builds the 64-bit and 32-bit parts
+   with `scripts\build.ps1`, packs `lumidock-v0.2.0-win64.zip` with `scripts\package.ps1`, and
+   creates the release with the notes in `docs\releases\v0.2.0.md`, or else notes generated from
+   the commits.
 
 The workflow fails if the tag and the `Cargo.toml` version differ, so a wrong number is never
 released. To try the zip locally: `.\scripts\build.ps1`, then `.\scripts\package.ps1` (writes to
