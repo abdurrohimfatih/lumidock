@@ -5,6 +5,8 @@
 //! 1. DWM draws a thumbnail of the window in a window of ours that lies far off screen;
 //! 2. Windows.Graphics.Capture reads that hidden window.
 //!
+//! The hidden window and the capture of it are kept between pictures.
+//!
 //! Neither step alone does it. `PrintWindow` hands over a black picture for browsers and
 //! the splash screen for Store apps at the moment a window is about to be minimized;
 //! Graphics.Capture gets no frame at all from a window in that state; and copying a
@@ -13,9 +15,12 @@
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
-use windows::Graphics::Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem};
+use windows::Graphics::Capture::{
+    Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession,
+};
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
+use windows::Graphics::SizeInt32;
 use windows::Win32::Foundation::{HMODULE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_WARP;
 use windows::Win32::Graphics::Direct3D11::{
@@ -37,6 +42,7 @@ use windows::Win32::Graphics::Gdi::{
     MonitorFromWindow, ReleaseDC, SRCCOPY, SelectObject,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows::Win32::System::WinRT::Direct3D11::{
     CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess,
 };
@@ -44,7 +50,8 @@ use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemIntero
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, IsZoomed, RegisterClassW, SW_SHOWNOACTIVATE,
-    ShowWindow, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetWindowPos, ShowWindow, WINDOWPOS,
+    WM_WINDOWPOSCHANGING, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use windows::core::{BOOL, Error, Interface, PCWSTR, Result, factory, w};
 
@@ -135,14 +142,217 @@ pub fn frame_of(hwnd: HWND) -> Result<RECT> {
     Ok(frame)
 }
 
-/// How long to wait for the first frame.
+/// How long to wait for the frame.
 const PATIENCE: Duration = Duration::from_millis(300);
+
+const FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
+
+/// Now, as capture frames are stamped: the performance counter in units of 100 ns.
+fn now() -> Result<i64> {
+    let (mut count, mut per_second) = (0i64, 0i64);
+    unsafe {
+        QueryPerformanceCounter(&mut count)?;
+        QueryPerformanceFrequency(&mut per_second)?;
+    }
+    Ok((i128::from(count) * 10_000_000 / i128::from(per_second.max(1))) as i64)
+}
+
+/// Whether a frame shows what was asked for: drawn since then, and of the right size. An
+/// older one, of the window with nothing in it, may still be waiting.
+fn fresh(drawn: i64, asked: i64, size: SizeInt32, wanted: SizeInt32) -> bool {
+    drawn >= asked && size == wanted
+}
+
+/// Where the hidden window lies: beyond any monitor, but not where Windows parks
+/// minimized windows.
+const OUT_OF_SIGHT: i32 = -20000;
+
+extern "system" fn mirror_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == WM_WINDOWPOSCHANGING {
+        // The window stays for as long as lumidock runs, and must never come into view,
+        // for instance when Windows gathers windows after a monitor is unplugged.
+        // SAFETY: for this message the system passes a WINDOWPOS it lets us change.
+        let place = unsafe { &mut *(lp.0 as *mut WINDOWPOS) };
+        place.x = OUT_OF_SIGHT;
+        place.y = OUT_OF_SIGHT;
+        place.flags &= !SWP_NOMOVE;
+    }
+    unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+}
+
+/// A hidden window of ours, in which DWM draws its copy of another window.
+struct Mirror {
+    hwnd: HWND,
+    thumbnail: isize,
+}
+
+impl Mirror {
+    fn new(size: SizeInt32) -> Result<Self> {
+        const CLASS: PCWSTR = w!("LumidockMirror");
+        unsafe {
+            let instance = GetModuleHandleW(None)?.into();
+            let class = WNDCLASSW {
+                lpfnWndProc: Some(mirror_proc),
+                hInstance: instance,
+                lpszClassName: CLASS,
+                // See-through edges of the window blend with this.
+                hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0),
+                ..Default::default()
+            };
+            // Fails harmlessly once the class exists.
+            RegisterClassW(&class);
+            let hwnd = CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                CLASS,
+                PCWSTR::null(),
+                WS_POPUP,
+                OUT_OF_SIGHT,
+                OUT_OF_SIGHT,
+                size.Width,
+                size.Height,
+                None,
+                None,
+                Some(instance),
+                None,
+            )?;
+            let mirror = Self { hwnd, thumbnail: 0 };
+            let yes = BOOL(1);
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_TRANSITIONS_FORCEDISABLED,
+                (&raw const yes).cast(),
+                size_of::<BOOL>() as u32,
+            );
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            // Capture needs a window that has been on screen, so to speak.
+            DwmFlush()?;
+            Ok(mirror)
+        }
+    }
+
+    /// Draws `source` over the whole of the window.
+    fn show(&mut self, source: HWND, size: SizeInt32) -> Result<()> {
+        unsafe {
+            self.thumbnail = DwmRegisterThumbnail(self.hwnd, source)?;
+            let properties = DWM_THUMBNAIL_PROPERTIES {
+                dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE,
+                rcDestination: RECT {
+                    left: 0,
+                    top: 0,
+                    right: size.Width,
+                    bottom: size.Height,
+                },
+                fVisible: true.into(),
+                ..Default::default()
+            };
+            DwmUpdateThumbnailProperties(self.thumbnail, &properties)
+        }
+    }
+
+    fn clear(&mut self) {
+        if self.thumbnail != 0 {
+            unsafe {
+                let _ = DwmUnregisterThumbnail(self.thumbnail);
+            }
+            self.thumbnail = 0;
+        }
+    }
+}
+
+impl Drop for Mirror {
+    fn drop(&mut self) {
+        self.clear();
+        unsafe {
+            let _ = DestroyWindow(self.hwnd);
+        }
+    }
+}
+
+/// The hidden window and the capture of it. Setting these up takes most of the time a first
+/// picture takes, so they are kept for the next one.
+struct Stage {
+    mirror: Mirror,
+    pool: Direct3D11CaptureFramePool,
+    session: GraphicsCaptureSession,
+    size: SizeInt32,
+}
+
+impl Stage {
+    fn new(device: &IDirect3DDevice, size: SizeInt32) -> Result<Self> {
+        let mirror = Mirror::new(size)?;
+        let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
+        let item: GraphicsCaptureItem = unsafe { interop.CreateForWindow(mirror.hwnd)? };
+        let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(device, FORMAT, 1, size)?;
+        let session = pool.CreateCaptureSession(&item)?;
+        // Without this Windows draws a yellow frame around the captured window.
+        session.SetIsBorderRequired(false)?;
+        session.SetIsCursorCaptureEnabled(false)?;
+        session.StartCapture()?;
+        Ok(Self {
+            mirror,
+            pool,
+            session,
+            size,
+        })
+    }
+
+    fn resize(&mut self, device: &IDirect3DDevice, size: SizeInt32) -> Result<()> {
+        if size != self.size {
+            unsafe {
+                SetWindowPos(
+                    self.mirror.hwnd,
+                    None,
+                    0,
+                    0,
+                    size.Width,
+                    size.Height,
+                    SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+                )?;
+            }
+            self.pool.Recreate(device, FORMAT, 1, size)?;
+            self.size = size;
+        }
+        Ok(())
+    }
+
+    /// The first frame drawn since `asked`.
+    fn frame_since(&self, asked: i64) -> Result<Direct3D11CaptureFrame> {
+        let begun = Instant::now();
+        loop {
+            let late = begun.elapsed() > PATIENCE;
+            match self.pool.TryGetNextFrame() {
+                Ok(frame)
+                    if fresh(
+                        frame.SystemRelativeTime()?.Duration,
+                        asked,
+                        frame.ContentSize()?,
+                        self.size,
+                    ) =>
+                {
+                    return Ok(frame);
+                }
+                Ok(_) if late => return Err(Error::empty()),
+                Ok(_) => {}
+                Err(e) if late => return Err(e),
+                Err(_) => std::thread::sleep(Duration::from_millis(1)),
+            }
+        }
+    }
+}
+
+impl Drop for Stage {
+    fn drop(&mut self) {
+        let _ = self.session.Close();
+        let _ = self.pool.Close();
+    }
+}
 
 /// A software Direct3D device, so no GPU memory is taken. Kept per thread once made.
 struct Grabber {
     d3d: ID3D11Device,
     context: ID3D11DeviceContext,
     device: IDirect3DDevice,
+    stage: Option<Stage>,
 }
 
 thread_local! {
@@ -175,40 +385,26 @@ impl Grabber {
             d3d,
             context,
             device,
+            stage: None,
         })
     }
 
-    /// Width, height and opaque pixels of what `hwnd` shows.
-    fn grab(&self, hwnd: HWND) -> Result<(usize, usize, Vec<u32>)> {
-        let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
-        let item: GraphicsCaptureItem = unsafe { interop.CreateForWindow(hwnd)? };
-        let size = item.Size()?;
-        let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
-            &self.device,
-            DirectXPixelFormat::B8G8R8A8UIntNormalized,
-            1,
-            size,
-        )?;
-        let session = pool.CreateCaptureSession(&item)?;
-        // Without this Windows draws a yellow frame around the captured window.
-        session.SetIsBorderRequired(false)?;
-        session.SetIsCursorCaptureEnabled(false)?;
-        session.StartCapture()?;
-        let asked = Instant::now();
-        let frame = loop {
-            match pool.TryGetNextFrame() {
-                Ok(frame) => break Ok(frame),
-                Err(e) if asked.elapsed() > PATIENCE => break Err(e),
-                Err(_) => std::thread::sleep(Duration::from_millis(1)),
-            }
+    /// Width, height and opaque pixels of what `source` shows, at `size`.
+    fn grab(&mut self, source: HWND, size: SizeInt32) -> Result<(usize, usize, Vec<u32>)> {
+        // Taken out while in use: after a failure it is not put back.
+        let mut stage = match self.stage.take() {
+            Some(stage) => stage,
+            None => Stage::new(&self.device, size)?,
         };
-        let pixels = frame.and_then(|frame| {
-            let access: IDirect3DDxgiInterfaceAccess = frame.Surface()?.cast()?;
-            self.read(&unsafe { access.GetInterface::<ID3D11Texture2D>()? })
-        });
-        session.Close()?;
-        pool.Close()?;
-        pixels
+        stage.resize(&self.device, size)?;
+        while stage.pool.TryGetNextFrame().is_ok() {}
+        stage.mirror.show(source, size)?;
+        let frame = stage.frame_since(now()?)?;
+        let access: IDirect3DDxgiInterfaceAccess = frame.Surface()?.cast()?;
+        let pixels = self.read(&unsafe { access.GetInterface::<ID3D11Texture2D>()? })?;
+        stage.mirror.clear();
+        self.stage = Some(stage);
+        Ok(pixels)
     }
 
     fn read(&self, texture: &ID3D11Texture2D) -> Result<(usize, usize, Vec<u32>)> {
@@ -247,102 +443,38 @@ impl Grabber {
     }
 }
 
-fn grab(hwnd: HWND) -> Result<(usize, usize, Vec<u32>)> {
+fn attempt(
+    grabber: &mut Option<Grabber>,
+    source: HWND,
+    size: SizeInt32,
+) -> Result<(usize, usize, Vec<u32>)> {
+    let ready = match grabber {
+        Some(ready) => ready,
+        None => grabber.insert(Grabber::new()?),
+    };
+    let result = ready.grab(source, size);
+    if result.is_err() {
+        // The device may have been lost; start afresh next time.
+        *grabber = None;
+    }
+    result
+}
+
+fn grab(source: HWND, size: SizeInt32) -> Result<(usize, usize, Vec<u32>)> {
     GRABBER.with_borrow_mut(|grabber| {
-        let ready = match grabber {
-            Some(ready) => ready,
-            None => grabber.insert(Grabber::new()?),
-        };
-        let result = ready.grab(hwnd);
-        if result.is_err() {
-            // The device may have been lost; start afresh next time.
-            *grabber = None;
+        let kept = grabber.is_some();
+        let result = attempt(grabber, source, size);
+        // What was kept may no longer work (after sleep, say): once more from scratch.
+        if result.is_err() && kept {
+            return attempt(grabber, source, size);
         }
         result
     })
 }
 
-/// Where the hidden window lies: beyond any monitor, but not where Windows parks
-/// minimized windows.
-const OUT_OF_SIGHT: i32 = -20000;
-
-extern "system" fn mirror_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
-}
-
-/// DWM's copy of a window, in a hidden window of ours until dropped.
-struct Mirror {
-    hwnd: HWND,
-    thumbnail: isize,
-}
-
-impl Mirror {
-    fn new(source: HWND, width: i32, height: i32) -> Result<Self> {
-        const CLASS: PCWSTR = w!("LumidockMirror");
-        unsafe {
-            let instance = GetModuleHandleW(None)?.into();
-            let class = WNDCLASSW {
-                lpfnWndProc: Some(mirror_proc),
-                hInstance: instance,
-                lpszClassName: CLASS,
-                // See-through edges of the window blend with this.
-                hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0),
-                ..Default::default()
-            };
-            // Fails harmlessly once the class exists.
-            RegisterClassW(&class);
-            let hwnd = CreateWindowExW(
-                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-                CLASS,
-                PCWSTR::null(),
-                WS_POPUP,
-                OUT_OF_SIGHT,
-                OUT_OF_SIGHT,
-                width,
-                height,
-                None,
-                None,
-                Some(instance),
-                None,
-            )?;
-            let mut mirror = Self { hwnd, thumbnail: 0 };
-            let yes = BOOL(1);
-            let _ = DwmSetWindowAttribute(
-                hwnd,
-                DWMWA_TRANSITIONS_FORCEDISABLED,
-                (&raw const yes).cast(),
-                size_of::<BOOL>() as u32,
-            );
-            mirror.thumbnail = DwmRegisterThumbnail(hwnd, source)?;
-            let properties = DWM_THUMBNAIL_PROPERTIES {
-                dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE,
-                rcDestination: RECT {
-                    left: 0,
-                    top: 0,
-                    right: width,
-                    bottom: height,
-                },
-                fVisible: true.into(),
-                ..Default::default()
-            };
-            DwmUpdateThumbnailProperties(mirror.thumbnail, &properties)?;
-            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-            // So that the first captured frame already has the thumbnail in it.
-            DwmFlush()?;
-            Ok(mirror)
-        }
-    }
-}
-
-impl Drop for Mirror {
-    fn drop(&mut self) {
-        unsafe {
-            if self.thumbnail != 0 {
-                let _ = DwmUnregisterThumbnail(self.thumbnail);
-            }
-            let _ = DestroyWindow(self.hwnd);
-        }
-    }
+/// Lets go of what this thread keeps for taking pictures; call it before the thread ends.
+pub fn release() {
+    GRABBER.with_borrow_mut(|grabber| *grabber = None);
 }
 
 /// A maximized window may report a frame reaching beyond the work area (File Explorer
@@ -382,9 +514,11 @@ pub fn window(hwnd: HWND) -> Result<(Picture, Frame)> {
     if size.0 <= 0 || size.1 <= 0 || size.0 > 8192 || size.1 > 8192 {
         return Err(Error::empty());
     }
-    let mirror = Mirror::new(hwnd, size.0, size.1)?;
-    let (width, height, mut pixels) = grab(mirror.hwnd)?;
-    drop(mirror);
+    let wanted = SizeInt32 {
+        Width: size.0,
+        Height: size.1,
+    };
+    let (width, height, mut pixels) = grab(hwnd, wanted)?;
     if !unsafe { IsZoomed(hwnd) }.as_bool() {
         let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
         round_corners(&mut pixels, width, height, CORNER * dpi as f32 / 96.0);
@@ -486,6 +620,17 @@ pub fn screen_color(area: RECT) -> Result<[u8; 3]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_frame_drawn_since_the_request_and_of_its_size_will_do() {
+        let size = |width| SizeInt32 {
+            Width: width,
+            Height: 600,
+        };
+        assert!(fresh(100, 100, size(800), size(800)));
+        assert!(!fresh(99, 100, size(800), size(800)));
+        assert!(!fresh(101, 100, size(640), size(800)));
+    }
 
     #[test]
     fn the_usual_colour_of_a_region_ignores_a_few_odd_pixels() {

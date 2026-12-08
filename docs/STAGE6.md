@@ -21,7 +21,11 @@ The app is not asked to draw, and nothing appears on the screen:
 1. DWM draws a thumbnail of the window in a lumidock window that sits far outside the screen
 2. Windows.Graphics.Capture (a software Direct3D device) reads that hidden window
 
-This takes about 90-130 ms (`ui\capture.rs`). What is not used, and why:
+The first picture takes about 130-200 ms; the hidden window and the capture of it are then kept
+(`ui\capture.rs`), and the next ones take about 40-50 ms for a maximized 1920x1080 window
+(measured on battery; setting up the capture was most of the time). A frame is only accepted if
+it was drawn after the request, because an empty one may still be waiting. The hidden window
+refuses to be moved, so that it cannot come into view. What is not used, and why:
 
 | Method | Problem |
 |---|---|
@@ -130,7 +134,9 @@ done. Clicking their Dock icon still minimizes and restores them, without the an
   time to draw itself
 - Memory rises briefly during animation (peak 106 MB with four maximized windows), then returns
   to about 31 MB
-- The app is delayed by about 0.1-0.15 seconds before it is minimized
+- The app is delayed before it is minimized: about 0.08-0.09 seconds on battery, and up to 0.2 for
+  the first one or two after lumidock starts. Keeping the capture ready costs about 10 MB of
+  memory (42 instead of 32 MB, idle)
 - Only windows that have an icon in the Dock; the animation goes toward a Dock at the bottom edge
 - The DLL is not signed; antivirus or anti-cheat software may find it suspicious
 

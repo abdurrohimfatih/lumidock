@@ -194,6 +194,7 @@ fn run(shared: Arc<Mutex<Shared>>, notify: Notify, ready: mpsc::Sender<Option<(u
             server.tick();
         }
     }
+    ui::capture::release();
     for animation in server.active.take() {
         shell::transitions::enable(animation.window.0 as isize);
     }
