@@ -310,7 +310,7 @@ pub fn rows(page: Page, config: &Config, autostart: bool, themes: &[String]) -> 
             row(
                 Setting::Displays,
                 "Dock on",
-                "Which monitors get a Dock",
+                "All displays is experimental",
                 segments(
                     DISPLAYS,
                     match config.general.displays {

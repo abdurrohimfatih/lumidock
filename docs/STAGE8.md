@@ -1,6 +1,6 @@
-# Stage 8: Multiple monitors (status 4 December 2026)
+# Stage 8: Multiple monitors, experimental (status 8 December 2026)
 
-**Written and tested on a computer with one monitor.** Everything below that needs a second
+**Experimental: written and tested on a computer with one monitor.** Everything below that needs a second
 monitor is covered by unit tests of the geometry, by running with `displays = "all"` on one
 monitor, and by reading the code, but it has not been seen on two monitors. See "Not verified".
 

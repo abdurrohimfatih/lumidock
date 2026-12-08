@@ -6,7 +6,7 @@ This program used to be called im-dock. On first run, Lumidock copies the conten
 `%APPDATA%\im-dock` (settings, pins, icons, themes) to `%APPDATA%\lumidock` and replaces the
 `im-dock` autostart task with `lumidock` if it was enabled. The old folder is not deleted.
 
-**Status:** Stage 15 (badges in the Dock), Stage 14 (Quick Look), Stage 12 (now playing in the menu bar), Stage 11 (stacks), Stage 10 (hot corners), Stage 9 (Spotlight). Stage 8 (multiple monitors) was written and tested on one monitor only. What is done, what is not, and notes: [docs/STAGE15.md](docs/STAGE15.md), [STAGE14](docs/STAGE14.md), [STAGE12](docs/STAGE12.md), [STAGE11](docs/STAGE11.md), [STAGE10](docs/STAGE10.md), [STAGE9](docs/STAGE9.md), [STAGE8](docs/STAGE8.md), [STAGE7](docs/STAGE7.md), [STAGE6](docs/STAGE6.md), [STAGE5](docs/STAGE5.md), [STAGE4](docs/STAGE4.md), [STAGE3](docs/STAGE3.md), [STAGE2](docs/STAGE2.md).
+**Status:** Stage 15 (badges in the Dock), Stage 14 (Quick Look), Stage 12 (now playing in the menu bar), Stage 11 (stacks), Stage 10 (hot corners), Stage 9 (Spotlight). Stage 8 (multiple monitors) is experimental: it was written and tested on one monitor only. What is done, what is not, and notes: [docs/STAGE15.md](docs/STAGE15.md), [STAGE14](docs/STAGE14.md), [STAGE12](docs/STAGE12.md), [STAGE11](docs/STAGE11.md), [STAGE10](docs/STAGE10.md), [STAGE9](docs/STAGE9.md), [STAGE8](docs/STAGE8.md), [STAGE7](docs/STAGE7.md), [STAGE6](docs/STAGE6.md), [STAGE5](docs/STAGE5.md), [STAGE4](docs/STAGE4.md), [STAGE3](docs/STAGE3.md), [STAGE2](docs/STAGE2.md).
 
 ## Running
 
@@ -78,7 +78,7 @@ Purple, Pink, Green), or `color = "#RRGGBB"` under `[dock]` and `[menubar]` for 
 Empty = theme color. How solid or clear it is still follows the transparency slider; the text
 automatically turns dark or light to match the color.
 
-Multiple monitors: by default the Dock and menu bar are on the primary monitor only. Settings >
+Multiple monitors (experimental): by default the Dock and menu bar are on the primary monitor only. Settings >
 General > Dock on > All displays, or `displays = "all"` under `[general]`, gives every monitor a
 Dock (a mirror: same pins, same programs) and every monitor but the primary one a reduced menu
 bar (logo, menus, clock; the tray, status icons and Control Center stay on the main bar). It
