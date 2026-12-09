@@ -1,7 +1,7 @@
-# Soak test: for -Minutes, keeps minimizing and restoring two test windows (64 and
+﻿# Soak test: for -Minutes, keeps minimizing and restoring two test windows (64 and
 # 32-bit), opening Launchpad and the settings, reloading the settings and announcing
 # display changes, and watches whether memory, handles, GDI/USER objects or threads keep
-# growing. Windows appear on screen all the time: run it while you are away. Only the
+# growing (threads are counted after 4 minutes of rest). Windows appear on screen all the time: run it while you are away. Only the
 # test windows are hooked; the settings are restored afterwards.
 #   .\scripts\build.ps1; .\scripts\soak.ps1 -Minutes 120
 param([int]$Minutes = 30)
@@ -14,6 +14,8 @@ $env:LUMIDOCK_HOOK_ONLY = '0'
 $exe = Join-Path $PSScriptRoot '..\target\release\lumidock.exe'
 $configFile = Join-Path $env:APPDATA 'lumidock\config.toml'
 $logFile = Join-Path $env:LOCALAPPDATA 'lumidock\lumidock.log'
+$oldLogFile = Join-Path $env:LOCALAPPDATA 'lumidock\lumidock.old.log'
+$keptLogFile = Join-Path $env:LOCALAPPDATA 'lumidock\lumidock.before-soak.log'
 $dumps = Join-Path $env:LOCALAPPDATA 'lumidock\crash'
 
 Add-Type @'
@@ -53,7 +55,12 @@ function Get-Median($values) { $sorted = @($values | Sort-Object); $sorted[[int]
 
 if (Get-Process lumidock -ErrorAction SilentlyContinue) { throw 'lumidock is already running; quit it first' }
 if (Get-Process dock_64 -ErrorAction SilentlyContinue) { throw 'Another dock is running; quit it first' }
-$logStart = if (Test-Path $logFile) { @(Get-Content $logFile).Count } else { 0 }
+# The log turns over to lumidock.old.log once it passes 1 MB, when a process starts, and the
+# running dock goes on writing to the file it has open. So start from an empty log (the old
+# one is kept as lumidock.before-soak.log) and read both files afterwards.
+$older = @($oldLogFile, $logFile | Where-Object { Test-Path $_ })
+if ($older) { Get-Content $older | Set-Content $keptLogFile -Encoding utf8; Remove-Item $older }
+function Get-SoakLog { @($oldLogFile, $logFile | Where-Object { Test-Path $_ } | ForEach-Object { Get-Content $_ }) }
 $dumpsBefore = @(Get-ChildItem $dumps -ErrorAction SilentlyContinue).Count
 $tests = @()
 $samples = @()
@@ -97,7 +104,12 @@ try {
         if ($cycle -eq 1 -or $cycle % 5 -eq 0) { "{0,6} min  private {1,6} MB  handles {2,4}  gdi {3,3}  user {4,3}  threads {5,2}" -f $sample.Minute, $sample.Private, $sample.Handles, $sample.Gdi, $sample.User, $sample.Threads }
     }
     "$cycle cycles, $($cycle * 2) minimizes and restores"
-    $new = Get-Content $logFile | Select-Object -Skip $logStart
+    # Windows keeps pool threads (capture, WinRT) while the work goes on and lets them go
+    # when it stops, so the thread count is judged after the program has rested, not under load.
+    $rest = @()
+    for ($i = 0; $i -lt 8; $i++) { Start-Sleep -Seconds 30; $rest += (Get-Sample $main) }
+    "threads under load {0}, after 4 minutes of rest {1}" -f (Get-Median ($samples | Select-Object -Last 5).Threads), (Get-Median ($rest | Select-Object -Last 3).Threads)
+    $new = Get-SoakLog
     $minimized = @($new -match 'minimize animation$').Count
     $restored = @($new -match 'restore animation').Count
     "animations: $minimized minimize, $restored restore"
@@ -109,10 +121,12 @@ try {
     if ($samples.Count -ge 10) {
         $early = $samples | Select-Object -Skip 4 -First 5
         $late = $samples | Select-Object -Last 5
+        $rested = $rest | Select-Object -Last 3
         foreach ($check in @(@('Private', 15), @('Handles', 120), @('Gdi', 40), @('User', 40), @('Threads', 6))) {
             $name, $allowed = $check
-            $growth = (Get-Median $late.$name) - (Get-Median $early.$name)
-            "{0,-8} {1,6} -> {2,6}" -f $name, (Get-Median $early.$name), (Get-Median $late.$name)
+            $end = if ($name -eq 'Threads') { Get-Median $rested.$name } else { Get-Median $late.$name }
+            $growth = $end - (Get-Median $early.$name)
+            "{0,-8} {1,6} -> {2,6}" -f $name, (Get-Median $early.$name), $end
             if ($growth -gt $allowed) { $problems += "$name grew by $growth" }
         }
     }
@@ -125,7 +139,7 @@ finally {
     Restore-Settings
 }
 
-$errors = @(Get-Content $logFile | Select-Object -Skip $logStart | Where-Object { $_ -match ' ERROR ' })
+$errors = @(Get-SoakLog | Where-Object { $_ -match ' ERROR ' })
 if ($errors) { $problems += "$($errors.Count) error(s) in the log"; $errors | Select-Object -First 5 }
 if (@(Get-ChildItem $dumps -ErrorAction SilentlyContinue).Count -gt $dumpsBefore) { $problems += 'a crash dump was written' }
 if ($problems) { "FAILED: " + ($problems -join '; '); exit 1 }
