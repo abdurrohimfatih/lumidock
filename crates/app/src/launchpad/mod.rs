@@ -148,6 +148,8 @@ pub struct Launchpad {
     previous: isize,
     /// The app whose context menu is open.
     menu_target: Option<App>,
+    /// A file window opened from here is up: losing the focus to it must not close Launchpad.
+    picking: bool,
     /// The verbs of the shell's entries in the open menu: "Open file location", "Uninstall", ...
     menu_verbs: Vec<String>,
     /// The program and arguments of the private window of the browser in the open menu.
@@ -207,6 +209,7 @@ impl Launchpad {
             open: false,
             previous: 0,
             menu_target: None,
+            picking: false,
             menu_verbs: Vec::new(),
             menu_private: None,
             swipe: Swipe::default(),
@@ -347,6 +350,10 @@ impl Launchpad {
 
     /// `restore` gives the focus back to whatever had it; not wanted when launching.
     pub fn close(&mut self, restore: bool) {
+        if self.picking {
+            // The file window it owns would vanish with it, and could not be brought back.
+            return;
+        }
         if !std::mem::take(&mut self.open) {
             return;
         }
@@ -861,12 +868,21 @@ impl Launchpad {
             LaunchpadEvent::Deactivated => {
                 // Our own context menu taking the focus does not count, nor does a
                 // notice from before we were reopened.
-                if self.menu_target.is_none() && !self.has_focus() {
+                if self.menu_target.is_none() && !self.picking && !self.has_focus() {
                     self.close(false);
                 }
             }
         }
         Ok(None)
+    }
+
+    /// A file window of ours is (`true`) or no longer is (`false`) up over Launchpad.
+    pub fn set_picking(&mut self, picking: bool) {
+        self.picking = picking;
+        // The focus may have gone elsewhere meanwhile, and nothing told us while it was held.
+        if !picking && self.open && !self.has_focus() {
+            self.close(false);
+        }
     }
 
     pub fn is_menu_open(&self) -> bool {

@@ -62,6 +62,8 @@ const WM_APP_SPOTLIGHT_APPS: u32 = WM_APP + 11;
 const WM_APP_STACK: u32 = WM_APP + 12;
 const WM_APP_MEDIA: u32 = WM_APP + 14;
 const WM_APP_QUICKLOOK: u32 = WM_APP + 15;
+// + 16 is `dock::WM_APP_DOWNLOADS`.
+const WM_APP_ICON_CHOSEN: u32 = WM_APP + 17;
 
 const TIMER_HIDE: usize = 1;
 /// Window events come in bursts: act once, shortly after the first.
@@ -114,6 +116,8 @@ pub enum Command {
     FolderPiles,
     /// Choose a picture for the app known by these names (see `custom_icons::keys`).
     ChangeIcon(Vec<String>),
+    /// The file window for it has been closed.
+    IconChosen,
     /// Back to the app's own icon.
     ResetIcon(Vec<String>),
     /// The app loader has results.
@@ -245,6 +249,7 @@ extern "system" fn controller_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         WM_APP_BLUETOOTH => push(Command::BluetoothChanged(wp.0)),
         WM_APP_MEDIA => push(Command::MediaChanged),
         WM_APP_QUICKLOOK => push(Command::QuickLookLoaded),
+        WM_APP_ICON_CHOSEN => push(Command::IconChosen),
         WM_APP_WORKER => push(Command::SystemReplies),
         // Percentage, cable and power source changes all arrive as this.
         WM_POWERBROADCAST if wp.0 as u32 == PBT_APMPOWERSTATUSCHANGE => {
@@ -350,6 +355,8 @@ struct App {
     config: Config,
     /// The pictures chosen for single apps (`icons.toml`).
     custom_icons: Arc<CustomIcons>,
+    /// The app whose picture is being chosen in a file window, and the answer to come.
+    choosing_icon: Option<(Vec<String>, std::sync::mpsc::Receiver<Option<String>>)>,
     theme: Theme,
     /// The colour along the top of the active window, while the menu bar follows it.
     window_color: Option<[u8; 3]>,
@@ -771,19 +778,49 @@ impl App {
             .set_custom_icons(&self.gfx, self.custom_icons.clone())
     }
 
-    /// Asks which picture the app known by `keys` is to show, then remembers it.
+    /// Opens a file window to ask which picture the app known by `keys` is to show. It runs on
+    /// a thread of its own, so that the dock and the bars go on working while it is up.
     fn change_icon(&mut self, keys: Vec<String>) -> Result<()> {
         if keys.is_empty() {
             log::warn!("change icon: nothing identifies this app");
             return Ok(());
         }
+        if self.choosing_icon.is_some() {
+            // One window at a time; the one that is up asks the question already.
+            return Ok(());
+        }
         // A file window belongs to Launchpad while that is up, or it would hide behind it.
         let owner = if self.launchpad.is_open() {
-            self.launchpad.hwnd()
+            self.launchpad.hwnd().0 as isize
         } else {
-            HWND::default()
+            0
         };
-        let Some(picture) = shell::picker::choose_picture(owner) else {
+        let (outbox, answer) = std::sync::mpsc::channel();
+        let notify = system::Notify::new(self.controller, WM_APP_ICON_CHOSEN);
+        let spawned = std::thread::Builder::new()
+            .name("icon-picker".into())
+            .spawn(move || {
+                let chosen = shell::picker::choose_picture(HWND(owner as *mut _));
+                let _ = outbox.send(chosen);
+                notify.post(0);
+            });
+        match spawned {
+            Ok(_) => {
+                self.launchpad.set_picking(owner != 0);
+                self.choosing_icon = Some((keys, answer));
+            }
+            Err(e) => log::warn!("change icon: no thread for the file window: {e}"),
+        }
+        Ok(())
+    }
+
+    /// The file window is closed: remembers the picture chosen in it, if any.
+    fn icon_chosen(&mut self) -> Result<()> {
+        let Some((keys, answer)) = self.choosing_icon.take() else {
+            return Ok(());
+        };
+        self.launchpad.set_picking(false);
+        let Ok(Some(picture)) = answer.try_recv() else {
             return Ok(());
         };
         let mut icons = (*self.custom_icons).clone();
@@ -1339,6 +1376,7 @@ impl App {
             Command::StackLoaded => self.stack.loaded(&self.gfx),
             Command::FolderPiles => self.docks.piles_ready(&self.gfx),
             Command::ChangeIcon(keys) => self.change_icon(keys),
+            Command::IconChosen => self.icon_chosen(),
             Command::ResetIcon(keys) => self.reset_icon(keys),
             Command::AppsLoaded => self.launchpad.loaded(&self.gfx),
             Command::Animating(animating) => self.docks.hold_visible(animating),
@@ -1760,6 +1798,7 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
         controller,
         config,
         custom_icons: Arc::default(),
+        choosing_icon: None,
         theme,
         window_color: None,
         recolor_again: false,
