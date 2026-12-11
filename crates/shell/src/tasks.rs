@@ -336,14 +336,11 @@ pub fn minimize(hwnd: isize) {
     system_command(hwnd, SC_MINIMIZE);
 }
 
-/// `WM_CLOSE`, not `SC_CLOSE`: Windows (seen on build 26300) silently drops the latter
-/// when a background program posts it, while still reporting success.
+/// Closes one window the way its title bar button does. A bare `WM_CLOSE` is not the same:
+/// Excel takes it as "quit, with every workbook", and File Explorer closes only the
+/// active tab.
 pub fn close(hwnd: isize) {
-    unsafe {
-        if let Err(e) = PostMessageW(Some(handle(hwnd)), WM_CLOSE, WPARAM(0), LPARAM(0)) {
-            log::warn!("window did not accept the close request: {e}");
-        }
-    }
+    system_command(hwnd, SC_CLOSE);
 }
 
 /// An active window, or the lack of one, that says nothing about what lies under the dock.
