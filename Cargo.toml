@@ -5,7 +5,7 @@ default-members = ["crates/*"]
 
 [workspace.package]
 edition = "2024"
-version = "0.5.5"
+version = "0.5.6"
 
 [workspace.dependencies]
 windows = "0.62.2"
