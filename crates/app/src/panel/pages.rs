@@ -9,6 +9,7 @@ use system::worker::{Bluetooth, Wifi};
 
 use ui::symbol::Symbol;
 
+use super::calendar::MonthView;
 use super::widgets::{Round, SliderId, Tile, Widget};
 
 pub mod glyph {
@@ -22,6 +23,7 @@ pub mod glyph {
     pub const DARK: Symbol = Symbol::DarkMode;
     pub const SUN: Symbol = Symbol::Sun;
     pub const VOLUME: Symbol = Symbol::Volume(3);
+    pub const QUIET: Symbol = Symbol::Volume(0);
     pub const MUTE: Symbol = Symbol::Muted;
     pub const DISPLAY: Symbol = Symbol::Display;
     pub const SETTINGS: Symbol = Symbol::Gear;
@@ -42,6 +44,8 @@ pub enum Page {
     Display,
     /// The song that is playing, with its buttons; what the bar opens on a click.
     Media,
+    /// The month, behind the clock.
+    Calendar,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -59,6 +63,11 @@ pub enum Action {
     Media(MediaCommand),
     Project(Projection),
     Lock,
+    /// Turn the calendar this many months.
+    ShiftMonth(i32),
+    ThisMonth,
+    /// Windows' own notification panel; it shares them with nobody.
+    Notifications,
 }
 
 /// Everything the pages show. `None` means not (yet) known or not available.
@@ -74,6 +83,7 @@ pub struct Snapshot {
     /// Seconds of battery left, when Windows can estimate it.
     pub remaining: Option<u32>,
     pub dark: bool,
+    pub calendar: MonthView,
     /// Replace names of networks and devices, for screenshots.
     pub redact: bool,
 }
@@ -121,7 +131,7 @@ fn badged(mut widget: Widget<Action>, symbol: Symbol) -> Widget<Action> {
 
 /// A row that opens a page of the Windows settings.
 fn settings_row(label: &str, page: &'static str) -> Widget<Action> {
-    badged(row(label, "", Action::Settings(page)), Symbol::Gear)
+    row(label, "", Action::Settings(page))
 }
 
 fn info(label: impl Into<String>, detail: impl Into<String>) -> Widget<Action> {
@@ -138,6 +148,7 @@ fn info(label: impl Into<String>, detail: impl Into<String>) -> Widget<Action> {
 fn title(text: &str, switch: Option<(bool, Action)>) -> Widget<Action> {
     Widget::Title {
         text: text.into(),
+        detail: String::new(),
         switch,
     }
 }
@@ -150,27 +161,39 @@ fn media_widget(state: &Snapshot) -> Option<Widget<Action>> {
     } else {
         state.name("Song", 0, &media.title)
     };
-    Some(Widget::Media {
+    Some(song(
         title,
-        artist: state.name("Artist", 0, &media.artist),
-        playing: media.playing,
+        state.name("Artist", 0, &media.artist),
+        media.playing,
+    ))
+}
+
+fn song(title: String, artist: String, playing: bool) -> Widget<Action> {
+    Widget::Media {
+        title,
+        artist,
+        playing,
         previous: Action::Media(MediaCommand::Previous),
         toggle: Action::Media(MediaCommand::PlayPause),
         next: Action::Media(MediaCommand::Next),
-    })
+    }
 }
 
 fn volume_slider(volume: Volume, open: Option<Action>) -> Widget<Action> {
     Widget::Slider {
         id: SliderId::Volume,
         title: "Sound",
-        glyph: if volume.muted {
-            glyph::MUTE
-        } else {
-            glyph::VOLUME
-        },
+        ends: (
+            if volume.muted {
+                glyph::MUTE
+            } else {
+                glyph::QUIET
+            },
+            glyph::VOLUME,
+        ),
         value: if volume.muted { 0.0 } else { volume.level },
         open,
+        low: Some(Action::Mute),
     }
 }
 
@@ -178,9 +201,10 @@ fn brightness_slider(percent: u8) -> Widget<Action> {
     Widget::Slider {
         id: SliderId::Brightness,
         title: "Display",
-        glyph: glyph::SUN,
+        ends: (glyph::SUN, glyph::SUN),
         value: f32::from(percent) / 100.0,
         open: Some(Action::Page(Page::Display)),
+        low: None,
     }
 }
 
@@ -217,51 +241,53 @@ fn overview(state: &Snapshot) -> Vec<Widget<Action>> {
             open: Action::Page(page),
         }
     };
+    let wifi = tile(
+        glyph::WIFI,
+        "Wi-Fi",
+        wifi_text,
+        wifi_on,
+        Action::WifiRadio,
+        Page::Wifi,
+    );
+    let bluetooth = tile(
+        glyph::BLUETOOTH,
+        "Bluetooth",
+        bluetooth_text,
+        bluetooth_on,
+        Action::BluetoothRadio,
+        Page::Bluetooth,
+    );
+    // No programming interface exists for Focus, Night light or Airplane mode.
+    let focus = Tile {
+        glyph: glyph::FOCUS,
+        title: "Focus".into(),
+        subtitle: String::new(),
+        on: false,
+        toggle: Action::Settings("ms-settings:notifications"),
+        open: Action::Settings("ms-settings:notifications"),
+    };
+    let round = |glyph, on, action| Round { glyph, on, action };
+    // The grid gives each its place in this order: see `widgets::modules`.
     let mut widgets = vec![
-        Widget::Tiles(vec![
-            tile(
-                glyph::WIFI,
-                "Wi-Fi",
-                wifi_text,
-                wifi_on,
-                Action::WifiRadio,
-                Page::Wifi,
-            ),
-            tile(
-                glyph::BLUETOOTH,
-                "Bluetooth",
-                bluetooth_text,
-                bluetooth_on,
-                Action::BluetoothRadio,
-                Page::Bluetooth,
-            ),
-        ]),
+        Widget::Tiles(vec![wifi]),
+        // The module stays when nothing plays, so the others do not move about.
+        media_widget(state).unwrap_or_else(|| song("Not Playing".into(), String::new(), false)),
+        Widget::Tiles(vec![bluetooth, focus]),
         Widget::Rounds(vec![
-            Round {
-                glyph: glyph::DARK,
-                caption: "Dark",
-                on: state.dark,
-                action: Action::DarkMode(!state.dark),
-            },
-            // No programming interface exists for these three.
-            Round {
-                glyph: glyph::NIGHT,
-                caption: "Night light",
-                on: false,
-                action: Action::Settings("ms-settings:nightlight"),
-            },
-            Round {
-                glyph: glyph::FOCUS,
-                caption: "Focus",
-                on: false,
-                action: Action::Settings("ms-settings:notifications"),
-            },
-            Round {
-                glyph: glyph::AIRPLANE,
-                caption: "Airplane",
-                on: false,
-                action: Action::Settings("ms-settings:network-airplanemode"),
-            },
+            round(glyph::DARK, state.dark, Action::DarkMode(!state.dark)),
+            round(
+                glyph::NIGHT,
+                false,
+                Action::Settings("ms-settings:nightlight"),
+            ),
+            round(
+                glyph::AIRPLANE,
+                false,
+                Action::Settings("ms-settings:network-airplanemode"),
+            ),
+            round(glyph::LOCK, false, Action::Lock),
+            round(glyph::DISPLAY, false, Action::Page(Page::Display)),
+            round(glyph::SETTINGS, false, Action::Settings("ms-settings:")),
         ]),
     ];
     if let Some(percent) = state.brightness {
@@ -270,27 +296,6 @@ fn overview(state: &Snapshot) -> Vec<Widget<Action>> {
     if let Some(volume) = state.volume {
         widgets.push(volume_slider(volume, Some(Action::Page(Page::Sound))));
     }
-    widgets.extend(media_widget(state));
-    widgets.push(Widget::Rounds(vec![
-        Round {
-            glyph: glyph::DISPLAY,
-            caption: "Display",
-            on: false,
-            action: Action::Page(Page::Display),
-        },
-        Round {
-            glyph: glyph::LOCK,
-            caption: "Lock",
-            on: false,
-            action: Action::Lock,
-        },
-        Round {
-            glyph: glyph::SETTINGS,
-            caption: "Settings",
-            on: false,
-            action: Action::Settings("ms-settings:"),
-        },
-    ]));
     widgets
 }
 
@@ -312,30 +317,41 @@ fn wifi(state: &Snapshot) -> Vec<Widget<Action>> {
         }
         Ok(networks) if networks.is_empty() => widgets.push(info("No networks", "")),
         Ok(networks) => {
-            for (index, network) in networks.iter().take(10).enumerate() {
-                let action = match (&network.profile, network.connected) {
-                    (_, true) => Action::Disconnect,
-                    (Some(profile), false) => Action::Connect(profile.clone()),
-                    (None, false) => Action::Settings(WIFI_FLYOUT),
-                };
-                let mut marks = Vec::new();
-                if network.secured {
-                    marks.push(Symbol::Lock);
+            // Those Windows remembers come first, as macOS lists them.
+            let (known, other): (Vec<_>, Vec<_>) = networks
+                .iter()
+                .take(10)
+                .enumerate()
+                .partition(|(_, n)| n.connected || n.profile.is_some());
+            let groups = [("Known Networks", known), ("Other Networks", other)];
+            for (caption, group) in groups.into_iter().filter(|(_, g)| !g.is_empty()) {
+                widgets.push(Widget::Section(caption.into()));
+                for (index, network) in group {
+                    let action = match (&network.profile, network.connected) {
+                        (_, true) => Action::Disconnect,
+                        (Some(profile), false) => Action::Connect(profile.clone()),
+                        (None, false) => Action::Settings(WIFI_FLYOUT),
+                    };
+                    let marks = if network.secured {
+                        vec![Symbol::Lock]
+                    } else {
+                        Vec::new()
+                    };
+                    let signal = Symbol::Wifi(match network.signal {
+                        75.. => 3,
+                        50..=74 => 2,
+                        25..=49 => 1,
+                        _ => 0,
+                    });
+                    widgets.push(Widget::Row {
+                        label: state.name("Network", index, &network.name),
+                        detail: String::new(),
+                        checked: network.connected,
+                        marks,
+                        badge: Some(signal),
+                        action: Some(action),
+                    });
                 }
-                marks.push(Symbol::Wifi(match network.signal {
-                    75.. => 3,
-                    50..=74 => 2,
-                    25..=49 => 1,
-                    _ => 0,
-                }));
-                widgets.push(Widget::Row {
-                    label: state.name("Network", index, &network.name),
-                    detail: String::new(),
-                    checked: network.connected,
-                    marks,
-                    badge: None,
-                    action: Some(action),
-                });
             }
         }
     }
@@ -355,11 +371,12 @@ fn bluetooth(state: &Snapshot) -> Vec<Widget<Action>> {
         Some(false) => widgets.push(info("Bluetooth is off", "")),
         Some(true) if bluetooth.devices.is_empty() => widgets.push(info("No paired devices", "")),
         Some(true) => {
+            widgets.push(Widget::Section("Devices".into()));
             for (index, device) in bluetooth.devices.iter().take(10).enumerate() {
                 // Windows offers no way to connect them; its settings page does.
                 widgets.push(Widget::Row {
                     label: state.name("Device", index, &device.name),
-                    detail: if device.connected { "Connected" } else { "" }.into(),
+                    detail: String::new(),
                     checked: device.connected,
                     marks: Vec::new(),
                     badge: Some(Symbol::Bluetooth),
@@ -376,21 +393,7 @@ fn bluetooth(state: &Snapshot) -> Vec<Widget<Action>> {
 fn sound(state: &Snapshot) -> Vec<Widget<Action>> {
     let mut widgets = vec![title("Sound", None)];
     match state.volume {
-        Some(volume) => {
-            widgets.push(volume_slider(volume, None));
-            widgets.push(Widget::Row {
-                label: if volume.muted { "Unmute" } else { "Mute" }.into(),
-                detail: String::new(),
-                checked: false,
-                marks: Vec::new(),
-                badge: Some(if volume.muted {
-                    Symbol::Volume(3)
-                } else {
-                    Symbol::Muted
-                }),
-                action: Some(Action::Mute),
-            });
-        }
+        Some(volume) => widgets.push(volume_slider(volume, None)),
         None => widgets.push(info("No output device", "")),
     }
     if !state.outputs.is_empty() {
@@ -425,24 +428,26 @@ pub fn duration_text(seconds: u32) -> String {
 }
 
 fn battery(state: &Snapshot) -> Vec<Widget<Action>> {
-    let mut widgets = vec![title("Battery", None)];
+    let percent = state.battery.map(|b| format!("{}%", b.percent));
+    let mut widgets = vec![Widget::Title {
+        text: "Battery".into(),
+        detail: percent.unwrap_or_default(),
+        switch: None,
+    }];
     match state.battery {
         Some(battery) => {
-            let source = match (battery.plugged_in, battery.charging) {
-                (true, true) => "Charging",
-                (true, false) => "Power adapter",
-                (false, _) => "Battery",
+            let source = if battery.plugged_in {
+                "Power Adapter"
+            } else {
+                "Battery"
             };
-            widgets.push(badged(
-                info("Charge", format!("{}%", battery.percent)),
-                Symbol::Battery(battery.percent, battery.charging),
-            ));
-            widgets.push(badged(info("Power source", source), Symbol::Bolt));
+            widgets.push(info(format!("Power Source: {source}"), ""));
+            if battery.charging {
+                widgets.push(info("Battery is charging", ""));
+            }
             if let Some(seconds) = state.remaining.filter(|_| !battery.plugged_in) {
-                widgets.push(badged(
-                    info("Time remaining", duration_text(seconds)),
-                    Symbol::Clock,
-                ));
+                let left = duration_text(seconds);
+                widgets.push(info(format!("Time Remaining: {left}"), ""));
             }
         }
         None => widgets.push(info("This PC has no battery", "")),
@@ -496,8 +501,24 @@ fn media_page(state: &Snapshot) -> Vec<Widget<Action>> {
     widgets
 }
 
+fn calendar(state: &Snapshot) -> Vec<Widget<Action>> {
+    vec![
+        title(&state.calendar.heading, None),
+        Widget::Section(String::new()),
+        Widget::Month {
+            view: state.calendar.clone(),
+            previous: Action::ShiftMonth(-1),
+            today: Action::ThisMonth,
+            next: Action::ShiftMonth(1),
+        },
+        Widget::Section(String::new()),
+        row("Notification Center…", "", Action::Notifications),
+        settings_row("Date & Time Settings…", "ms-settings:dateandtime"),
+    ]
+}
+
 pub fn build(page: Page, state: &Snapshot) -> Vec<Widget<Action>> {
-    match page {
+    let mut widgets = match page {
         Page::Overview => overview(state),
         Page::Wifi => wifi(state),
         Page::Bluetooth => bluetooth(state),
@@ -505,7 +526,20 @@ pub fn build(page: Page, state: &Snapshot) -> Vec<Widget<Action>> {
         Page::Battery => battery(state),
         Page::Display => display(state),
         Page::Media => media_page(state),
+        Page::Calendar => calendar(state),
+    };
+    // A menu of macOS draws a line under a heading that has a switch.
+    let switched = matches!(
+        widgets.first(),
+        Some(Widget::Title {
+            switch: Some(_),
+            ..
+        })
+    );
+    if switched && !matches!(widgets.get(1), Some(Widget::Section(_))) {
+        widgets.insert(1, Widget::Section(String::new()));
     }
+    widgets
 }
 
 #[cfg(test)]
@@ -569,10 +603,10 @@ mod tests {
     #[test]
     fn overview_leaves_out_what_the_machine_lacks() {
         let bare = build(Page::Overview, &Snapshot::default());
+        assert!(!bare.iter().any(|w| matches!(w, Widget::Slider { .. })));
         assert!(
-            !bare
-                .iter()
-                .any(|w| matches!(w, Widget::Slider { .. } | Widget::Media { .. }))
+            bare.iter()
+                .any(|w| matches!(w, Widget::Media { title, .. } if title == "Not Playing"))
         );
         let full = build(
             Page::Overview,
@@ -603,12 +637,18 @@ mod tests {
     fn tile_icons_switch_the_radio_to_the_other_state() {
         let state = with_wifi(Ok(vec![]));
         let widgets = build(Page::Overview, &state);
-        let Widget::Tiles(tiles) = &widgets[0] else {
-            panic!("tiles first");
-        };
-        assert_eq!(tiles[0].toggle, Action::WifiRadio(false));
+        let toggles: Vec<&Action> = widgets
+            .iter()
+            .filter_map(|w| match w {
+                Widget::Tiles(tiles) => Some(tiles),
+                _ => None,
+            })
+            .flatten()
+            .map(|tile| &tile.toggle)
+            .collect();
+        assert_eq!(toggles[0], &Action::WifiRadio(false));
         // Bluetooth is still unknown: do not guess.
-        assert_eq!(tiles[1].toggle, Action::Page(Page::Bluetooth));
+        assert_eq!(toggles[1], &Action::Page(Page::Bluetooth));
     }
 
     #[test]

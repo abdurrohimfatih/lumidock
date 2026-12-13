@@ -1139,6 +1139,7 @@ impl MenuBar {
             (Id::Battery, Button::Left) => Some(Page::Battery),
             (Id::Bluetooth, Button::Left) => Some(Page::Bluetooth),
             (Id::Media, Button::Left) => Some(Page::Media),
+            (Id::Clock, Button::Left) => Some(Page::Calendar),
             _ => None,
         };
         if let Some(page) = page {
@@ -1150,8 +1151,6 @@ impl MenuBar {
                     speaker.toggle_mute();
                 }
             }
-            // Windows keeps its notifications to itself, so show its own panel.
-            (Id::Clock, Button::Left) => keys::send("win+n"),
             // Our own search, not the one of Windows.
             (Id::Search, Button::Left) => push(Command::ToggleSpotlight),
             (Id::Language, Button::Left) => keys::send("win+space"),

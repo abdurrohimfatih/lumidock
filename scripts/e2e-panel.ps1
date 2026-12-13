@@ -85,11 +85,12 @@ try {
         Start-Sleep -Seconds 5
         $scale = [Win]::GetDpiForWindow((Get-Window 'Lumidock.Panel')) / 96
         function Px([double]$v) { [int][math]::Round($v * $scale, [MidpointRounding]::AwayFromZero) }
-        # Same arithmetic as panel\widgets.rs: tiles, round buttons, then the slider card.
-        $card = (Px 12) + (Px 56) + (Px 10) + (Px 64) + (Px 10)
-        $y = $card + (Px 60) - (Px 10) - [int]((Px 22) / 2)
-        $from = (Px 12) + (Px 10) + (Px 22) / 2
-        $to = (Px 12) + (Px 320) - 2 * (Px 12) - (Px 10) - (Px 22) / 2
+        # Same arithmetic as panel\widgets.rs: four rows of modules, then the slider.
+        $rows = 4 * ((Px 68) + (Px 8))
+        $y = $rows + (Px 64) - (Px 8) - [int]((Px 22) / 2)
+        $inset = (Px 10) + (Px 16) + (Px 6)
+        $from = $inset + (Px 24) / 2
+        $to = $rows - (Px 8) - $inset - (Px 24) / 2
         $target = if ($brightness -gt 50) { 40 } else { 60 }
         $x = [int]($from + ($target / 100) * ($to - $from))
         Send-To 'Lumidock.Panel' 0x201 $x $y 1

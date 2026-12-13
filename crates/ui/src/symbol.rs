@@ -33,6 +33,7 @@ pub enum Symbol {
     Note,
     Pause,
     ChevronRight,
+    ChevronLeft,
     Check,
     Close,
     Airplane,
@@ -84,7 +85,7 @@ impl Symbol {
             Self::Battery(..) => 1.62,
             Self::Note => 0.95,
             Self::Pause => 0.8,
-            Self::ChevronRight => 0.6,
+            Self::ChevronRight | Self::ChevronLeft => 0.6,
             Self::Check
             | Self::Close
             | Self::Airplane
@@ -589,6 +590,12 @@ impl Gfx {
             Symbol::ChevronRight => self.stroke(
                 pen,
                 &[polyline(&[(0.12, 0.1), (0.48, 0.5), (0.12, 0.9)], false)],
+                STROKE,
+                false,
+            ),
+            Symbol::ChevronLeft => self.stroke(
+                pen,
+                &[polyline(&[(0.48, 0.1), (0.12, 0.5), (0.48, 0.9)], false)],
                 STROKE,
                 false,
             ),

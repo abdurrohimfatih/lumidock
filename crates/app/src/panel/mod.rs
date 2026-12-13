@@ -3,16 +3,17 @@
 //!
 //! Like the drop-down menu it takes the focus, so a click elsewhere closes it.
 
+mod calendar;
 pub mod pages;
 mod widgets;
 
 use std::collections::HashMap;
 
-use shell::apps;
 use shell::session;
+use shell::{apps, keys};
 use system::audio::Speaker;
 use system::worker::{Reply, Request, Worker};
-use system::{Notify, display, power};
+use system::{Notify, display, power, time};
 use ui::gfx::{Align, Face, Font, Gfx};
 use ui::glass::{Area, GlassWindow};
 use ui::theme::{self, Theme};
@@ -107,6 +108,31 @@ fn with_alpha(color: Color, alpha: u8) -> Color {
     Color { A: alpha, ..color }
 }
 
+const WHITE: Color = Color {
+    A: 255,
+    R: 255,
+    G: 255,
+    B: 255,
+};
+
+fn area(rect: Rect) -> Area {
+    Area {
+        x: rect.x,
+        y: rect.y,
+        width: rect.width,
+        height: rect.height,
+    }
+}
+
+fn region(rect: Rect) -> RECT {
+    RECT {
+        left: rect.x as i32,
+        top: rect.y as i32,
+        right: (rect.x + rect.width).ceil() as i32,
+        bottom: (rect.y + rect.height).ceil() as i32,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Picture {
     Text {
@@ -139,17 +165,21 @@ struct Bar {
     knob: SpriteVisual,
     /// The track, in panel pixels.
     track: Rect,
+    knob_width: f32,
 }
 
 impl Bar {
     fn show(&self, value: f32) -> Result<()> {
-        let side = self.track.height;
-        // From a circle at zero to the whole track at one.
-        let filled = side + value.clamp(0.0, 1.0) * (self.track.width - side);
-        self.fill.SetSize(Vector2 { X: filled, Y: side })?;
+        let travel = value.clamp(0.0, 1.0) * (self.track.width - self.knob_width);
+        // The line is filled up to the knob's middle.
+        self.fill.SetSize(Vector2 {
+            X: travel + self.knob_width / 2.0,
+            Y: self.fill.Size()?.Y,
+        })?;
+        let knob = self.knob.Size()?;
         self.knob.SetOffset(Vector3 {
-            X: self.track.x + filled - side,
-            Y: self.track.y,
+            X: self.track.x + travel,
+            Y: self.track.y + ((self.track.height - knob.Y) / 2.0).round(),
             Z: 0.0,
         })
     }
@@ -176,6 +206,8 @@ pub struct Panel {
     pressed: Option<Rect>,
     dragging: Option<(SliderId, f32, f32)>,
     wheel: Fine,
+    /// Months from this one to the one the calendar shows.
+    month: i32,
     open: bool,
     /// Gets the focus back when the panel is done.
     previous: isize,
@@ -219,6 +251,7 @@ impl Panel {
             pressed: None,
             dragging: None,
             wheel: Fine::default(),
+            month: 0,
             open: false,
             previous: 0,
             worker: None,
@@ -258,6 +291,7 @@ impl Panel {
         self.screen = screen;
         self.corner = corner;
         self.page = page;
+        self.month = 0;
         self.state.redact = std::env::var_os("LUMIDOCK_REDACT").is_some();
         self.read_local(speaker);
         self.pressed = None;
@@ -291,6 +325,29 @@ impl Panel {
         self.state.battery = power::battery();
         self.state.remaining = power::remaining_seconds();
         self.state.dark = theme::system_prefers_dark();
+        self.read_calendar();
+    }
+
+    fn read_calendar(&mut self) {
+        let today = time::today();
+        let first = calendar::shifted(today, self.month);
+        let week_start = time::first_weekday();
+        let names = time::weekday_names();
+        self.state.calendar = calendar::MonthView {
+            heading: time::written(today, "dddd, d MMMM"),
+            title: time::written(first, "MMMM yyyy").to_uppercase(),
+            weekdays: (0..7)
+                .map(|column| names[(week_start + column) % 7].clone())
+                .collect(),
+            days: calendar::days(first, today, week_start),
+        };
+    }
+
+    /// Turns the calendar `by` months; a hundred years either way is plenty.
+    fn turn_month(&mut self, gfx: &Gfx, by: i32) -> Result<()> {
+        self.month = (self.month + by).clamp(-1200, 1200);
+        self.read_calendar();
+        self.render(gfx)
     }
 
     fn send(&mut self, request: Request) {
@@ -317,7 +374,7 @@ impl Panel {
             Page::Bluetooth => &[Request::Bluetooth],
             Page::Display => &[Request::Brightness],
             Page::Media => &[Request::Media],
-            Page::Sound | Page::Battery => &[],
+            Page::Sound | Page::Battery | Page::Calendar => &[],
         };
         for request in wanted {
             self.send(request.clone());
@@ -532,7 +589,10 @@ impl Panel {
 
     fn render(&mut self, gfx: &Gfx) -> Result<()> {
         self.widgets = pages::build(self.page, &self.state);
-        self.layout = widgets::layout(&self.widgets, self.scale);
+        self.layout = match self.page {
+            Page::Overview => widgets::modules(&self.widgets, self.scale),
+            _ => widgets::layout(&self.widgets, self.scale),
+        };
         if self.pictures.len() > MAX_PICTURES {
             self.pictures.clear();
         }
@@ -551,33 +611,42 @@ impl Panel {
             right: left + width as i32,
             bottom: (self.corner.1 + height as i32).min(self.screen.bottom),
         })?;
-        let radius = self.px(16.0);
-        self.window.set_glass(
-            Area {
+        // Text needs more contrast than the glass alone gives.
+        let behind = with_alpha(self.theme.tint, 160);
+        let cards = self.layout.cards.clone();
+        self.background.SetIsVisible(!self.layout.floating)?;
+        if self.layout.floating {
+            let pieces: Vec<(Area, f32)> = cards
+                .iter()
+                .map(|card| (area(card.rect), card.radius))
+                .collect();
+            self.window.set_pieces(&pieces)?;
+            // Between the modules is not ours: a click there goes through and closes.
+            let regions: Vec<RECT> = cards.iter().map(|card| region(card.rect)).collect();
+            self.window.set_regions(&regions);
+            for card in cards {
+                self.fill(gfx, card.rect, card.radius, behind)?;
+            }
+        } else {
+            let whole = Rect {
                 x: 0.0,
                 y: 0.0,
                 width,
                 height,
-            },
-            radius,
-        )?;
-        let whole = Rect {
-            x: 0.0,
-            y: 0.0,
-            width,
-            height,
-        };
-        // Text needs more contrast than the glass alone gives.
-        let behind = self.shape(gfx, whole, radius, with_alpha(self.theme.tint, 160))?;
-        self.background.SetBrush(&behind)?;
-        self.background.SetSize(Vector2 {
-            X: width,
-            Y: height,
-        })?;
-
-        let card_color = with_alpha(self.theme.text, 20);
-        for card in self.layout.cards.clone() {
-            self.fill(gfx, card, self.px(11.0), card_color)?;
+            };
+            let radius = self.px(18.0);
+            self.window.set_glass(area(whole), radius)?;
+            self.window.set_clickable(region(whole));
+            let brush = self.shape(gfx, whole, radius, behind)?;
+            self.background.SetBrush(&brush)?;
+            self.background.SetSize(Vector2 {
+                X: width,
+                Y: height,
+            })?;
+            let faint = with_alpha(self.theme.text, 30);
+            for line in self.layout.lines.clone() {
+                self.fill(gfx, line, 0.0, faint)?;
+            }
         }
         let widgets = std::mem::take(&mut self.widgets);
         let drawn = self
@@ -593,7 +662,8 @@ impl Panel {
     fn draw(&mut self, gfx: &Gfx, widget: &Widget<Action>, part: usize, area: Rect) -> Result<()> {
         let ink = self.theme.text;
         let faint = with_alpha(ink, 150);
-        let pad = self.px(size::PADDING);
+        // From the edge of a panel's row to what is in it.
+        let pad = self.px(size::INSET);
         let rect = |x: f32, y: f32, width: f32, height: f32| Rect {
             x,
             y,
@@ -604,12 +674,22 @@ impl Panel {
         match widget {
             Widget::Title {
                 text: words,
+                detail,
                 switch,
             } => {
+                let half = area.width / 2.0;
+                self.write(
+                    gfx,
+                    detail,
+                    text(12.0, false),
+                    faint,
+                    rect(area.x + half, area.y, half - pad, area.height),
+                    Align::Right,
+                )?;
                 self.write(
                     gfx,
                     words,
-                    text(15.0, true),
+                    text(13.5, true),
                     ink,
                     rect(area.x + pad, area.y, area.width * 0.7, area.height),
                     Align::Left,
@@ -617,7 +697,7 @@ impl Panel {
                 if let Some((on, _)) = switch {
                     let (w, h) = (self.px(size::SWITCH_WIDTH), self.px(size::SWITCH_HEIGHT));
                     let track = rect(
-                        area.x + area.width - w,
+                        area.x + area.width - pad - w,
                         area.y + (area.height - h) / 2.0,
                         w,
                         h,
@@ -651,17 +731,18 @@ impl Panel {
                 let tile = &tiles[part];
                 let side = self.px(size::CIRCLE);
                 let circle = rect(
-                    area.x + pad,
+                    area.x + self.px(12.0),
                     area.y + (area.height - side) / 2.0,
                     side,
                     side,
                 );
                 self.button(gfx, circle, tile.glyph, tile.on)?;
-                // Clear of the icon's hover area, which reaches `pad` past the circle.
-                let x = circle.x + side + pad + self.px(4.0);
-                let wide = area.x + area.width - x - self.px(4.0);
+                let x = circle.x + side + self.px(8.0);
+                let wide = area.x + area.width - x - self.px(8.0);
                 let line = self.px(17.0);
-                let top = area.y + (area.height - 2.0 * line) / 2.0;
+                // A title on its own sits in the middle.
+                let lines = if tile.subtitle.is_empty() { 1.0 } else { 2.0 };
+                let top = area.y + (area.height - lines * line) / 2.0;
                 self.write(
                     gfx,
                     &tile.title,
@@ -681,111 +762,105 @@ impl Panel {
             }
             Widget::Rounds(rounds) => {
                 let round = &rounds[part];
-                let side = self.px(size::CIRCLE);
-                let circle = rect(
-                    area.x + (area.width - side) / 2.0,
-                    area.y + self.px(8.0),
-                    side,
-                    side,
-                );
-                self.button(gfx, circle, round.glyph, round.on)?;
-                self.write(
-                    gfx,
-                    round.caption,
-                    text(10.0, false),
-                    faint,
-                    rect(
-                        area.x,
-                        circle.y + side + self.px(2.0),
-                        area.width,
-                        self.px(16.0),
-                    ),
-                    Align::Center,
-                )?;
+                // The whole module lights up.
+                let color = if round.on {
+                    self.fill(gfx, area, area.width / 2.0, self.accent)?;
+                    WHITE
+                } else {
+                    ink
+                };
+                self.write_symbol(gfx, round.glyph, 20.0, color, area, Align::Center)?;
             }
             Widget::Slider {
                 id,
                 title,
-                glyph: symbol,
+                ends: (low, high),
                 value,
                 open,
+                ..
             } => {
-                let heading = rect(
-                    area.x + pad,
-                    area.y + self.px(6.0),
-                    area.width / 2.0,
-                    self.px(18.0),
-                );
-                self.write(gfx, title, text(12.0, true), ink, heading, Align::Left)?;
-                if open.is_some() {
-                    let arrow = rect(
-                        area.x + area.width - pad - self.px(14.0),
-                        heading.y,
-                        self.px(14.0),
-                        heading.height,
+                // A panel already says what this is in its own heading.
+                if self.layout.floating {
+                    let inset = self.px(14.0);
+                    let heading = rect(
+                        area.x + inset,
+                        area.y + self.px(8.0),
+                        area.width / 2.0,
+                        self.px(18.0),
                     );
-                    self.write_symbol(gfx, Symbol::ChevronRight, 10.0, faint, arrow, Align::Right)?;
+                    self.write(gfx, title, text(12.0, true), ink, heading, Align::Left)?;
+                    if open.is_some() {
+                        let arrow = rect(
+                            area.x + area.width - inset - self.px(14.0),
+                            heading.y,
+                            self.px(14.0),
+                            heading.height,
+                        );
+                        let chevron = Symbol::ChevronRight;
+                        self.write_symbol(gfx, chevron, 10.0, faint, arrow, Align::Right)?;
+                    }
                 }
-                let high = self.px(size::TRACK);
-                let track = rect(
-                    area.x + pad,
-                    area.y + area.height - pad - high,
-                    area.width - 2.0 * pad,
+                // The zone that takes the pointer says where the track is.
+                let Some(track) = self.layout.zones.iter().find_map(|(at, zone)| match zone {
+                    Zone::Slide { id: found, .. } if found == id => Some(*at),
+                    _ => None,
+                }) else {
+                    return Ok(());
+                };
+                let end = self.px(size::END);
+                let left = rect(area.x + self.px(size::PADDING), track.y, end, track.height);
+                let right = rect(
+                    area.x + area.width - self.px(size::PADDING) - end,
+                    track.y,
+                    end,
+                    track.height,
+                );
+                self.write_symbol(gfx, *low, 11.0, faint, left, Align::Center)?;
+                self.write_symbol(gfx, *high, 14.0, faint, right, Align::Center)?;
+
+                let high = self.px(size::LINE);
+                let line = rect(
+                    track.x,
+                    track.y + ((track.height - high) / 2.0).round(),
+                    track.width,
                     high,
                 );
-                self.fill(gfx, track, high / 2.0, with_alpha(ink, 40))?;
+                self.fill(gfx, line, high / 2.0, with_alpha(ink, 40))?;
 
                 let c = &gfx.compositor;
-                let white = c.CreateColorBrushWithColor(Color {
-                    A: 235,
-                    R: 255,
-                    G: 255,
-                    B: 255,
-                })?;
-                let filled = self.sprite(gfx, &self.canvas, &white.cast()?, track)?;
+                // White is lost on light glass.
+                let full = if self.theme.dark { WHITE } else { self.accent };
+                let full = c.CreateColorBrushWithColor(full)?;
+                let filled = self.sprite(gfx, &self.canvas, &full.cast()?, line)?;
                 let geometry = c.CreateRoundedRectangleGeometry()?;
                 geometry.SetCornerRadius(Vector2 {
                     X: high / 2.0,
                     Y: high / 2.0,
                 })?;
+                geometry.SetSize(Vector2 { X: 0.0, Y: high })?;
                 filled.SetClip(&c.CreateGeometricClipWithGeometry(&geometry)?)?;
-                let ring = with_alpha(
-                    Color {
-                        A: 255,
-                        R: 0,
-                        G: 0,
-                        B: 0,
-                    },
-                    40,
-                );
-                let knob_brush = self.shape(gfx, rect(0.0, 0.0, high, high), high / 2.0, ring)?;
-                let knob = self.sprite(
-                    gfx,
-                    &self.canvas,
-                    &knob_brush.cast()?,
-                    rect(track.x, track.y, high, high),
-                )?;
+
+                // A white capsule with a thin shadow around it.
+                let (w, h) = (self.px(size::KNOB_WIDTH), self.px(size::KNOB_HEIGHT));
+                let shadow = Color {
+                    A: 50,
+                    R: 0,
+                    G: 0,
+                    B: 0,
+                };
+                let shadow = self.shape(gfx, rect(0.0, 0.0, w, h), h / 2.0, shadow)?;
+                let knob = self.sprite(gfx, &self.canvas, &shadow.cast()?, rect(0.0, 0.0, w, h))?;
+                let face = rect(1.0, 1.0, w - 2.0, h - 2.0);
+                let white = self.shape(gfx, face, face.height / 2.0, WHITE)?;
+                self.sprite(gfx, &knob.cast()?, &white.cast()?, face)?;
                 let bar = Bar {
                     fill: geometry,
                     knob,
                     track,
+                    knob_width: w,
                 };
                 bar.show(*value)?;
                 self.bars.insert(*id, bar);
-                let dark = Color {
-                    A: 200,
-                    R: 40,
-                    G: 40,
-                    B: 46,
-                };
-                self.write_symbol(
-                    gfx,
-                    *symbol,
-                    12.0,
-                    dark,
-                    rect(track.x, track.y, high, high),
-                    Align::Center,
-                )?;
             }
             Widget::Row {
                 label,
@@ -796,12 +871,12 @@ impl Panel {
                 action,
             } => {
                 let gutter = if badge.is_some() {
-                    self.px(30.0)
+                    self.px(size::ROW_CIRCLE + 8.0)
                 } else {
-                    self.px(18.0)
+                    0.0
                 };
                 if let Some(symbol) = badge {
-                    let side = self.px(22.0).round();
+                    let side = self.px(size::ROW_CIRCLE).round();
                     let disc = rect(
                         area.x + pad,
                         area.y + (area.height - side) / 2.0,
@@ -822,16 +897,7 @@ impl Panel {
                         (with_alpha(self.theme.text, 36), self.theme.text)
                     };
                     self.fill(gfx, disc, side / 2.0, fill)?;
-                    self.write_symbol(gfx, *symbol, 12.0, ink, disc, Align::Center)?;
-                } else if *checked {
-                    self.write_symbol(
-                        gfx,
-                        Symbol::Check,
-                        11.0,
-                        self.accent,
-                        rect(area.x + pad, area.y, gutter, area.height),
-                        Align::Left,
-                    )?;
+                    self.write_symbol(gfx, *symbol, 13.0, ink, disc, Align::Center)?;
                 }
                 // The marks take the right end; the detail sits before them.
                 let mark_side = 13.0;
@@ -859,7 +925,7 @@ impl Panel {
                 self.write(
                     gfx,
                     label,
-                    text(12.5, false),
+                    text(13.0, false),
                     color,
                     rect(x, area.y, right_edge - pad - x - detail_width, area.height),
                     Align::Left,
@@ -878,6 +944,77 @@ impl Panel {
                     Align::Right,
                 )?;
             }
+            Widget::Month { view, .. } => {
+                let head = self.px(size::MONTH_HEAD);
+                self.write(
+                    gfx,
+                    &view.title,
+                    text(12.0, true),
+                    self.accent,
+                    rect(area.x + pad, area.y, area.width / 2.0, head),
+                    Align::Left,
+                )?;
+                let button = self.px(size::MONTH_BUTTON);
+                let left = area.x + area.width - pad - 3.0 * button;
+                let top = area.y + ((head - button) / 2.0).round();
+                for (n, symbol) in [(0.0, Symbol::ChevronLeft), (2.0, Symbol::ChevronRight)] {
+                    let at = rect(left + n * button, top, button, button);
+                    self.write_symbol(gfx, symbol, 10.0, ink, at, Align::Center)?;
+                }
+                // Back to today: a dot between the two.
+                let dot = self.px(7.0);
+                let middle = rect(
+                    left + button + ((button - dot) / 2.0).round(),
+                    top + ((button - dot) / 2.0).round(),
+                    dot,
+                    dot,
+                );
+                self.fill(gfx, middle, dot / 2.0, faint)?;
+
+                let cell = (area.width - 2.0 * pad) / 7.0;
+                let column = |n: usize| area.x + pad + n as f32 * cell;
+                let names = self.px(size::WEEKDAYS);
+                for (n, name) in view.weekdays.iter().enumerate() {
+                    self.write(
+                        gfx,
+                        name,
+                        text(11.0, true),
+                        faint,
+                        rect(column(n), area.y + head, cell, names),
+                        Align::Center,
+                    )?;
+                }
+                let week = self.px(size::WEEK);
+                for (n, day) in view.days.iter().enumerate() {
+                    let y = area.y + head + names + (n / 7) as f32 * week;
+                    let at = rect(column(n % 7), y, cell, week);
+                    let color = if day.today {
+                        let side = self.px(26.0);
+                        let disc = rect(
+                            (at.x + (cell - side) / 2.0).round(),
+                            (at.y + (week - side) / 2.0).round(),
+                            side,
+                            side,
+                        );
+                        self.fill(gfx, disc, side / 2.0, self.accent)?;
+                        WHITE
+                    } else if !day.this_month {
+                        with_alpha(ink, 70)
+                    } else if day.weekend {
+                        faint
+                    } else {
+                        ink
+                    };
+                    self.write(
+                        gfx,
+                        &day.number.to_string(),
+                        text(12.5, day.today),
+                        color,
+                        at,
+                        Align::Center,
+                    )?;
+                }
+            }
             Widget::Media {
                 title,
                 artist,
@@ -885,20 +1022,32 @@ impl Panel {
                 ..
             } => {
                 let button = self.px(size::BUTTON);
+                // A module stacks cover, words and buttons; a panel lines them up.
+                let module = self.layout.floating;
                 // A tile with a note where the cover would be.
                 let cover = self.px(40.0).round();
+                let inset = self.px(if module { 14.0 } else { size::INSET });
                 let tile = rect(
-                    area.x + pad,
-                    area.y + (area.height - cover) / 2.0,
+                    area.x + inset,
+                    if module {
+                        area.y + inset
+                    } else {
+                        area.y + (area.height - cover) / 2.0
+                    },
                     cover,
                     cover,
                 );
                 self.fill(gfx, tile, self.px(8.0), with_alpha(self.theme.text, 30))?;
                 self.write_symbol(gfx, Symbol::Note, 18.0, faint, tile, Align::Center)?;
-                let left = area.x + pad + cover + self.px(10.0);
-                let wide = area.x + area.width - pad - 3.0 * button - self.px(6.0) - left;
                 let line = self.px(18.0);
-                let top = area.y + (area.height - 2.0 * line) / 2.0;
+                let (left, wide, top) = if module {
+                    let top = tile.y + cover + self.px(6.0);
+                    (tile.x, area.width - 2.0 * inset, top)
+                } else {
+                    let left = tile.x + cover + self.px(10.0);
+                    let wide = area.x + area.width - inset - 3.0 * button - self.px(6.0) - left;
+                    (left, wide, area.y + (area.height - 2.0 * line) / 2.0)
+                };
                 self.write(
                     gfx,
                     title,
@@ -915,22 +1064,25 @@ impl Panel {
                     rect(left, top + line, wide, line),
                     Align::Left,
                 )?;
+                let (first, y) = if module {
+                    (
+                        area.x + ((area.width - 3.0 * button) / 2.0).round(),
+                        area.y + area.height - self.px(12.0) - button,
+                    )
+                } else {
+                    (
+                        area.x + area.width - inset - 3.0 * button,
+                        area.y + (area.height - button) / 2.0,
+                    )
+                };
                 let middle = if *playing { glyph::PAUSE } else { glyph::PLAY };
-                let y = area.y + (area.height - button) / 2.0;
-                for (from_right, symbol, size) in [
-                    (0.0, glyph::NEXT, 15.0),
+                for (n, symbol, size) in [
+                    (0.0, glyph::PREVIOUS, 15.0),
                     (1.0, middle, 19.0),
-                    (2.0, glyph::PREVIOUS, 15.0),
+                    (2.0, glyph::NEXT, 15.0),
                 ] {
-                    let x = area.x + area.width - pad - button * (from_right + 1.0);
-                    self.write_symbol(
-                        gfx,
-                        symbol,
-                        size,
-                        ink,
-                        rect(x, y, button, button),
-                        Align::Center,
-                    )?;
+                    let at = rect(first + n * button, y, button, button);
+                    self.write_symbol(gfx, symbol, size, ink, at, Align::Center)?;
                 }
             }
         }
@@ -946,7 +1098,17 @@ impl Panel {
         };
         match target {
             Some(rect) => {
-                let brush = self.shape(gfx, rect, self.px(9.0), with_alpha(self.theme.text, 22))?;
+                // Over a whole module the light takes its shape; inside one it is round.
+                let radius = if self.layout.floating {
+                    self.layout
+                        .cards
+                        .iter()
+                        .find(|card| card.rect == rect)
+                        .map_or(rect.width.min(rect.height) / 2.0, |card| card.radius)
+                } else {
+                    self.px(8.0)
+                };
+                let brush = self.shape(gfx, rect, radius, with_alpha(self.theme.text, 22))?;
                 self.highlight.SetBrush(&brush)?;
                 self.highlight.SetOffset(Vector3 {
                     X: rect.x,
@@ -1054,6 +1216,13 @@ impl Panel {
                 session::perform(session::Action::Lock);
                 return Ok(());
             }
+            Action::ShiftMonth(by) => return self.turn_month(gfx, by),
+            Action::ThisMonth => return self.turn_month(gfx, -self.month),
+            Action::Notifications => {
+                self.close();
+                keys::send("win+n");
+                return Ok(());
+            }
         }
         self.render(gfx)
     }
@@ -1095,6 +1264,12 @@ impl Panel {
                 }
             }
             PanelEvent::CaptureLost => self.dragging = None,
+            // Up goes back a month, as it scrolls back through a list.
+            PanelEvent::Wheel(_, _, delta) if self.page == Page::Calendar => {
+                if let Some(notches) = self.wheel.take(delta) {
+                    self.turn_month(gfx, if notches > 0.0 { -1 } else { 1 })?;
+                }
+            }
             PanelEvent::Wheel(x, y, delta) => {
                 if let Some((_, Zone::Slide { id, .. })) = self.layout.hit(x, y).cloned()
                     && let Some(notches) = self.wheel.take(delta)
@@ -1104,8 +1279,14 @@ impl Panel {
                 }
             }
             PanelEvent::Key(key) => {
-                if VIRTUAL_KEY(key) == VK_ESCAPE {
-                    if self.page == Page::Overview {
+                let calendar = self.page == Page::Calendar;
+                if calendar && VIRTUAL_KEY(key) == VK_LEFT {
+                    self.turn_month(gfx, -1)?;
+                } else if calendar && VIRTUAL_KEY(key) == VK_RIGHT {
+                    self.turn_month(gfx, 1)?;
+                } else if VIRTUAL_KEY(key) == VK_ESCAPE {
+                    // The calendar has nothing to do with the control center.
+                    if self.page == Page::Overview || calendar {
                         self.close();
                     } else {
                         // Back to the overview first.

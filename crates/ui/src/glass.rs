@@ -62,6 +62,8 @@ pub struct GlassWindow {
     /// Width, height and corner radius of the glass as last set.
     shape: Cell<(f32, f32, f32)>,
     content: ContainerVisual,
+    /// The separate surfaces of [`Self::set_pieces`].
+    pieces: ContainerVisual,
     glides: Option<(ImplicitAnimationCollection, ImplicitAnimationCollection)>,
     _target: DesktopWindowTarget,
 }
@@ -172,7 +174,9 @@ impl GlassWindow {
         layers.InsertAtTop(&tint)?;
         layers.InsertAtTop(&edge)?;
         let content = c.CreateContainerVisual()?;
+        let pieces = c.CreateContainerVisual()?;
         stage.Children()?.InsertAtTop(&glass)?;
+        stage.Children()?.InsertAtTop(&pieces)?;
         stage.Children()?.InsertAtTop(&content)?;
 
         Ok(Self {
@@ -193,6 +197,7 @@ impl GlassWindow {
             edge_width: Cell::new(EDGE_WIDTH),
             shape: Cell::new((0.0, 0.0, 0.0)),
             content,
+            pieces,
             glides: None,
             _target: target,
         })
@@ -257,6 +262,8 @@ impl GlassWindow {
 
     /// Places the glass surface inside the window.
     pub fn set_glass(&self, area: Area, radius: f32) -> Result<()> {
+        self.pieces.Children()?.RemoveAll()?;
+        self.glass.SetIsVisible(true)?;
         let size = Vector2 {
             X: area.width,
             Y: area.height,
@@ -278,6 +285,69 @@ impl GlassWindow {
         self.clip.SetCornerRadius(corner)?;
         self.shape.set((size.X, size.Y, radius));
         self.place_edge()
+    }
+
+    /// Separate surfaces in place of the one, each with its corner radius, for controls
+    /// that float on their own. They look as the theme last set; [`Self::set_glass`] goes
+    /// back to one surface.
+    pub fn set_pieces(&self, pieces: &[(Area, f32)]) -> Result<()> {
+        self.glass.SetIsVisible(false)?;
+        let layers = self.pieces.Children()?;
+        layers.RemoveAll()?;
+        let c = &self.compositor;
+        for &(area, radius) in pieces {
+            let size = Vector2 {
+                X: area.width,
+                Y: area.height,
+            };
+            let piece = c.CreateContainerVisual()?;
+            piece.SetOffset(Vector3 {
+                X: area.x,
+                Y: area.y,
+                Z: 0.0,
+            })?;
+            piece.SetSize(size)?;
+            let clip = c.CreateRoundedRectangleGeometry()?;
+            clip.SetSize(size)?;
+            clip.SetCornerRadius(Vector2 {
+                X: radius,
+                Y: radius,
+            })?;
+            piece.SetClip(&c.CreateGeometricClipWithGeometry(&clip)?)?;
+
+            let backdrop = c.CreateSpriteVisual()?;
+            backdrop.SetBrush(&self.backdrop.Brush()?)?;
+            backdrop.SetIsVisible(self.backdrop.IsVisible()?)?;
+            backdrop.SetSize(size)?;
+            let tint = c.CreateSpriteVisual()?;
+            tint.SetBrush(&self.tint_color)?;
+            tint.SetSize(size)?;
+
+            let half = EDGE_WIDTH / 2.0;
+            let outline = c.CreateRoundedRectangleGeometry()?;
+            outline.SetOffset(Vector2 { X: half, Y: half })?;
+            outline.SetSize(Vector2 {
+                X: (area.width - EDGE_WIDTH).max(0.0),
+                Y: (area.height - EDGE_WIDTH).max(0.0),
+            })?;
+            outline.SetCornerRadius(Vector2 {
+                X: (radius - half).max(0.0),
+                Y: (radius - half).max(0.0),
+            })?;
+            let stroke = c.CreateSpriteShapeWithGeometry(&outline)?;
+            stroke.SetStrokeBrush(&self.gradient)?;
+            stroke.SetStrokeThickness(EDGE_WIDTH)?;
+            let edge = c.CreateShapeVisual()?;
+            edge.Shapes()?.Append(&stroke)?;
+            edge.SetSize(size)?;
+
+            let inside = piece.Children()?;
+            inside.InsertAtTop(&backdrop)?;
+            inside.InsertAtTop(&tint)?;
+            inside.InsertAtTop(&edge)?;
+            layers.InsertAtTop(&piece)?;
+        }
+        Ok(())
     }
 
     /// Puts the outline just inside the edge of the glass, whatever its width.
